@@ -46,6 +46,7 @@ pub enum Message {
     SelectChannel(usize),
     EnterFullscreen,
     ExitFullscreen,
+    ToggleFullscreen,
     ImportPlaylist,
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
@@ -161,7 +162,7 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
     if let Key::Named(named) = key {
         return match named {
             Named::Escape => Some(Message::ExitFullscreen),
-            Named::F11 => Some(if shift { Message::ExitFullscreen } else { Message::EnterFullscreen }),
+            Named::F11 => Some(if shift { Message::ExitFullscreen } else { Message::ToggleFullscreen }),
             Named::ArrowUp | Named::PageUp => Some(Message::ChannelStep(-1)),
             Named::ArrowDown | Named::PageDown => Some(Message::ChannelStep(1)),
             Named::Home => Some(Message::ChannelFirst),
@@ -187,8 +188,9 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
     }
     if alt { return None; }
     match key.as_str() {
-        "f" => Some(Message::EnterFullscreen),
+        "f" => Some(Message::ToggleFullscreen),
         "i" => Some(Message::ToggleProgrammeInfo),
+        "s" => Some(Message::StopPlayback),
         "m" => Some(Message::ToggleMute),
         "t" => Some(Message::ToggleTeletext),
         "+" | "=" | "]" => Some(Message::VolumeUp),
@@ -421,6 +423,13 @@ impl cosmic::Application for TvApp {
                     }
                 }
                 return Task::none();
+            }
+            Message::ToggleFullscreen => {
+                return self.update(if self.fullscreen_video {
+                    Message::ExitFullscreen
+                } else {
+                    Message::EnterFullscreen
+                });
             }
             Message::ToggleProgrammeInfo => {
                 self.programme_info_visible = !self.programme_info_visible;
