@@ -104,9 +104,11 @@ pub struct TvApp {
     video_frame: Option<VideoFrame>,
     video_image: Option<VideoImageAllocation>,
     pending_video_frame: Option<VideoFrame>,
+    video_upload_generation: u64,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
     pending_teletext_frame: Option<VideoFrame>,
+    teletext_upload_generation: u64,
     teletext_visible: bool,
     teletext_enabled: bool,
     teletext_page: String,
@@ -173,9 +175,11 @@ impl cosmic::Application for TvApp {
             video_frame: None,
             video_image: None,
             pending_video_frame: None,
+            video_upload_generation: 0,
             teletext_frame: None,
             teletext_image: None,
             pending_teletext_frame: None,
+            teletext_upload_generation: 0,
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             teletext_page: "100".into(),
@@ -378,13 +382,13 @@ impl cosmic::Application for TvApp {
                 self.programme_info_until = None;
             }
             Message::VideoImageAllocated(sequence, allocation) => {
-                if self.pending_video_frame.as_ref().is_some_and(|frame| frame.sequence == sequence) {
+                if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
                     if let Some(allocation) = allocation { self.video_image = Some(allocation); }
                     self.video_frame = self.pending_video_frame.take();
                 }
             }
             Message::TeletextImageAllocated(sequence, allocation) => {
-                if self.pending_teletext_frame.as_ref().is_some_and(|frame| frame.sequence == sequence) {
+                if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
                     if let Some(allocation) = allocation { self.teletext_image = Some(allocation); }
                     self.teletext_frame = self.pending_teletext_frame.take();
                 }
@@ -442,9 +446,11 @@ impl cosmic::Application for TvApp {
                         self.video_frame = None;
                         self.video_image = None;
                         self.pending_video_frame = None;
+                        self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
                         self.teletext_frame = None;
                         self.teletext_image = None;
                         self.pending_teletext_frame = None;
+                        self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
                         self.teletext_visible = false;
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
@@ -963,7 +969,8 @@ impl cosmic::Application for TvApp {
                         if is_new && self.pending_video_frame.is_none() {
                             if let Some(handle) = video_image_handle(&frame) {
                                 let first_frame = self.video_image.is_none();
-                                let sequence = frame.sequence;
+                                self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
+                                let sequence = self.video_upload_generation;
                                 self.pending_video_frame = Some(frame);
                                 frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
                                     cosmic::Action::App(Message::VideoImageAllocated(sequence, result.ok()))
@@ -977,7 +984,8 @@ impl cosmic::Application for TvApp {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new && self.pending_teletext_frame.is_none() {
                             if let Some(handle) = video_image_handle(&frame) {
-                                let sequence = frame.sequence;
+                                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                                let sequence = self.teletext_upload_generation;
                                 self.pending_teletext_frame = Some(frame);
                                 frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
                                     cosmic::Action::App(Message::TeletextImageAllocated(sequence, result.ok()))
@@ -1798,7 +1806,7 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
         source_height as u32,
         frame.pixels.as_ref().clone(),
     ) else {
-        return Vec::new();
+        return None;
     };
     let pixels = if width == source_width && height == source_height {
         frame.pixels.as_ref().clone()
