@@ -1,7 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, TunerPool, XmltvGuide};
+use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
 use std::{collections::HashMap, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
@@ -934,9 +934,51 @@ async fn run_satip_stream(
     let mut invalid_ts_packets = 0u64;
     let mut last_packet_info = String::from("no packet received");
     let mut buffer = vec![0u8; 65536];
+    let mut rtcp_buffer = vec![0u8; 8192];
+    let mut rtcp_packets = 0u64;
+    let mut last_rtcp_status: Option<String> = None;
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let receive_result = loop {
-        match lease.session().receive_rtp_timeout(&mut buffer).await {
+        match tokio::select! {
+            result = lease.session().receive_rtp_timeout(&mut buffer) => result,
+            result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
+                match result {
+                    Ok((length, source)) => {
+                        rtcp_packets += 1;
+                        match SatIpRtcpStatus::parse_compound(&rtcp_buffer[..length]) {
+                            Ok(statuses) => {
+                                for status in statuses {
+                                    let lock = if status.locked { "LOCKED" } else { "NO LOCK" };
+                                    let quality_scale = if status.modulation_system == "dvbc" { 15.0 } else { 100.0 };
+                                    let quality_percent = (status.quality as f64 / quality_scale * 100.0).min(100.0);
+                                    if let Ok(mut slot) = progress.lock() {
+                                        *slot = Some(format!(
+                                            "SAT>IP tuner {}: {lock} · level {}/255 · quality {} ({quality_percent:.0}%) · {} MHz · {} · {} kSym/s · RTCP {} packets from {}",
+                                            status.tuner_id, status.level, status.quality,
+                                            status.frequency, status.modulation, status.symbol_rate,
+                                            rtcp_packets, source
+                                        ));
+                                    }
+                                    if last_rtcp_status.as_deref() != Some(status.raw.as_str()) {
+                                        if let Ok(mut entries) = satip_log.lock() {
+                                            entries.push(format!("RTCP SES1 announcement from {source}:\n{}", status.raw));
+                                        }
+                                        last_rtcp_status = Some(status.raw);
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                if let Ok(mut slot) = progress.lock() {
+                                    *slot = Some(format!("SAT>IP: received {rtcp_packets} RTCP packets; invalid announcement from {source}: {error}"));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    Err(error) => break Err(format!("SAT>IP RTCP receive failed: {error}")),
+                }
+            }
+        } {
             Ok((length, source)) => {
                 received_packets += 1;
                 window_packets += 1;
