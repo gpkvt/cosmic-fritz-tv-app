@@ -32,7 +32,6 @@ pub enum PlaybackError {
 pub struct Player {
     playbin: gst::Element,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
-    sequence: Arc<AtomicU64>,
 }
 
 impl Player {
@@ -101,13 +100,13 @@ impl Player {
         Ok(Self {
             playbin,
             latest_frame,
-            sequence,
         })
     }
 
     pub fn play_uri(&self, uri: &str) -> Result<(), PlaybackError> {
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
         self.playbin.set_state(gst::State::Null)?;
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         self.playbin.set_property("uri", uri);
         self.playbin.set_state(gst::State::Playing)?;
         Ok(())
