@@ -1709,8 +1709,8 @@ async fn run_background_epg_scan(
         let Ok(mut addresses) = tokio::net::lookup_host((host, port)).await else { continue; };
         let Some(server) = addresses.find(|address| address.is_ipv4()) else { continue; };
 
-        // PAT plus DVB EIT: enough to collect schedule/now-next data without
-        // streaming every elementary audio/video PID from the multiplex.
+        // PAT, SDT and DVB EIT provide service identity plus programme data
+        // without streaming every elementary audio/video PID from the multiplex.
         params.pids = "0,17,18".into();
         if let Some((_, value)) = params.parameters.iter_mut().find(|(key, _)| key == "pids") {
             *value = "0,17,18".into();
