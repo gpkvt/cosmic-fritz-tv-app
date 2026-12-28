@@ -175,7 +175,7 @@ impl SatIpRtcpStatus {
                             modulation_system: values[6].to_owned(),
                             modulation: values[7].to_owned(),
                             symbol_rate: values[8].to_owned(),
-                            raw,
+                            raw: raw.clone(),
                         });
                     }
                 }
@@ -518,6 +518,28 @@ mod tests {
     fn ignores_non_satip_urls() {
         let url = Url::parse("https://example.com/live.ts").unwrap();
         assert!(DvbCParams::from_satip_url(&url).unwrap().is_none());
+    }
+
+    #[test]
+    fn parses_satip_dvbc_rtcp_app_announcement() {
+        let payload = b"ver=1.2;tuner=1,240,1,7,444.00,8,dvbc,256qam,6900,,,,0;pids=0,16";
+        let padded = (payload.len() + 3) & !3;
+        let packet_len = 16 + padded;
+        let mut packet = vec![0u8; packet_len];
+        packet[0] = 0x80;
+        packet[1] = 204;
+        packet[2..4].copy_from_slice(&((packet_len / 4 - 1) as u16).to_be_bytes());
+        packet[8..12].copy_from_slice(b"SES1");
+        packet[14..16].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+        packet[16..16 + payload.len()].copy_from_slice(payload);
+        let parsed = SatIpRtcpStatus::parse_compound(&packet).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].tuner_id, 1);
+        assert_eq!(parsed[0].level, 240);
+        assert!(parsed[0].locked);
+        assert_eq!(parsed[0].quality, 7);
+        assert_eq!(parsed[0].frequency, "444.00");
+        assert_eq!(parsed[0].symbol_rate, "6900");
     }
 
     #[test]
