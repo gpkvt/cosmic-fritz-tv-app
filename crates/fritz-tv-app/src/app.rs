@@ -450,12 +450,20 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::ToggleTeletext => {
-                self.teletext_visible = !self.teletext_visible;
-                self.status = if self.teletext_visible {
-                    "Teletext view enabled. Use page and subpage controls to navigate.".into()
+                let is_satip = self.selected_channel
+                    .and_then(|index| self.tv_channels.get(index))
+                    .and_then(|channel| Url::parse(&channel.url).ok())
+                    .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                if !is_satip {
+                    self.status = "DVB Teletext is available on SAT>IP DVB-C channels.".into();
                 } else {
-                    "Live TV view restored.".into()
-                };
+                    self.teletext_visible = !self.teletext_visible;
+                    self.status = if self.teletext_visible {
+                        "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
+                    } else {
+                        "Live TV view restored.".into()
+                    };
+                }
             }
             Message::TeletextPageChanged(page) => self.teletext_page = page,
             Message::TeletextSubpageChanged(subpage) => self.teletext_subpage = subpage,
