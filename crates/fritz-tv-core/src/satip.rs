@@ -279,7 +279,7 @@ impl RtspSession {
         let uri = format!("{}?{query}", self.stream_uri());
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
-            "PLAY {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            "PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
             self.session_id
         );
         let response = exchange(&mut control, &req, self.target.timeout).await?;
