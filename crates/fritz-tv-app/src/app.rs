@@ -37,6 +37,10 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String>),
     LibraryLoaded(Result<(Vec<(String, String, String)>, Vec<(String, String, String)>), String>),
     FrameTick,
+    StopPlayback,
+    ToggleMute,
+    VolumeDown,
+    VolumeUp,
 }
 
 pub struct TvApp {
@@ -47,6 +51,8 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
+    volume: f64,
+    muted: bool,
     status: String,
 }
 
@@ -73,6 +79,8 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             player,
             video_frame: None,
+            volume: 1.0,
+            muted: false,
             status,
         };
         let title_task = app.set_window_title("COSMIC FRITZ! TV");
@@ -169,6 +177,27 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::StopPlayback => {
+                if let Some(player) = &self.player { let _ = player.stop(); }
+                self.selected_channel = None;
+                self.video_frame = None;
+                self.status = "Playback stopped.".into();
+            }
+            Message::ToggleMute => {
+                self.muted = !self.muted;
+                if let Some(player) = &self.player { player.set_muted(self.muted); }
+                self.status = if self.muted { "Audio muted.".into() } else { "Audio unmuted.".into() };
+            }
+            Message::VolumeDown => {
+                self.volume = (self.volume - 0.05).max(0.0);
+                if let Some(player) = &self.player { player.set_volume(self.volume); }
+                self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
+            }
+            Message::VolumeUp => {
+                self.volume = (self.volume + 0.05).min(1.0);
+                if let Some(player) = &self.player { player.set_volume(self.volume); }
+                self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
+            }
             Message::FrameTick => {
                 if let Some(player) = &self.player {
                     if let Some(error) = player.poll_error() {
@@ -220,10 +249,16 @@ impl TvApp {
             .center_x()
             .center_y();
 
-        widget::column::with_capacity(5)
+        widget::column::with_capacity(6)
             .push(widget::text::title1(self.page.title()))
             .push(widget::text::body(&self.status))
-            .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
+            .push(widget::row::with_capacity(5)
+                .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
+                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
+                .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
+                .spacing(8))
             .push(widget::row::with_capacity(2)
                 .push(widget::container(list).width(300).height(Length::Fill))
                 .push(preview)
