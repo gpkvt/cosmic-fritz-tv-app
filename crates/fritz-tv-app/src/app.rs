@@ -232,15 +232,13 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill)
                 .height(Length::Fill);
             if self.programme_info_visible {
+                // Keep the information panel at its natural content height.
+                // A full-height column/spacer can participate in Stack sizing
+                // and make the video appear divided into separate regions.
                 let overlay: Element<'_, Message> = widget::container(
-                    widget::column::with_capacity(2)
-                        .push(cosmic::iced::widget::Space::new().height(Length::Fill))
-                        .push(self.programme_info_overlay())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
+                    self.programme_info_overlay()
                 )
                 .width(Length::Fill)
-                .height(Length::Fill)
                 .into();
                 fullscreen = fullscreen.push(overlay);
             }
