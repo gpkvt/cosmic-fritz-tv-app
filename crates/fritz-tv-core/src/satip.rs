@@ -612,4 +612,19 @@ mod tests {
         let ports = pool.available_ports.lock().unwrap();
         assert_eq!(*ports, vec![15000, 15002, 15004, 15006]);
     }
+
+    #[tokio::test]
+    async fn background_tune_skips_when_all_tuners_are_in_use() {
+        let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 1, 15000).unwrap();
+        let occupied = pool.permits.clone().acquire_owned().await.unwrap();
+        let params = DvbCParams {
+            source: 1, frequency_mhz: 240, symbol_rate: 6900,
+            modulation: "256qam".into(), pids: "0,18".into(), parameters: Vec::new(),
+        };
+        assert!(pool.try_tune(&params).await.unwrap().is_none());
+        drop(occupied);
+        // Once the permit is released, the non-blocking path can proceed to
+        // RTSP negotiation (which would require a live SAT>IP server).
+        assert_eq!(pool.permits.available_permits(), 1);
+    }
 }
