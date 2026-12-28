@@ -2588,7 +2588,7 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if let Err(error) = input.push_rtp(transport_stream, packet.timestamp) {
+                if let Err(error) = input.push_rtp(&buffer[..length]) {
                     // Channel changes stop the receiver and replace the shared
                     // GStreamer pipeline immediately. The old appsrc can therefore
                     // return "Pad is flushing" before the stop branch wins the
