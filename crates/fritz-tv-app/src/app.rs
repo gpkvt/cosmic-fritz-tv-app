@@ -74,6 +74,7 @@ pub struct TvApp {
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
+    satip_log: Arc<Mutex<Vec<String>>>,
     status: String,
     log_entries: Vec<String>,
 }
@@ -339,10 +340,11 @@ impl cosmic::Application for TvApp {
                                         let port = url.port().unwrap_or(554);
                                         let error_slot = self.satip_error.clone();
                                         let progress = self.satip_progress.clone();
+                                        let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress).await;
+                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -401,6 +403,20 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::FrameTick => {
+                let diagnostic_entries = self.satip_log.lock()
+                    .map(|mut queue| std::mem::take(&mut *queue))
+                    .unwrap_or_default();
+                for entry in diagnostic_entries {
+                    self.log_entries.push(format!(
+                        "{}  {}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        entry
+                    ));
+                }
+                if self.log_entries.len() > 500 {
+                    let excess = self.log_entries.len() - 500;
+                    self.log_entries.drain(..excess);
+                }
                 let incoming = self.eit_queue.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
                 if !incoming.is_empty() {
                     if let Ok(dir) = app_data_dir() {
@@ -884,6 +900,7 @@ async fn run_satip_stream(
     input: fritz_tv_playback::TsInput,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
+    satip_log: Arc<Mutex<Vec<String>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -891,6 +908,10 @@ async fn run_satip_stream(
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
+    if let Ok(mut entries) = satip_log.lock() {
+        entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
+        entries.push(format!("RTSP SETUP response:\n{}", lease.session().setup_response));
+    }
     let client_port = lease.session().rtp.local_addr().map(|address| address.port()).unwrap_or_default();
     let negotiated_transport = lease.session().negotiated_transport.as_deref()
         .unwrap_or("Transport header missing").to_owned();
