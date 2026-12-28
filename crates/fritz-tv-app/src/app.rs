@@ -84,7 +84,6 @@ pub enum Message {
     CopyStatus,
     CopyLog,
     Noop,
-    SatIpStopped,
     ClearLog,
 }
 
@@ -118,8 +117,6 @@ pub struct TvApp {
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_stop: Option<oneshot::Sender<()>>,
-    satip_stopping: bool,
-    pending_channel: Option<(Page, usize)>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -186,8 +183,6 @@ impl cosmic::Application for TvApp {
             programme_info_until: None,
             satip_task: None,
             satip_stop: None,
-            satip_stopping: false,
-            pending_channel: None,
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -343,13 +338,6 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
-            Message::SatIpStopped => {
-                self.satip_stopping = false;
-                if let Some((page, index)) = self.pending_channel.take() {
-                    self.page = page;
-                    return self.update(Message::SelectChannel(index));
-                }
-            }
             Message::EnterFullscreen => {
                 self.fullscreen_video = true;
                 if let Some(id) = self.core.main_window_id() {
@@ -588,28 +576,13 @@ impl cosmic::Application for TvApp {
                     _ => None,
                 };
                 if let Some(channel) = selected {
-                    // Coalesce rapid channel clicks while the previous RTSP
-                    // session is shutting down. Only the most recent selection
-                    // is allowed to start after TEARDOWN completes.
-                    if self.satip_stopping {
-                        self.pending_channel = Some((self.page, index));
-                        self.selected_channel = Some(index);
-                        self.selected_channel_page = Some(self.page);
-                        self.status = format!("Queued {} after releasing the current tuner…", channel.name);
-                        return Task::none();
-                    }
-                    if let Some(task) = self.satip_task.take() {
-                        self.pending_channel = Some((self.page, index));
-                        self.selected_channel = Some(index);
-                        self.selected_channel_page = Some(self.page);
-                        self.last_video_frame_at = Some(Instant::now());
-                        self.satip_stopping = true;
+                    // Signal the old receiver to tear down, but do not wait for
+                    // its RTSP acknowledgement before preparing the next service.
+                    // A second idle tuner can carry the new stream while the old
+                    // lease is released in the background. If all tuner slots are
+                    // occupied, TunerPool::tune naturally waits for a slot.
+                    if self.satip_task.take().is_some() {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                        self.status = format!("Releasing tuner before opening {}…", channel.name);
-                        return cosmic::task::future(async move {
-                            let _ = task.await;
-                            Message::SatIpStopped
-                        });
                     }
                     self.selected_channel = Some(index);
                     self.selected_channel_page = Some(self.page);
@@ -776,7 +749,6 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
-                self.pending_channel = None;
                 if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
@@ -900,7 +872,7 @@ impl cosmic::Application for TvApp {
                         }
                     }
                 }
-                let auto_switch = if self.satip_stopping { None } else { self.selected_channel.and_then(|index| {
+                let auto_switch = self.selected_channel.and_then(|index| {
                     let channel = self.tv_channels.get(index)?;
                     if self.selected_channel_page != Some(Page::Tv) || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
@@ -919,7 +891,7 @@ impl cosmic::Application for TvApp {
                         } else { self.signal_good_since = None; }
                     }
                     None
-                }) };
+                });
                 if let Some((index, use_hd)) = auto_switch {
                     self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
                     return self.update(Message::SelectChannelVariant(index, use_hd, true));
@@ -928,7 +900,6 @@ impl cosmic::Application for TvApp {
                 // packet loss. Restart the SAT>IP session once signal is healthy
                 // again and decoded frames have been absent for several seconds.
                 let recovery_channel = self.selected_channel.filter(|index| {
-                    if self.satip_stopping { return false; }
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
                     let Some(channel) = self.tv_channels.get(*index) else { return false; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
