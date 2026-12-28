@@ -1,6 +1,6 @@
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
     time::Duration,
 };
 use thiserror::Error;
@@ -196,7 +196,7 @@ impl SatIpRtcpStatus {
 pub struct RtspSession {
     control: TcpStream,
     target: SatIpTarget,
-    cseq: u32,
+    cseq: AtomicU32,
     session_id: String,
     stream_id: u32,
     pub rtp: UdpSocket,
@@ -237,7 +237,7 @@ impl RtspSession {
         let negotiated_transport = header(&response, "Transport").map(str::to_owned);
 
         let mut session = Self {
-            control, target, cseq: 1, session_id, stream_id, rtp, rtcp,
+            control, target, cseq: AtomicU32::new(1), session_id, stream_id, rtp, rtcp,
             negotiated_transport,
             setup_request: setup,
             setup_response: response,
@@ -252,9 +252,9 @@ impl RtspSession {
     pub fn session_id(&self) -> &str { &self.session_id }
 
     pub async fn play(&mut self) -> Result<(), SatIpError> {
-        self.cseq += 1;
+        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
-        let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
+        let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
         self.play_request = req;
         self.play_response = response.clone();
@@ -263,9 +263,9 @@ impl RtspSession {
 
     /// Keep a SAT>IP session alive before the server-advertised timeout expires.
     pub async fn keep_alive(&mut self) -> Result<(), SatIpError> {
-        self.cseq += 1;
+        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
-        let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
+        let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
@@ -273,14 +273,11 @@ impl RtspSession {
     /// Change channels inside the existing SAT>IP session with PLAY.
     /// The SAT>IP specification explicitly supports this without a new SETUP.
     pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT_CSEQ: AtomicU32 = AtomicU32::new(3);
-
         let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
             .await.map_err(|_| SatIpError::Timeout)??;
         let query = params.satip_uri(self.target.server).query().unwrap_or("").to_owned();
         let uri = format!("{}?{query}", self.stream_uri());
-        let cseq = NEXT_CSEQ.fetch_add(1, Ordering::Relaxed);
+        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
             "PLAY {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
             self.session_id
@@ -290,9 +287,9 @@ impl RtspSession {
     }
 
     pub async fn teardown(&mut self) -> Result<(), SatIpError> {
-        self.cseq += 1;
+        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
-        let req = format!("TEARDOWN {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
+        let req = format!("TEARDOWN {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
