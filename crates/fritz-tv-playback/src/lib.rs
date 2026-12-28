@@ -176,7 +176,14 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            .max_buffers(1).drop(true).sync(true).build();
+            // SAT>IP RTP already arrives in real time. Its 90 kHz clock is
+            // relative to the first packet, while this live pipeline may have
+            // been running for seconds before that packet arrives. Scheduling
+            // appsink against the pipeline clock therefore treats valid frames
+            // as late and drops them in bursts (visible as video flicker).
+            // Let the network pace decoded frames instead of applying a second,
+            // incorrectly aligned presentation clock here.
+            .max_buffers(1).drop(true).sync(false).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
