@@ -835,7 +835,15 @@ impl cosmic::Application for TvApp {
 impl TvApp {
     fn start_background_epg_scan(&mut self) {
         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
-        let channels: Vec<String> = self.tv_channels.iter().map(|channel| channel.url.clone()).collect();
+        let mut channels = Vec::<String>::new();
+        for channel in &self.tv_channels {
+            for url in std::iter::once(channel.url.clone())
+                .chain(channel.hd_url.iter().cloned())
+                .chain(channel.sd_url.iter().cloned())
+            {
+                if !channels.contains(&url) { channels.push(url); }
+            }
+        }
         if channels.is_empty() { return; }
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
