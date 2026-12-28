@@ -84,7 +84,7 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
-        let app = Self {
+        let mut app = Self {
             core,
             page: Page::Tv,
             selected_channel: None,
