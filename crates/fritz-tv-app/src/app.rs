@@ -954,7 +954,7 @@ impl TvApp {
         widget::column::with_capacity(4)
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption(format!(
-                "{} TV channels · current and next programme · EPG data from XMLTV and received DVB EIT",
+                "{} TV channels · current and next programme · XMLTV plus continuous DVB EIT scans on idle SAT>IP tuners",
                 self.tv_channels.len()
             )))
             .push(widget::scrollable(rows).height(Length::Fill))
@@ -982,8 +982,10 @@ impl TvApp {
                 .spacing(10))
             .push(widget::text::caption("Enter the FRITZ!Box LAN IPv4 address. The address is saved for future launches; channels are added by importing the FRITZ!Box M3U export."))
             .push(widget::text::title3("Programme guide"))
-            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders."))
+            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
+            .push(widget::text::title3("Channel artwork"))
+            .push(widget::text::body("Channel logos are read from tvg-logo / logo metadata in imported M3U playlists, downloaded and cached locally, then reused in the channel list, guide and on-screen programme information. FRITZ!Box firmware has no documented public channel-logo API, so no undocumented endpoint is assumed."))
             .push(status_row(&self.status))
             .spacing(16)
             .height(Length::Fill)
