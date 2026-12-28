@@ -569,7 +569,14 @@ impl cosmic::Application for TvApp {
                     } else {
                         self.radio_station_logo = None;
                     }
-                    self.status = format!("Opening {}…", channel.name);
+                    let quality_label = if channel.hd_url.as_deref() == Some(channel.url.as_str()) {
+                        Some("HD")
+                    } else if channel.sd_url.as_deref() == Some(channel.url.as_str()) {
+                        Some("SD")
+                    } else { None };
+                    self.status = quality_label
+                        .map(|quality| format!("Opening {} ({quality})…", channel.name))
+                        .unwrap_or_else(|| format!("Opening {}…", channel.name));
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
@@ -651,7 +658,18 @@ impl cosmic::Application for TvApp {
                         self.signal_bad_since = None;
                         self.signal_good_since = None;
                         if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
-                        self.status = format!("Switching to {} for {}…", if use_hd { "HD" } else { "SD" }, self.tv_channels[index].name);
+                        let quality_label = if use_hd { "HD" } else { "SD" };
+                        self.status = format!("Switching {} to {quality_label}…", self.tv_channels[index].name);
+                        if automatic {
+                            self.log_entries.push(format!(
+                                "{}  Automatic picture quality switched {} to {quality_label}.",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                                self.tv_channels[index].name
+                            ));
+                            if self.log_entries.len() > 500 {
+                                self.log_entries.drain(..self.log_entries.len() - 500);
+                            }
+                        }
                         if self.selected_channel == Some(index) { return self.update(Message::SelectChannel(index)); }
                     }
                 }
