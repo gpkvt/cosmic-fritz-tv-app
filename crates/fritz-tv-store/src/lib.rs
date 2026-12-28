@@ -196,11 +196,11 @@ impl Store {
         Ok(count.max(0) as u64)
     }
 
-    /// Store programmes within the rolling EPG window: 24 hours of history
+    /// Store programmes within the rolling EPG window: 4 hours of history
     /// through 24 hours ahead. A programme already in progress is retained.
     pub fn upsert_programme(&self, programme: &Programme) -> Result<(), StoreError> {
         let now = now_unix();
-        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let past_cutoff = now.saturating_sub(4 * 60 * 60);
         let future_cutoff = now.saturating_add(24 * 60 * 60);
         if programme.end <= past_cutoff || programme.start > future_cutoff {
             return Ok(());
@@ -227,7 +227,7 @@ impl Store {
     /// old title was part of the generated programme ID.
     pub fn replace_xmltv_programme(&self, programme: &Programme) -> Result<(), StoreError> {
         let now = now_unix();
-        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let past_cutoff = now.saturating_sub(4 * 60 * 60);
         let future_cutoff = now.saturating_add(24 * 60 * 60);
         if programme.end <= past_cutoff || programme.start > future_cutoff {
             return Ok(());
@@ -275,10 +275,10 @@ impl Store {
         Ok(())
     }
 
-    /// Keep programmes from the previous 24 hours through the next 24 hours,
+    /// Keep programmes from the previous 4 hours through the next 24 hours,
     /// with a hard cap of 2,500 entries. Running programmes remain available.
     pub fn prune_programmes(&self, now: i64) -> Result<(), StoreError> {
-        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let past_cutoff = now.saturating_sub(4 * 60 * 60);
         let future_cutoff = now.saturating_add(24 * 60 * 60);
         self.connection.execute(
             "DELETE FROM programmes WHERE ends_at <= ?1 OR starts_at > ?2",
