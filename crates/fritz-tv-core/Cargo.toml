@@ -8,6 +8,7 @@ license.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 roxmltree = "0.20"
 thiserror.workspace = true
+encoding_rs = "0.8"
 url.workspace = true
 tokio.workspace = true
 
