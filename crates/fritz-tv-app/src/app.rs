@@ -1367,7 +1367,8 @@ async fn run_background_epg_scan(
                             }
                         }
                     }
-                    Ok(Ok((_length, _other_source))) | Err(_) => {}
+                    Ok(Ok((_length, _other_source))) => {}
+                    Err(_) => {}
                     Ok(Err(_)) => break,
                 }
                 if last_keepalive.elapsed() >= Duration::from_secs(25) {
