@@ -410,7 +410,11 @@ impl cosmic::Application for TvApp {
                     } else if let Some(frame) = player.latest_frame() {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new {
+                            let first_frame = self.video_frame.is_none();
                             self.video_frame = Some(frame);
+                            if first_frame {
+                                self.status = "Live video received and decoded.".into();
+                            }
                         }
                     }
                 }
@@ -798,8 +802,12 @@ async fn run_satip_stream(
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
+    let client_port = lease.session().rtp.local_addr().map(|address| address.port()).unwrap_or_default();
     if let Ok(mut slot) = progress.lock() {
-        *slot = Some(format!("SAT>IP tuner {} connected; waiting for RTP packets…", lease.session().stream_id()));
+        *slot = Some(format!(
+            "SAT>IP tuner {} connected on RTP port {client_port}; waiting for packets…",
+            lease.session().stream_id()
+        ));
     }
     let mut received_packets = 0u64;
     let mut buffer = vec![0u8; 65536];
