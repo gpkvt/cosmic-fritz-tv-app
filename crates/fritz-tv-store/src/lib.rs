@@ -274,6 +274,21 @@ mod tests {
     }
 
     #[test]
+    fn reminders_are_due_once_and_persisted() {
+        let store = Store::in_memory().unwrap();
+        let programme = Programme {
+            id: "reminder-1".into(), channel_id: "news".into(), title: "Evening News".into(),
+            subtitle: None, description: None, category: None, start: 600, end: 660,
+        };
+        store.upsert_programme(&programme).unwrap();
+        store.set_reminder("reminder-1", "news", 300).unwrap();
+        assert_eq!(store.due_reminders(299).unwrap().len(), 0);
+        assert_eq!(store.due_reminders(300).unwrap().len(), 1);
+        store.mark_reminder_notified("reminder-1", 300).unwrap();
+        assert_eq!(store.due_reminders(900).unwrap().len(), 0);
+    }
+
+    #[test]
     fn stores_and_reads_current_programme() {
         let store = Store::in_memory().unwrap();
         let programme = Programme {
