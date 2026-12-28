@@ -423,7 +423,7 @@ fn configure_video_sink(
                 if let Ok(mut latest) = frame_target.lock() {
                     *latest = Some(VideoFrame {
                         width, height, sequence: id,
-                        fps_n: info.fps().numer(), fps_d: info.fps().denom(),
+                        fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
                         pixels: Arc::new(pixels),
                     });
                 }
