@@ -521,7 +521,9 @@ impl cosmic::Application for TvApp {
                         self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
+                        self.video_image = None;
                         self.teletext_frame = None;
+                        self.teletext_image = None;
                         self.teletext_visible = false;
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
