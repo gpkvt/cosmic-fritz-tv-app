@@ -173,7 +173,7 @@ impl cosmic::Application for TvApp {
         match message {
             Message::CopyStatus => {
                 return cosmic::iced::clipboard::write(self.status.clone())
-                    .map(|_| cosmic::Action::App(Message::Noop));
+                    .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
             Message::SelectPage(page) => {
