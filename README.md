@@ -1,50 +1,59 @@
 # COSMIC FRITZ! TV
 
-A native COSMIC TV and radio application for SAT>IP servers, initially targeting
-the AVM FRITZ!Box 6690 Cable.
+A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U8 playlists. The first target is the AVM FRITZ!Box 6690 Cable, but the playlist and playback architecture is not AVM-specific.
 
 ## Current implementation
 
-This first source drop establishes the reusable backend foundation:
+- **Native COSMIC shell** with TV, Radio, Programme Guide and Recordings sections.
+- **M3U/M3U8 import** through the desktop file chooser.
+- **Generic playlist parsing** for `#EXTM3U`, `#EXTINF`, quoted attributes, `#EXTGRP`, `#EXTVLCOPT`, absolute and relative stream URLs.
+- **Persistent channel library** in SQLite under `$XDG_DATA_HOME/cosmic-fritz-tv/tv.sqlite3` (normally `~/.local/share/cosmic-fritz-tv/tv.sqlite3`).
+- **EPG domain model** with now/next lookup and programme search.
+- **Reminder persistence schema** and APIs.
+- **SAT>IP RTSP foundation** for DVB-C SETUP/PLAY/TEARDOWN and RTP reception.
 
-- Generic Extended M3U parsing (`#EXTM3U`, `#EXTINF`, VLC attributes,
-  `#EXTVLCOPT`, groups and arbitrary stream URLs).
-- SAT>IP RTSP session setup with DVB-C tune parameters.
-- Correct use of the server-assigned `com.ses.streamID` for PLAY and TEARDOWN.
-- RTP/RTCP UDP socket allocation before SETUP.
-- Unit tests for playlist metadata and SAT>IP URI generation.
+The current UI is an application shell: the preview is still a placeholder. Embedded video playback, DVB EIT/XMLTV ingestion, reminder notifications, multiview and tuner orchestration are not yet complete. The SAT>IP backend has not yet been verified against live RTP media.
 
-It deliberately does not claim that media playback is complete yet. The next
-implementation layer connects received RTP transport-stream payloads to
-GStreamer, followed by the libcosmic application shell.
+## Workspace
 
-## Build
+- `fritz-tv-core`: playlist, SAT>IP and EPG domain logic.
+- `fritz-tv-store`: SQLite channel, programme and reminder persistence.
+- `fritz-tv-app`: native libcosmic application and playlist import.
 
-On Pop!_OS 24.04 / Ubuntu 24.04, install build dependencies from the system
-repositories:
+## Build dependencies
+
+Use the Pop!_OS/Ubuntu system repositories for native build dependencies:
 
 ```sh
-sudo apt install build-essential pkg-config libssl-dev
-cargo test --workspace
+sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libsqlite3-dev
 ```
 
-Rust toolchain installation is intentionally not prescribed here; use the
-toolchain already managed on the system.
+The current upstream libcosmic revision declares Rust 1.93 or newer. Check `rustc --version`; if the distro package is older, do not install an unofficial toolchain over it. We will need to pin a compatible libcosmic revision or use a newer official distribution package.
 
-## Playlist support
+Run the backend tests:
 
-The importer accepts ordinary M3U/M3U8 files. SAT>IP tuning can be supplied in
-the stream URL query, for example:
+```sh
+cargo test -p fritz-tv-core -p fritz-tv-store
+```
+
+Build and launch the COSMIC shell:
+
+```sh
+cargo run -p fritz-tv-app
+```
+
+## SAT>IP
+
+DVB-C tuning is represented as SAT>IP query parameters, for example:
 
 `rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc&sr=6900&mtype=256qam&pids=all`
 
-Regular HTTP(S) streams are retained as ordinary stream URLs. Channel type can
-be inferred from `group-title` or an explicit `radio`/`tv` group; otherwise the
-entry is classified as TV.
+The FRITZ!Box's assigned `com.ses.streamID` is used for subsequent PLAY and TEARDOWN requests. A successful RTSP SETUP alone does not prove that the selected frequency carries a valid transport stream.
 
-## Architecture direction
+## Planned milestones
 
-- `fritz-tv-core`: playlist, SAT>IP, tuner/session and EPG domain logic.
-- `fritz-tv-ui`: native libcosmic application.
-- GStreamer: transport-stream demux and playback.
-- SQLite: channel metadata, EPG and persistent reminders.
+1. Complete RTP/MPEG-TS parsing, session keepalive and a four-session tuner manager.
+2. Connect SAT>IP and ordinary HTTP(S) streams to GStreamer.
+3. Embed video in the COSMIC window and implement audio selection/mute.
+4. Add DVB EIT and XMLTV EPG ingestion, search and reminders/notifications.
+5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
