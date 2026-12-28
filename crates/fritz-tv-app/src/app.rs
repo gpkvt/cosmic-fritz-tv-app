@@ -66,6 +66,7 @@ pub struct TvApp {
     playback_active: bool,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
+    satip_progress: Arc<Mutex<Option<String>>>,
     status: String,
 }
 
@@ -101,6 +102,7 @@ impl cosmic::Application for TvApp {
             playback_active: false,
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
+            satip_progress: Arc::new(Mutex::new(None)),
             status,
         };
         let title_task = app.core.main_window_id()
@@ -285,9 +287,11 @@ impl cosmic::Application for TvApp {
                                         let host = url.host_str().unwrap_or_default().to_owned();
                                         let port = url.port().unwrap_or(554);
                                         let error_slot = self.satip_error.clone();
+                                        let progress = self.satip_progress.clone();
                                         let eit_queue = self.eit_queue.clone();
+                                        if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, eit_queue).await;
+                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -351,6 +355,11 @@ impl cosmic::Application for TvApp {
                             for programme in &incoming { let _ = store.upsert_programme(programme); }
                             if let Ok(all) = store.load_programmes() { self.programmes = all; }
                         }
+                    }
+                }
+                if let Ok(mut slot) = self.satip_progress.lock() {
+                    if let Some(progress) = slot.as_ref() {
+                        self.status = progress.clone();
                     }
                 }
                 if let Ok(mut slot) = self.satip_error.lock() {
@@ -760,6 +769,7 @@ async fn run_satip_stream(
     params: DvbCParams,
     input: fritz_tv_playback::TsInput,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
+    progress: Arc<Mutex<Option<String>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -767,11 +777,21 @@ async fn run_satip_stream(
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
+    if let Ok(mut slot) = progress.lock() {
+        *slot = Some(format!("SAT>IP tuner {} connected; waiting for RTP packets…", lease.session().stream_id()));
+    }
+    let mut received_packets = 0u64;
     let mut buffer = vec![0u8; 65536];
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let receive_result = loop {
         match lease.session().receive_rtp_timeout(&mut buffer).await {
             Ok((length, _source)) => {
+                received_packets += 1;
+                if received_packets == 1 || received_packets % 100 == 0 {
+                    if let Ok(mut slot) = progress.lock() {
+                        *slot = Some(format!("Receiving SAT>IP stream: {received_packets} RTP packets"));
+                    }
+                }
                 let Ok(packet) = RtpPacket::parse(&buffer[..length]) else { continue };
                 let Ok(transport_stream) = packet.mpeg_ts() else { continue };
                 for ts_packet in transport_stream.chunks_exact(188) {
@@ -790,6 +810,11 @@ async fn run_satip_stream(
                 if let Err(error) = input.push(transport_stream) { break Err(error.to_string()); }
             }
             Err(SatIpError::Timeout) => {
+                if received_packets == 0 {
+                    if let Ok(mut slot) = progress.lock() {
+                        *slot = Some("SAT>IP RTSP session is active, but no RTP packets have arrived yet.".into());
+                    }
+                }
                 if let Err(error) = lease.session_mut().keep_alive().await {
                     break Err(format!("SAT>IP keepalive failed: {error}"));
                 }
