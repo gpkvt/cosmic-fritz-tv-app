@@ -1565,52 +1565,59 @@ impl TvApp {
     }
 }
 
-/// Split live frames into small raster tiles. Iced 0.14 uploads RGBA handles
-/// larger than 2 MiB asynchronously; replacing those handles at video frame
-/// rate can continually supersede pending uploads and produce a flickering
-/// or blank image. Keeping each tile below that threshold makes each upload
-/// synchronous while preserving the original decoded resolution.
+/// Keep each live frame below Iced's asynchronous large-image upload
+/// threshold. Multiple image widgets caused visible horizontal seams/splits,
+/// so downsample oversized frames once and render a single continuous image.
 fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
-    const MAX_TILE_PIXELS: u64 = 520_000;
-    let width = frame.width as usize;
-    let height = frame.height as usize;
-    if width == 0 || height == 0 || frame.pixels.len() != width.saturating_mul(height).saturating_mul(4) {
+    const MAX_IMAGE_PIXELS: u64 = 520_000;
+    let source_width = frame.width as usize;
+    let source_height = frame.height as usize;
+    if source_width == 0
+        || source_height == 0
+        || frame.pixels.len()
+            != source_width.saturating_mul(source_height).saturating_mul(4)
+    {
         return Vec::new();
     }
 
-    // Use full-width horizontal bands only. A 2x2 tile grid can look like
-    // separate video panes when the image widgets receive independent layout
-    // constraints. Full-width bands preserve one continuous picture.
-    let rows = ((width as u64 * height as u64).div_ceil(MAX_TILE_PIXELS)) as usize;
-    let mut tiles = Vec::with_capacity(rows);
-    for row in 0..rows {
-        let y_start = row * height / rows;
-        let y_end = (row + 1) * height / rows;
-        let mut pixels = Vec::with_capacity(width * (y_end - y_start) * 4);
-        for y in y_start..y_end {
-            let start = y * width * 4;
-            let end = start + width * 4;
-            pixels.extend_from_slice(&frame.pixels[start..end]);
+    let source_pixels = source_width as u64 * source_height as u64;
+    let scale = if source_pixels > MAX_IMAGE_PIXELS {
+        (MAX_IMAGE_PIXELS as f64 / source_pixels as f64).sqrt()
+    } else {
+        1.0
+    };
+    let width = ((source_width as f64 * scale).floor() as usize).max(1);
+    let height = ((source_height as f64 * scale).floor() as usize).max(1);
+    let mut pixels = Vec::with_capacity(width * height * 4);
+
+    for y in 0..height {
+        let source_y = (y * source_height / height).min(source_height - 1);
+        for x in 0..width {
+            let source_x = (x * source_width / width).min(source_width - 1);
+            let offset = (source_y * source_width + source_x) * 4;
+            pixels.extend_from_slice(&frame.pixels[offset..offset + 4]);
         }
-        tiles.push(vec![cosmic::iced::widget::image::Handle::from_rgba(
-            width as u32, (y_end - y_start) as u32, pixels,
-        )]);
     }
-    tiles
+
+    vec![vec![cosmic::iced::widget::image::Handle::from_rgba(
+        width as u32,
+        height as u32,
+        pixels,
+    )]]
 }
 
 fn video_image_view(tiles: &[Vec<cosmic::iced::widget::image::Handle>]) -> Element<'_, Message> {
-    let mut image_rows = widget::column::with_capacity(tiles.len()).spacing(0);
-    for tile_row in tiles {
-        if let Some(tile) = tile_row.first() {
-            image_rows = image_rows.push(
-                widget::image(tile.clone())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-            );
-        }
+    if let Some(tile) = tiles.first().and_then(|row| row.first()) {
+        widget::image(tile.clone())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    } else {
+        widget::container(cosmic::iced::widget::Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
-    image_rows.width(Length::Fill).height(Length::Fill).into()
 }
 
 fn status_row(status: &str) -> Element<'_, Message> {
