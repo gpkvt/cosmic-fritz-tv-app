@@ -5,7 +5,7 @@ use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket,
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
 use std::{collections::HashMap, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -814,13 +814,18 @@ async fn run_satip_stream(
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
     let client_port = lease.session().rtp.local_addr().map(|address| address.port()).unwrap_or_default();
+    let negotiated_transport = lease.session().negotiated_transport.as_deref()
+        .unwrap_or("Transport header missing").to_owned();
     if let Ok(mut slot) = progress.lock() {
         *slot = Some(format!(
-            "SAT>IP tuner {} connected on RTP port {client_port}; waiting for packets…",
+            "SAT>IP tuner {} on local RTP port {client_port}; negotiated: {negotiated_transport}",
             lease.session().stream_id()
         ));
     }
     let mut received_packets = 0u64;
+    let mut window_packets = 0u64;
+    let mut window_bytes = 0u64;
+    let mut last_rate_update = Instant::now();
     let mut valid_rtp_packets = 0u64;
     let mut valid_ts_packets = 0u64;
     let mut invalid_rtp_packets = 0u64;
@@ -832,6 +837,8 @@ async fn run_satip_stream(
         match lease.session().receive_rtp_timeout(&mut buffer).await {
             Ok((length, source)) => {
                 received_packets += 1;
+                window_packets += 1;
+                window_bytes += length as u64;
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
                         valid_rtp_packets += 1;
@@ -872,12 +879,18 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
-                if received_packets == 1 || received_packets % 100 == 0 {
+                if last_rate_update.elapsed() >= Duration::from_secs(2) {
+                    let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
+                    let packets_per_second = window_packets as f64 / elapsed;
+                    let megabits_per_second = (window_bytes as f64 * 8.0 / elapsed) / 1_000_000.0;
                     if let Ok(mut slot) = progress.lock() {
                         *slot = Some(format!(
-                            "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} MPEG-TS packets. {last_packet_info}"
+                            "SAT>IP: {packets_per_second:.1} RTP packets/s · {megabits_per_second:.2} Mbit/s · {received_packets} total · {valid_ts_packets} MPEG-TS packets · source {source}. {last_packet_info}"
                         ));
                     }
+                    window_packets = 0;
+                    window_bytes = 0;
+                    last_rate_update = Instant::now();
                 }
                 for ts_packet in transport_stream.chunks_exact(188) {
                     if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
