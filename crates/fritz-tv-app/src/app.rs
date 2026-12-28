@@ -92,7 +92,9 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
+    video_image: Option<cosmic::iced::widget::image::Handle>,
     teletext_frame: Option<VideoFrame>,
+    teletext_image: Option<cosmic::iced::widget::image::Handle>,
     teletext_visible: bool,
     teletext_page: String,
     teletext_subpage: String,
@@ -150,7 +152,9 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             player,
             video_frame: None,
+            video_image: None,
             teletext_frame: None,
+            teletext_image: None,
             teletext_visible: false,
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
@@ -197,11 +201,8 @@ impl cosmic::Application for TvApp {
 
     fn view(&self) -> Element<'_, Message> {
         if self.fullscreen_video {
-            let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                let handle = cosmic::iced::widget::image::Handle::from_rgba(
-                    frame.width, frame.height, frame.pixels.as_ref().clone(),
-                );
-                widget::image(handle).width(Length::Fill).height(Length::Fill).into()
+            let video: Element<'_, Message> = if let Some(handle) = &self.video_image {
+                widget::image(handle.clone()).width(Length::Fill).height(Length::Fill).into()
             } else {
                 widget::text::title2("Waiting for live video…").into()
             };
@@ -378,7 +379,9 @@ impl cosmic::Application for TvApp {
                         self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
+                        self.video_image = None;
                         self.teletext_frame = None;
+                        self.teletext_image = None;
                         self.teletext_visible = false;
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
@@ -546,7 +549,9 @@ impl cosmic::Application for TvApp {
                     self.programme_info_visible = true;
                     self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
                     self.video_frame = None;
+                    self.video_image = None;
                     self.teletext_frame = None;
+                    self.teletext_image = None;
                     self.teletext_visible = false;
                     self.teletext_page = "100".into();
                     self.teletext_subpage.clear();
@@ -557,7 +562,7 @@ impl cosmic::Application for TvApp {
                             .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
                             .cloned();
                         let next = self.programmes.iter()
-                            .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
+                            .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                             .min_by_key(|programme| programme.start)
                             .cloned();
                         self.radio_now_playing = RadioNowPlaying {
@@ -698,7 +703,9 @@ impl cosmic::Application for TvApp {
                 self.selected_channel_page = None;
                 self.playback_active = false;
                 self.video_frame = None;
+                self.video_image = None;
                 self.teletext_frame = None;
+                self.teletext_image = None;
                 self.teletext_visible = false;
                 self.status = "Playback stopped.".into();
             }
@@ -861,6 +868,9 @@ impl cosmic::Application for TvApp {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new {
                             let first_frame = self.video_frame.is_none();
+                            self.video_image = Some(cosmic::iced::widget::image::Handle::from_rgba(
+                                frame.width, frame.height, frame.pixels.as_ref().clone(),
+                            ));
                             self.video_frame = Some(frame);
                             if first_frame {
                                 self.status = "Live video received and decoded.".into();
@@ -869,7 +879,12 @@ impl cosmic::Application for TvApp {
                     }
                     if let Some(frame) = player.latest_teletext_frame() {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new { self.teletext_frame = Some(frame); }
+                        if is_new {
+                            self.teletext_image = Some(cosmic::iced::widget::image::Handle::from_rgba(
+                                frame.width, frame.height, frame.pixels.as_ref().clone(),
+                            ));
+                            self.teletext_frame = Some(frame);
+                        }
                     }
                 }
             }
@@ -934,9 +949,9 @@ impl TvApp {
         let now = chrono::Utc::now().timestamp();
         let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
         let current = channel.and_then(|channel| self.programmes.iter()
-            .find(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now)));
+            .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now)));
         let next = channel.and_then(|channel| self.programmes.iter()
-            .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
+            .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
             .min_by_key(|programme| programme.start));
         let clock = |timestamp: i64, format: &str| {
             chrono::DateTime::from_timestamp(timestamp, 0)
@@ -1037,18 +1052,13 @@ impl TvApp {
             }
         }
 
-        let displayed_frame = if self.teletext_visible {
-            self.teletext_frame.as_ref().or(self.video_frame.as_ref())
+        let displayed_image = if self.teletext_visible {
+            self.teletext_image.as_ref().or(self.video_image.as_ref())
         } else {
-            self.video_frame.as_ref()
+            self.video_image.as_ref()
         };
-        let preview_content: Element<'_, Message> = if let Some(frame) = displayed_frame {
-            let handle = cosmic::iced::widget::image::Handle::from_rgba(
-                frame.width,
-                frame.height,
-                frame.pixels.as_ref().clone(),
-            );
-            widget::image(handle).width(Length::Fill).height(Length::Fill).into()
+        let preview_content: Element<'_, Message> = if let Some(handle) = displayed_image {
+            widget::image(handle.clone()).width(Length::Fill).height(Length::Fill).into()
         } else {
             widget::column::with_capacity(2)
                 .push(widget::text::title2("TV preview"))
@@ -1127,10 +1137,10 @@ impl TvApp {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
                 let current = self.programmes.iter()
                     .enumerate()
-                    .filter(|(_, programme)| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now))
+                    .filter(|(_, programme)| programme_matches_channel(programme, channel) && programme.contains(now))
                     .min_by_key(|(_, programme)| programme.start);
                 let next = self.programmes.iter()
-                    .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                     .min_by_key(|programme| programme.start);
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
