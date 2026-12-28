@@ -106,6 +106,7 @@ pub struct TvApp {
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
     programmes: Vec<Programme>,
+    programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
     guide_page_offset: usize,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
@@ -170,6 +171,7 @@ impl cosmic::Application for TvApp {
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
             programmes: Vec::new(),
+            programme_index: HashMap::new(),
             guide_search: String::new(),
             guide_page_offset: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
@@ -487,6 +489,7 @@ impl cosmic::Application for TvApp {
             Message::EpgLoaded(result) => match result {
                 Ok(programmes) => {
                     self.programmes = programmes;
+                    self.rebuild_programme_index();
                     self.status = format!("Loaded {} programme entries into the guide.", self.programmes.len());
                 }
                 Err(error) if error == "EPG import cancelled" => {}
@@ -981,9 +984,52 @@ impl TvApp {
         if let Ok(dir) = app_data_dir() {
             if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
                 for programme in &incoming { let _ = store.upsert_programme(programme); }
-                if let Ok(all) = store.load_programmes() { self.programmes = all; }
+                if let Ok(all) = store.load_programmes() {
+                    self.programmes = all;
+                    self.rebuild_programme_index();
+                }
             }
         }
+    }
+
+    fn rebuild_programme_index(&mut self) {
+        let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+        for (programme_index, programme) in self.programmes.iter().enumerate() {
+            let raw = programme.channel_id.to_ascii_lowercase();
+            let normalized = normalized_channel_identity(&programme.channel_id);
+            for key in [raw, normalized] {
+                if !key.is_empty() {
+                    let entries = index.entry(key).or_default();
+                    if entries.last().copied() != Some(programme_index) {
+                        entries.push(programme_index);
+                    }
+                }
+            }
+        }
+        self.programme_index = index;
+    }
+
+    fn programme_candidates(&self, channel: &ChannelEntry) -> Vec<usize> {
+        let mut candidates = Vec::new();
+        let name = channel.name.to_ascii_lowercase();
+        let normalized_name = normalized_channel_identity(&channel.name);
+        for key in [name, normalized_name] {
+            if let Some(indices) = self.programme_index.get(&key) {
+                candidates.extend(indices.iter().copied());
+            }
+        }
+        if let Some(tvg_id) = channel.tvg_id.as_deref() {
+            let raw = tvg_id.to_ascii_lowercase();
+            let normalized = normalized_channel_identity(tvg_id);
+            for key in [raw, normalized] {
+                if let Some(indices) = self.programme_index.get(&key) {
+                    candidates.extend(indices.iter().copied());
+                }
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
     }
 
     fn record_status(&mut self) {
@@ -1002,11 +1048,12 @@ impl TvApp {
     fn programme_info_overlay(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
         let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
-        let current = channel.and_then(|channel| self.programmes.iter()
-            .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now)));
-        let next = channel.and_then(|channel| self.programmes.iter()
-            .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
-            .min_by_key(|programme| programme.start));
+        let candidates = channel.map(|channel| self.programme_candidates(channel)).unwrap_or_default();
+        let current = candidates.iter().filter_map(|index| self.programmes.get(*index))
+            .find(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.contains(now));
+        let next = candidates.iter().filter_map(|index| self.programmes.get(*index))
+            .filter(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.start >= now)
+            .min_by_key(|programme| programme.start);
         let clock = |timestamp: i64, format: &str| {
             chrono::DateTime::from_timestamp(timestamp, 0)
                 .map(|dt| dt.with_timezone(&chrono::Local).format(format).to_string())
@@ -1185,20 +1232,8 @@ impl TvApp {
     fn guide_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
         let query = self.guide_search.trim().to_lowercase();
-        // Index programme entries once. The previous view scanned the complete
-        // EPG several times for every channel, making large XMLTV databases
-        // quadratic during every UI redraw.
-        let mut programmes_by_channel: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, programme) in self.programmes.iter().enumerate() {
-            programmes_by_channel
-                .entry(normalized_channel_identity(&programme.channel_id))
-                .or_default()
-                .push(index);
-            programmes_by_channel
-                .entry(programme.channel_id.to_ascii_lowercase())
-                .or_default()
-                .push(index);
-        }
+        // The programme index is rebuilt only when EPG data changes, not on
+        // every guide redraw or search keystroke.
         let mut rows = widget::column::with_capacity(40).spacing(8);
         let page_size = 40usize;
         let mut matching_channels = Vec::new();
@@ -1206,17 +1241,7 @@ impl TvApp {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
-                let mut candidate_indices = programmes_by_channel
-                    .get(&normalized_channel_identity(&channel.name))
-                    .cloned()
-                    .unwrap_or_default();
-                if let Some(tvg_id) = channel.tvg_id.as_deref() {
-                    if let Some(indices) = programmes_by_channel.get(&tvg_id.to_ascii_lowercase()) {
-                        candidate_indices.extend(indices.iter().copied());
-                    }
-                }
-                candidate_indices.sort_unstable();
-                candidate_indices.dedup();
+                let candidate_indices = self.programme_candidates(channel);
                 let current = candidate_indices.iter().filter_map(|index| {
                     let programme = &self.programmes[*index];
                     (programme_matches_channel(programme, channel) && programme.contains(now))
