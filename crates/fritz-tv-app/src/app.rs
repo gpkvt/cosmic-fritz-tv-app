@@ -1167,6 +1167,30 @@ impl TvApp {
             .into()
     }
 
+    fn tv_page_heading(&self) -> Element<'_, Message> {
+        let channel = self.selected_channel
+            .filter(|_| self.selected_channel_page == Some(Page::Tv))
+            .and_then(|index| self.tv_channels.get(index));
+
+        if let Some(channel) = channel {
+            let now = chrono::Utc::now().timestamp();
+            let current_show = self.programme_candidates(channel)
+                .into_iter()
+                .filter_map(|index| self.programmes.get(index))
+                .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now));
+
+            let mut heading = widget::column::with_capacity(2)
+                .push(widget::text::title1(&channel.name))
+                .spacing(2);
+            if let Some(programme) = current_show {
+                heading = heading.push(widget::text::caption(&programme.title));
+            }
+            heading.into()
+        } else {
+            widget::text::title1("TV channels").into()
+        }
+    }
+
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(6);
         if channels.is_empty() {
@@ -1254,7 +1278,7 @@ impl TvApp {
         };
 
         widget::column::with_capacity(9)
-            .push(widget::text::title1(self.page.title()))
+            .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() })
             .push(widget::row::with_capacity(4)
                  .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
