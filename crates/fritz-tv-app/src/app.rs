@@ -932,6 +932,7 @@ async fn run_satip_stream(
     let mut valid_ts_packets = 0u64;
     let mut invalid_rtp_packets = 0u64;
     let mut invalid_ts_packets = 0u64;
+    let mut empty_rtp_packets = 0u64;
     let mut last_packet_info = String::from("no packet received");
     let mut packet_sizes = BTreeMap::<usize, u64>::new();
     let mut payload_types = BTreeMap::<u8, u64>::new();
@@ -1030,11 +1031,17 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
-                        log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
+                        log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
                 *payload_types.entry(packet.payload_type).or_default() += 1;
+                if packet.payload.is_empty() {
+                    empty_rtp_packets += 1;
+                    last_packet_info = format!("empty RTP payload (PT={}, sequence={})", packet.payload_type, packet.sequence_number);
+                    log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
+                    continue;
+                }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
@@ -1097,6 +1104,7 @@ async fn run_satip_stream(
 fn log_satip_packet_diagnostics(
     satip_log: &Arc<Mutex<Vec<String>>>,
     received_packets: u64,
+    empty_rtp_packets: u64,
     packet_sizes: &BTreeMap<usize, u64>,
     payload_types: &BTreeMap<u8, u64>,
     invalid_rtp: &BTreeMap<String, u64>,
@@ -1107,7 +1115,7 @@ fn log_satip_packet_diagnostics(
     if *logged || received_packets < 100 { return; }
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!(
-            "SAT>IP first 100-packet diagnostics:\nDatagram sizes: {packet_sizes:?}\nRTP payload types: {payload_types:?}\nInvalid RTP reasons: {invalid_rtp:?}\nRejected MPEG-TS reasons: {invalid_ts:?}\nPacket header samples:\n{}",
+            "SAT>IP first 100-packet diagnostics:\nEmpty RTP packets: {empty_rtp_packets}\nDatagram sizes: {packet_sizes:?}\nRTP payload types: {payload_types:?}\nInvalid RTP reasons: {invalid_rtp:?}\nRejected MPEG-TS reasons: {invalid_ts:?}\nPacket header samples:\n{}",
             samples.join("\n")
         ));
     }
