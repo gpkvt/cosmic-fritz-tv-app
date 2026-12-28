@@ -441,17 +441,16 @@ impl cosmic::Application for TvApp {
                     *progress = None;
                 }
                 match result {
-                    Ok(host) => {
-                        let discovered_address = host.rsplit_once('(')
-                            .map(|(_, address)| address.trim_end_matches(')').trim().to_owned())
-                            .unwrap_or_else(|| host.clone());
-                        match crate::fritzbox::validate_manual_address(&discovered_address) {
+                    Ok(address) => {
+                        match crate::fritzbox::validate_manual_address(&address) {
                             Ok(address) => {
+                                // Update the controlled Settings field immediately and persist
+                                // the discovered address for the next application launch.
                                 self.fritzbox_address = address.clone();
                                 let _ = save_fritzbox_address(&address);
-                                self.status = format!("Found FRITZ!Box at {address}. Its address is filled in below; use “Import channels + logos from FRITZ!Box” to load the channel lists.");
+                                self.status = format!("Found FRITZ!Box at {address}. The Settings address field is now populated; use “Import channels + logos from FRITZ!Box” to load the channel lists.");
                             }
-                            Err(_) => self.status = format!("Found {host}, but could not extract a usable LAN address. Enter it manually below."),
+                            Err(_) => self.status = format!("Discovery returned {address}, but it is not a usable private LAN IPv4 address. Enter it manually below."),
                         }
                     }
                     Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
