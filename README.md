@@ -62,5 +62,5 @@ The FRITZ!Box's assigned `com.ses.streamID` is used for subsequent PLAY and TEAR
 1. Verify integrated SAT>IP live playback against the FRITZ!Box 6690 and harden tuner lifecycle/reconnect.
 2. Discover the FRITZ!Box channel-logo resource paths; current imports cache logos only when the playlist exposes logo URLs.
 3. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
-4. Populate radio now/next fields from XMLTV/EPG data and station-provided stream metadata.
+4. Keep radio now/next programme information refreshed during playback and merge station-provided stream metadata.
 5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
