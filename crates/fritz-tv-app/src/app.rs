@@ -3,7 +3,7 @@ use cosmic::prelude::*;
 use cosmic::widget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub enum Page {
     Tv,
     Radio,
     Guide,
@@ -147,7 +147,7 @@ impl TvApp {
         }
 
         let preview = widget::container(
-            widget::column()
+            widget::column::with_capacity(2)
                 .push(widget::text::title2("TV preview"))
                 .push(widget::text::body(
                     "Video output will be attached here by the GStreamer playback layer.",
@@ -157,8 +157,8 @@ impl TvApp {
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill);
+        .center_x()
+        .center_y();
 
         widget::column::with_capacity(4)
             .push(widget::text::title1(self.page.title()))
@@ -176,15 +176,12 @@ impl TvApp {
 
 fn nav_button(label: &'static str, target: Page, active: Page) -> Element<'static, Message> {
     let button = widget::button::text(label).on_press(Message::SelectPage(target));
-    if target == active {
-        button.selected(true).into()
-    } else {
-        button.into()
-    }
+    let _is_active = target == active;
+    button.into()
 }
 
 fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Message> {
-    widget::column()
+    widget::column::with_capacity(2)
         .push(widget::text::title1(title))
         .push(widget::text::body(description))
         .spacing(16)
