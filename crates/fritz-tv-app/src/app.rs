@@ -1666,11 +1666,11 @@ impl TvApp {
     }
 }
 
-/// Keep each live frame below Iced's asynchronous large-image upload
-/// threshold. Multiple image widgets caused visible horizontal seams/splits,
-/// so downsample oversized frames once and render a single continuous image.
+/// Preserve broadcast detail while keeping per-frame GPU uploads bounded.
+/// Lanczos resampling avoids the aliasing and broken-looking text produced by
+/// the former nearest-neighbour 520k-pixel reduction.
 fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
-    const MAX_IMAGE_PIXELS: u64 = 520_000;
+    const MAX_IMAGE_PIXELS: u64 = 1_500_000;
     let source_width = frame.width as usize;
     let source_height = frame.height as usize;
     if source_width == 0
@@ -1689,16 +1689,24 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
     };
     let width = ((source_width as f64 * scale).floor() as usize).max(1);
     let height = ((source_height as f64 * scale).floor() as usize).max(1);
-    let mut pixels = Vec::with_capacity(width * height * 4);
 
-    for y in 0..height {
-        let source_y = (y * source_height / height).min(source_height - 1);
-        for x in 0..width {
-            let source_x = (x * source_width / width).min(source_width - 1);
-            let offset = (source_y * source_width + source_x) * 4;
-            pixels.extend_from_slice(&frame.pixels[offset..offset + 4]);
-        }
-    }
+    let pixels = if width == source_width && height == source_height {
+        frame.pixels.as_ref().clone()
+    } else {
+        let Some(source) = image::RgbaImage::from_raw(
+            source_width as u32,
+            source_height as u32,
+            frame.pixels.as_ref().clone(),
+        ) else {
+            return Vec::new();
+        };
+        image::imageops::resize(
+            &source,
+            width as u32,
+            height as u32,
+            image::imageops::FilterType::Lanczos3,
+        ).into_raw()
+    };
 
     vec![vec![cosmic::iced::widget::image::Handle::from_rgba(
         width as u32,
@@ -1712,6 +1720,7 @@ fn video_image_view(tiles: &[Vec<cosmic::iced::widget::image::Handle>]) -> Eleme
         widget::image(tile.clone())
             .width(Length::Fill)
             .height(Length::Fill)
+            .content_fit(cosmic::iced::ContentFit::Contain)
             .into()
     } else {
         widget::container(cosmic::iced::widget::Space::new())
