@@ -2111,11 +2111,14 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
     let bytes = file.read().await;
     let input = decode_xmltv_bytes(&bytes)?;
     let mut guide = XmltvGuide::parse(&input).map_err(|e| e.to_string())?;
-    // Import only the rolling 24-hour history and the nearest 2,500
-    // current/upcoming entries. Store-level pruning applies the same policy
-    // to DVB EIT updates and any previously persisted data.
-    let cutoff = chrono::Utc::now().timestamp().saturating_sub(24 * 60 * 60);
-    guide.programmes.retain(|programme| programme.end > cutoff);
+    // Import only the rolling 24-hour history through the next 24 hours.
+    // Store-level filtering applies the same window to DVB EIT and persisted data.
+    let now = chrono::Utc::now().timestamp();
+    let past_cutoff = now.saturating_sub(24 * 60 * 60);
+    let future_cutoff = now.saturating_add(24 * 60 * 60);
+    guide.programmes.retain(|programme|
+        programme.end > past_cutoff && programme.start <= future_cutoff
+    );
     guide.programmes.sort_by_key(|programme| programme.start);
     guide.programmes.truncate(2_500);
     let dir = app_data_dir()?;
