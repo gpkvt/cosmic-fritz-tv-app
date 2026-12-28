@@ -478,8 +478,8 @@ impl cosmic::Application for TvApp {
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
@@ -501,8 +501,8 @@ impl cosmic::Application for TvApp {
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
                     }
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
