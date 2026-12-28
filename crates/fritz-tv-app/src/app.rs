@@ -25,6 +25,7 @@ impl Page {
 }
 
 pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>);
+type VideoImageTiles = Vec<Vec<cosmic::iced::widget::image::Handle>>;
 
 #[derive(Debug, Clone)]
 struct ChannelEntry {
@@ -94,9 +95,9 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
-    video_image: Option<cosmic::iced::widget::image::Handle>,
+    video_image: Option<VideoImageTiles>,
     teletext_frame: Option<VideoFrame>,
-    teletext_image: Option<cosmic::iced::widget::image::Handle>,
+    teletext_image: Option<VideoImageTiles>,
     teletext_visible: bool,
     teletext_page: String,
     teletext_subpage: String,
@@ -214,11 +215,8 @@ impl cosmic::Application for TvApp {
             // Native fullscreen video with the EPG panel layered over the
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
-            let video: Element<'_, Message> = if let Some(handle) = &self.video_image {
-                widget::image(handle.clone())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
+            let video: Element<'_, Message> = if let Some(tiles) = &self.video_image {
+                video_image_view(tiles)
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
@@ -927,9 +925,7 @@ impl cosmic::Application for TvApp {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new {
                             let first_frame = self.video_frame.is_none();
-                            self.video_image = Some(cosmic::iced::widget::image::Handle::from_rgba(
-                                frame.width, frame.height, frame.pixels.as_ref().clone(),
-                            ));
+                            self.video_image = Some(video_image_tiles(&frame));
                             self.video_frame = Some(frame);
                             self.last_video_frame_at = Some(Instant::now());
                             if first_frame {
@@ -940,9 +936,7 @@ impl cosmic::Application for TvApp {
                     if let Some(frame) = player.latest_teletext_frame() {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new {
-                            self.teletext_image = Some(cosmic::iced::widget::image::Handle::from_rgba(
-                                frame.width, frame.height, frame.pixels.as_ref().clone(),
-                            ));
+                            self.teletext_image = Some(video_image_tiles(&frame));
                             self.teletext_frame = Some(frame);
                         }
                     }
@@ -1112,13 +1106,13 @@ impl TvApp {
             }
         }
 
-        let displayed_image = if self.teletext_visible {
+        let displayed_images = if self.teletext_visible {
             self.teletext_image.as_ref().or(self.video_image.as_ref())
         } else {
             self.video_image.as_ref()
         };
-        let preview_content: Element<'_, Message> = if let Some(handle) = displayed_image {
-            widget::image(handle.clone()).width(Length::Fill).height(Length::Fill).into()
+        let preview_content: Element<'_, Message> = if let Some(tiles) = displayed_images {
+            video_image_view(tiles)
         } else {
             widget::column::with_capacity(2)
                 .push(widget::text::title2("TV preview"))
@@ -1491,6 +1485,75 @@ impl TvApp {
             .height(Length::Fill)
             .into()
     }
+}
+
+/// Split live frames into small raster tiles. Iced 0.14 uploads RGBA handles
+/// larger than 2 MiB asynchronously; replacing those handles at video frame
+/// rate can continually supersede pending uploads and produce a flickering
+/// or blank image. Keeping each tile below that threshold makes each upload
+/// synchronous while preserving the original decoded resolution.
+fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
+    const MAX_TILE_PIXELS: u64 = 520_000;
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    if width == 0 || height == 0 || frame.pixels.len() != width.saturating_mul(height).saturating_mul(4) {
+        return Vec::new();
+    }
+
+    let mut columns = 1usize;
+    let mut rows = 1usize;
+    loop {
+        let tile_width = width.div_ceil(columns);
+        let tile_height = height.div_ceil(rows);
+        if (tile_width as u64).saturating_mul(tile_height as u64) <= MAX_TILE_PIXELS {
+            break;
+        }
+        if tile_width >= tile_height {
+            columns += 1;
+        } else {
+            rows += 1;
+        }
+    }
+
+    let mut tiles = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let y_start = row * height / rows;
+        let y_end = (row + 1) * height / rows;
+        let mut tile_row = Vec::with_capacity(columns);
+        for column in 0..columns {
+            let x_start = column * width / columns;
+            let x_end = (column + 1) * width / columns;
+            let tile_width = x_end - x_start;
+            let tile_height = y_end - y_start;
+            let mut pixels = Vec::with_capacity(tile_width * tile_height * 4);
+            for y in y_start..y_end {
+                let start = (y * width + x_start) * 4;
+                let end = (y * width + x_end) * 4;
+                pixels.extend_from_slice(&frame.pixels[start..end]);
+            }
+            tile_row.push(cosmic::iced::widget::image::Handle::from_rgba(
+                tile_width as u32, tile_height as u32, pixels,
+            ));
+        }
+        tiles.push(tile_row);
+    }
+    tiles
+}
+
+fn video_image_view(tiles: &[Vec<cosmic::iced::widget::image::Handle>]) -> Element<'_, Message> {
+    let mut image_rows = widget::column::with_capacity(tiles.len()).spacing(0);
+    for tile_row in tiles {
+        let mut row = widget::row::with_capacity(tile_row.len()).spacing(0);
+        for tile in tile_row {
+            row = row.push(
+                widget::image(tile.clone())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            );
+        }
+        image_rows = image_rows.push(row.height(Length::Fill));
+    }
+    image_rows.width(Length::Fill).height(Length::Fill).into()
 }
 
 fn status_row(status: &str) -> Element<'_, Message> {
