@@ -194,6 +194,17 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
+            cosmic::iced::keyboard::listen().filter_map(|event| match event {
+                cosmic::iced::keyboard::Event::KeyPressed {
+                    key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::Escape),
+                    ..
+                } => Some(Message::ExitFullscreen),
+                cosmic::iced::keyboard::Event::KeyPressed {
+                    key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::F11),
+                    ..
+                } => Some(Message::EnterFullscreen),
+                _ => None,
+            }),
         ];
         if self.playback_active && self.player.is_some() {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FrameTick));
