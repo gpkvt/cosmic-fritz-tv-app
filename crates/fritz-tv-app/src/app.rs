@@ -1110,9 +1110,20 @@ impl TvApp {
             .push(widget::text::caption("UP NEXT"))
             .push(widget::text::body(next_text));
 
+        // COSMIC-inspired frosted surface: translucent dark glass with a
+        // soft edge so the moving picture remains visible beneath the guide.
+        // libcosmic currently exposes compositor blur for whole windows, not
+        // individual widgets, so keep this panel self-contained and translucent.
         widget::container(details)
-            .padding(12)
+            .padding(16)
             .width(Length::Fill)
+            .style(|_| {
+                widget::container::Style::default().background(
+                    cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.055, 0.065, 0.085, 0.78)
+                    )
+                )
+            })
             .into()
     }
 
