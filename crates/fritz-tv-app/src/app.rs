@@ -484,14 +484,20 @@ impl cosmic::Application for TvApp {
             }
             Message::TeletextPreviousPage => {
                 let page = self.teletext_page.parse::<u16>().unwrap_or(100).saturating_sub(1).max(100);
-                return Task::done(cosmic::Action::App(Message::SetTeletextPage(page)));
+                self.teletext_page = page.to_string();
+                if let Some(player) = &self.player { player.set_teletext_page(page); }
+                self.status = format!("Teletext page {page:03}.");
             }
             Message::TeletextNextPage => {
                 let page = self.teletext_page.parse::<u16>().unwrap_or(100).saturating_add(1).min(899);
-                return Task::done(cosmic::Action::App(Message::SetTeletextPage(page)));
+                self.teletext_page = page.to_string();
+                if let Some(player) = &self.player { player.set_teletext_page(page); }
+                self.status = format!("Teletext page {page:03}.");
             }
             Message::TeletextHome => {
-                return Task::done(cosmic::Action::App(Message::SetTeletextPage(100)));
+                self.teletext_page = "100".into();
+                if let Some(player) = &self.player { player.set_teletext_page(100); }
+                self.status = "Teletext page 100.".into();
             }
             Message::FrameTick => {
                 let diagnostic_entries = self.satip_log.lock()
@@ -641,7 +647,12 @@ impl TvApp {
             }
         }
 
-        let preview_content: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+        let displayed_frame = if self.teletext_visible {
+            self.teletext_frame.as_ref().or(self.video_frame.as_ref())
+        } else {
+            self.video_frame.as_ref()
+        };
+        let preview_content: Element<'_, Message> = if let Some(frame) = displayed_frame {
             let handle = cosmic::iced::widget::image::Handle::from_rgba(
                 frame.width,
                 frame.height,
@@ -663,7 +674,7 @@ impl TvApp {
             .center_x(Length::Fill)
             .center_y(Length::Fill);
 
-        widget::column::with_capacity(6)
+        widget::column::with_capacity(7)
             .push(widget::text::title1(self.page.title()))
             .push(status_row(&self.status))
             .push(widget::row::with_capacity(4)
@@ -672,6 +683,16 @@ impl TvApp {
                 .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
                 .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
                 .spacing(8))
+            .push(widget::row::with_capacity(9)
+                .push(widget::button::text(if self.teletext_visible { "Live TV" } else { "Teletext" }).on_press(Message::ToggleTeletext))
+                .push(widget::button::text("Home 100").on_press(Message::TeletextHome))
+                .push(widget::button::text("◀").on_press(Message::TeletextPreviousPage))
+                .push(widget::button::text("▶").on_press(Message::TeletextNextPage))
+                .push(widget::text_input("Page", &self.teletext_page).on_input(Message::TeletextPageChanged).width(Length::Fixed(76.0)))
+                .push(widget::button::text("Go").on_press(self.teletext_page.parse::<u16>().ok().filter(|page| (100..=899).contains(page)).map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
+                .push(widget::text_input("Subpage", &self.teletext_subpage).on_input(Message::TeletextSubpageChanged).width(Length::Fixed(92.0)))
+                .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
+                .spacing(6))
             .push(widget::row::with_capacity(2)
                 .push(widget::container(list).width(300).height(Length::Fill))
                 .push(preview)
