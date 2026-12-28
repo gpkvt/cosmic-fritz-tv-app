@@ -243,6 +243,8 @@ impl cosmic::Application for TvApp {
                     self.programme_info_overlay()
                 )
                 .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::End)
                 .into();
                 fullscreen = fullscreen.push(overlay);
             }
@@ -654,12 +656,10 @@ impl cosmic::Application for TvApp {
                         // service change. Reusing an RTSP session while replacing
                         // the MPEG-TS decoder graph caused intermittent stale-stream
                         // frames and failed channel changes on the FRITZ!Box.
-                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                self.satip_task.take();
                         match satip_params {
                             Ok(Some(Some(params))) => {
-                                // First tune allocates a session. Later channel
-                                // changes use PLAY on this session without SETUP.
+                                // Every tune owns a distinct RTSP session and
+                                // releases it cleanly before the next service starts.
                                 match player.start_mpeg_ts() {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
