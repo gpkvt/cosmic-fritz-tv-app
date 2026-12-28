@@ -36,6 +36,43 @@ pub struct DvbCParams {
 }
 
 impl DvbCParams {
+    /// Extract DVB-C tuning fields from a generic M3U RTSP URL.
+    /// Non-DVB-C or non-RTSP URLs return Ok(None).
+    pub fn from_satip_url(url: &Url) -> Result<Option<Self>, SatIpError> {
+        if url.scheme() != "rtsp" {
+            return Ok(None);
+        }
+        let fields: std::collections::HashMap<String, String> =
+            url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
+        if !fields.get("msys").is_some_and(|value| value.eq_ignore_ascii_case("dvbc")) {
+            return Ok(None);
+        }
+
+        let parse_number = |key: &str, default: Option<&str>| -> Result<u32, SatIpError> {
+            let raw = fields.get(key).map(String::as_str).or(default)
+                .ok_or_else(|| SatIpError::Protocol(format!("SAT>IP URL is missing {key}")))?;
+            raw.parse::<u32>().map_err(|_| SatIpError::Protocol(format!("invalid SAT>IP {key}: {raw}")))
+        };
+
+        let source = parse_number("src", Some("1"))?;
+        if source == 0 || source > u8::MAX as u32 {
+            return Err(SatIpError::Protocol("SAT>IP source must be between 1 and 255".into()));
+        }
+        let frequency_mhz = parse_number("freq", None)?;
+        let symbol_rate = parse_number("sr", None)?;
+        if frequency_mhz == 0 || symbol_rate == 0 {
+            return Err(SatIpError::Protocol("SAT>IP frequency and symbol rate must be positive".into()));
+        }
+
+        Ok(Some(Self {
+            source: source as u8,
+            frequency_mhz,
+            symbol_rate,
+            modulation: fields.get("mtype").cloned().unwrap_or_else(|| "256qam".into()),
+            pids: fields.get("pids").cloned().unwrap_or_else(|| "all".into()),
+        }))
+    }
+
     pub fn satip_uri(&self, server: SocketAddr) -> Url {
         let mut url = Url::parse(&format!("rtsp://{server}/")).expect("socket address makes a valid RTSP URL");
         url.query_pairs_mut()
@@ -348,6 +385,21 @@ mod tests {
         let uri = params.satip_uri("192.168.42.1:554".parse().unwrap());
         assert_eq!(uri.query_pairs().find(|(k, _)| k == "msys").unwrap().1, "dvbc");
         assert_eq!(uri.query_pairs().find(|(k, _)| k == "freq").unwrap().1, "240");
+    }
+
+    #[test]
+    fn reads_dvbc_tuning_from_generic_m3u_url() {
+        let url = Url::parse("rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc&sr=6900&mtype=256qam&pids=all").unwrap();
+        let params = DvbCParams::from_satip_url(&url).unwrap().unwrap();
+        assert_eq!(params.frequency_mhz, 240);
+        assert_eq!(params.symbol_rate, 6900);
+        assert_eq!(params.modulation, "256qam");
+    }
+
+    #[test]
+    fn ignores_non_satip_urls() {
+        let url = Url::parse("https://example.com/live.ts").unwrap();
+        assert!(DvbCParams::from_satip_url(&url).unwrap().is_none());
     }
 
     #[test]
