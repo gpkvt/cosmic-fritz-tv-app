@@ -164,9 +164,13 @@ impl Player {
                 None
             };
             if let Some((kind, target)) = target {
-                let result = if !target.is_linked() { src_pad.link(target) } else { Ok(gst::PadLinkSuccess::WasLinked) };
+                let result = if !target.is_linked() {
+                    format!("{:?}", src_pad.link(target))
+                } else {
+                    "already linked".to_owned()
+                };
                 if let Ok(mut entries) = pad_diagnostics.lock() {
-                    entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result:?}", src_pad.name()));
+                    entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result}", src_pad.name()));
                 }
             } else if let Ok(mut entries) = pad_diagnostics.lock() {
                 entries.push(format!("MPEG-TS unhandled pad {} ({caps})", src_pad.name()));
@@ -190,9 +194,13 @@ impl Player {
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/")) {
-                let result = if !audio_target.is_linked() { src_pad.link(&audio_target) } else { Ok(gst::PadLinkSuccess::WasLinked) };
+                let result = if !audio_target.is_linked() {
+                    format!("{:?}", src_pad.link(&audio_target))
+                } else {
+                    "already linked".to_owned()
+                };
                 if let Ok(mut entries) = audio_diagnostics.lock() {
-                    entries.push(format!("Decoded audio pad {} ({caps}): {result:?}", src_pad.name()));
+                    entries.push(format!("Decoded audio pad {} ({caps}): {result}", src_pad.name()));
                 }
             }
         });
