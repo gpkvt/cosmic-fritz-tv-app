@@ -12,7 +12,7 @@ A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U
 - **Reminder persistence schema** and APIs.
 - **SAT>IP RTSP foundation** for DVB-C SETUP/PLAY/TEARDOWN and RTP reception.
 
-The current UI imports and persists generic playlists, restores the channel library on startup, and connects selected stream URLs to a GStreamer playbin pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. SAT>IP RTP sessions and the tuner pool are implemented as a separate backend, but are not yet connected to the GStreamer transport-stream pipeline. DVB EIT/XMLTV ingestion, reminder notifications and multiview remain future work.
+The current UI imports and persists generic playlists, restores the channel library on startup, and connects selected stream URLs to a GStreamer playbin pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. Basic playback controls provide stop, mute and volume adjustment. SAT>IP RTP sessions and the tuner pool are implemented as a separate backend, but are not yet connected to the GStreamer transport-stream pipeline. DVB EIT/XMLTV ingestion, reminder notifications and multiview remain future work.
 
 ## Workspace
 
