@@ -1879,10 +1879,15 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             pipeline.texture = Some(texture);
             pipeline.bind_group = Some(bind_group);
             pipeline.texture_size = Some((width, height));
+            pipeline.last_uploaded_sequence = None;
         }
 
-        if let Some(texture) = &pipeline.texture {
-            queue.write_texture(
+        // Iced may prepare this primitive again for window, overlay, or expose
+        // redraws even when the decoder has not produced a new frame. Avoid
+        // uploading the same multi-megabyte RGBA buffer on every redraw.
+        if pipeline.last_uploaded_sequence != Some(self.frame.sequence) {
+            if let Some(texture) = &pipeline.texture {
+                queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
                     mip_level: 0,
@@ -1900,7 +1905,9 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                     height,
                     depth_or_array_layers: 1,
                 },
-            );
+                );
+            }
+            pipeline.last_uploaded_sequence = Some(self.frame.sequence);
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
@@ -1937,6 +1944,7 @@ struct VideoPipeline {
     texture: Option<wgpu::Texture>,
     bind_group: Option<wgpu::BindGroup>,
     texture_size: Option<(u32, u32)>,
+    last_uploaded_sequence: Option<u64>,
 }
 
 impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
@@ -2085,6 +2093,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             texture: None,
             bind_group: None,
             texture_size: None,
+            last_uploaded_sequence: None,
         }
     }
 }
