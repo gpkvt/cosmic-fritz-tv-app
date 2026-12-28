@@ -833,8 +833,15 @@ impl cosmic::Application for TvApp {
                 }
                 if let Ok(mut slot) = self.satip_error.lock() {
                     if let Some(error) = slot.take() {
-                        self.status = format!("SAT>IP playback stopped: {error}");
-                        self.playback_active = false;
+                        self.status = format!("SAT>IP playback interrupted: {error}");
+                        let is_satip = self.selected_channel
+                            .and_then(|index| self.tv_channels.get(index))
+                            .is_some_and(|channel| Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")));
+                        self.playback_active = is_satip;
+                        if is_satip {
+                            self.last_video_frame_at = Some(Instant::now());
+                            self.log_entries.push(format!("{}  SAT>IP stream interrupted; waiting for signal recovery before reconnecting.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                        }
                     }
                 }
                 let auto_switch = self.selected_channel.and_then(|index| {
