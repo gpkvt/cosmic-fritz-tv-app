@@ -31,10 +31,20 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
         let mut channels = Vec::new();
         let mut imported_urls = BTreeMap::new();
         let mut success_count = 0usize;
+        let mut diagnostics = Vec::new();
 
         for (index, response) in responses.into_iter().enumerate() {
-            let Ok(body) = response else { continue };
-            if body.trim().is_empty() { continue; }
+            let body = match response {
+                Ok(body) => body,
+                Err(error) => {
+                    diagnostics.push(format!("{}: {}", urls[index], error));
+                    continue;
+                }
+            };
+            if body.trim().is_empty() {
+                diagnostics.push(format!("{}: empty response", urls[index]));
+                continue;
+            }
             let playlist_base = urls[index].clone();
             match Playlist::parse_with_base(&body, Some(&playlist_base)) {
                 Ok(playlist) => {
@@ -46,7 +56,10 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
                         }
                     }
                 }
-                Err(error) => last_error = error.to_string(),
+                Err(error) => {
+                    last_error = error.to_string();
+                    diagnostics.push(format!("{}: invalid playlist: {}", urls[index], error));
+                },
             }
         }
 
@@ -67,7 +80,7 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
     }
 
     if diagnostics.is_empty() {
-        Err("The discovered FRITZ!Box returned no channels from its DVB-C playlist endpoints.".into())
+        Err(format!("{} The discovered FRITZ!Box returned no channels from its DVB-C playlist endpoints.", last_error))
     } else {
         Err(format!("Could not import FRITZ!Box channel lists:\n{}", diagnostics.join("\n")))
     }
