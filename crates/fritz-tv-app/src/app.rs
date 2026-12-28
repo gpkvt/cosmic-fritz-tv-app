@@ -575,18 +575,24 @@ async fn run_satip_stream(
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
     let mut buffer = vec![0u8; 65536];
-    loop {
+    let receive_result = loop {
         match lease.session().receive_rtp_timeout(&mut buffer).await {
             Ok((length, _source)) => {
-                let packet = RtpPacket::parse(&buffer[..length]).map_err(|error| error.to_string())?;
-                let transport_stream = packet.mpeg_ts().map_err(|error| error.to_string())?;
-                input.push(transport_stream).map_err(|error| error.to_string())?;
+                let Ok(packet) = RtpPacket::parse(&buffer[..length]) else { continue };
+                let Ok(transport_stream) = packet.mpeg_ts() else { continue };
+                if let Err(error) = input.push(transport_stream) {
+                    break Err(error.to_string());
+                }
             }
             Err(SatIpError::Timeout) => {
-                lease.session_mut().keep_alive().await
-                    .map_err(|error| format!("SAT>IP keepalive failed: {error}"))?;
+                if let Err(error) = lease.session_mut().keep_alive().await {
+                    break Err(format!("SAT>IP keepalive failed: {error}"));
+                }
             }
-            Err(error) => return Err(format!("SAT>IP receive failed: {error}")),
+            Err(error) => break Err(format!("SAT>IP receive failed: {error}")),
         }
-    }
+    };
+    let teardown = lease.teardown().await;
+    receive_result?;
+    teardown.map_err(|error| format!("SAT>IP teardown failed: {error}"))
 }
