@@ -112,6 +112,7 @@ impl cosmic::Application for TvApp {
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
+            satip_log: Arc::new(Mutex::new(Vec::new())),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status,
         };
