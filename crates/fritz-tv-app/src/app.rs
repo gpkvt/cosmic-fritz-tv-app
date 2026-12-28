@@ -62,6 +62,8 @@ pub enum Message {
     FritzBoxUsernameChanged(String),
     FritzBoxPasswordChanged(String),
     ImportFritzBox,
+    ClearChannelImports,
+    ClearChannelsOnImportChanged(bool),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -106,6 +108,7 @@ pub struct TvApp {
     fritzbox_address: String,
     fritzbox_username: String,
     fritzbox_password: String,
+    clear_channels_on_import: bool,
     fritzbox_discovery_progress: Arc<Mutex<Option<String>>>,
     fritzbox_discovery_active: bool,
     status: String,
@@ -158,6 +161,7 @@ impl cosmic::Application for TvApp {
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
             fritzbox_password: String::new(),
+            clear_channels_on_import: false,
             fritzbox_discovery_progress: Arc::new(Mutex::new(None)),
             fritzbox_discovery_active: false,
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
@@ -315,12 +319,42 @@ impl cosmic::Application for TvApp {
                 let address = self.fritzbox_address.clone();
                 let username = self.fritzbox_username.clone();
                 let password = self.fritzbox_password.clone();
+                let clear_existing = self.clear_channels_on_import;
                 self.fritzbox_password.clear();
                 self.status = "Connecting to FRITZ!Box and downloading HD, SD and radio channel lists…".into();
                 self.record_status();
                 return cosmic::task::future(async move {
-                    Message::PlaylistLoaded(import_fritzbox_playlist(address, username, password).await)
+                    Message::PlaylistLoaded(import_fritzbox_playlist(address, username, password, clear_existing).await)
                 });
+            }
+            Message::ClearChannelsOnImportChanged(enabled) => {
+                self.clear_channels_on_import = enabled;
+                self.status = if enabled {
+                    "Existing channel imports will be replaced when the next playlist import succeeds.".into()
+                } else {
+                    "New playlist imports will be added alongside existing channel imports.".into()
+                };
+            }
+            Message::ClearChannelImports => {
+                match clear_saved_channel_imports() {
+                    Ok(()) => {
+                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        if let Some(task) = self.epg_scan_task.take() { task.abort(); }
+                        if let Some(player) = &mut self.player { let _ = player.stop(); }
+                        self.tv_channels.clear();
+                        self.radio_channels.clear();
+                        self.selected_channel = None;
+                        self.playback_active = false;
+                        self.video_frame = None;
+                        self.teletext_frame = None;
+                        self.teletext_visible = false;
+                        self.programme_info_visible = false;
+                        self.programme_info_until = None;
+                        self.status = "All imported channel sources and channels have been cleared.".into();
+                    }
+                    Err(error) => self.status = format!("Could not clear channel imports: {error}"),
+                }
+                self.record_status();
             }
             Message::AddManualFritzBox => {
                 match crate::fritzbox::validate_manual_address(&self.fritzbox_address) {
@@ -378,8 +412,9 @@ impl cosmic::Application for TvApp {
                 }
             },
             Message::ImportPlaylist => {
-                return cosmic::task::future(async {
-                    Message::PlaylistLoaded(import_playlist().await)
+                let clear_existing = self.clear_channels_on_import;
+                return cosmic::task::future(async move {
+                    Message::PlaylistLoaded(import_playlist(clear_existing).await)
                 });
             }
             Message::ImportEpg => {
@@ -1054,7 +1089,12 @@ impl TvApp {
                 .spacing(10))
             .push(widget::button::text("Import channels + logos from FRITZ!Box")
                 .on_press(Message::ImportFritzBox))
-            .push(widget::text::caption("Downloads the common FRITZ!Box HD, SD and radio M3U endpoints. Credentials are used only for this request and are not saved. Logo URLs in the lists are downloaded and cached; firmware may omit them."))
+            .push(widget::checkbox("Clear existing channel imports before importing", self.clear_channels_on_import)
+                .on_toggle(Message::ClearChannelsOnImportChanged))
+            .push(widget::text::caption("When enabled, a successful FRITZ!Box or M3U import replaces all imported channel sources. If disabled, imports are added or updated by source."))
+            .push(widget::button::text("Clear all channel imports")
+                .on_press(Message::ClearChannelImports))
+            .push(widget::text::caption("Removes every imported channel source and its channels from the local library. EPG data and reminders are retained."))
             .push(widget::text::title3("Programme guide"))
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
@@ -1235,10 +1275,19 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
 }
 
 
+
+fn clear_saved_channel_imports() -> Result<(), String> {
+    let data_dir = app_data_dir()?;
+    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+    store.clear_channel_imports().map_err(|error| error.to_string())
+}
+
 async fn import_fritzbox_playlist(
     address: String,
     username: String,
     password: String,
+    clear_existing: bool,
 ) -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
     let address = crate::fritzbox::validate_manual_address(&address)?;
     let playlist = crate::fritzbox::fetch_channel_playlist(&address, &username, &password).await?;
@@ -1247,14 +1296,14 @@ async fn import_fritzbox_playlist(
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
     let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
     let source = format!("FRITZ!Box at {address}");
-    store.import_playlist(&source, &playlist).map_err(|error| error.to_string())?;
+    store.import_playlist_with_clear(&source, &playlist, clear_existing).map_err(|error| error.to_string())?;
     let tv = channel_entries(playlist.tv()).await;
     let radio = channel_entries(playlist.radio()).await;
     let source = format!("{source} · {logo_count} logo URL(s) in channel lists");
     Ok((tv, radio, source))
 }
 
-async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
+async fn import_playlist(clear_existing: bool) -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter("M3U playlists", &["m3u", "m3u8"])
         .pick_file()
@@ -1273,7 +1322,7 @@ async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String
     let data_dir = app_data_dir()?;
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
     let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-    store.import_playlist(&source, &playlist).map_err(|error| error.to_string())?;
+    store.import_playlist_with_clear(&source, &playlist, clear_existing).map_err(|error| error.to_string())?;
     let tv = channel_entries(playlist.tv()).await;
     let radio = channel_entries(playlist.radio()).await;
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
