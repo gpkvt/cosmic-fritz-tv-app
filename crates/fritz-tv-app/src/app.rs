@@ -4,7 +4,7 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, TsInput, VideoFrame};
 use fritz_tv_store::Store;
-use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
@@ -50,8 +50,6 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     FrameTick,
-    VideoImagePrepared(u64, Option<VideoImageHandle>),
-    VideoImageAllocated(u64, Option<VideoImageAllocation>),
     TeletextImagePrepared(u64, Option<VideoImageHandle>),
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
@@ -105,9 +103,6 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
-    video_image: Option<VideoImageAllocation>,
-    pending_video_frame: Option<VideoFrame>,
-    video_upload_generation: u64,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
     pending_teletext_frame: Option<VideoFrame>,
@@ -177,9 +172,6 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             player,
             video_frame: None,
-            video_image: None,
-            pending_video_frame: None,
-            video_upload_generation: 0,
             teletext_frame: None,
             teletext_image: None,
             pending_teletext_frame: None,
@@ -241,8 +233,8 @@ impl cosmic::Application for TvApp {
             // Native fullscreen video with the EPG panel layered over the
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
-            let video: Element<'_, Message> = if let Some(tiles) = &self.video_image {
-                video_image_view(tiles)
+            let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                video_shader_view(frame)
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
@@ -386,16 +378,6 @@ impl cosmic::Application for TvApp {
                 // uses a timeout.
                 self.programme_info_until = None;
             }
-            Message::VideoImagePrepared(sequence, handle) => {
-                if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
-                    if let Some(handle) = handle {
-                        return iced_runtime::image::allocate(handle).map(move |result| {
-                            cosmic::Action::App(Message::VideoImageAllocated(sequence, result.ok()))
-                        });
-                    }
-                    self.pending_video_frame = None;
-                }
-            }
             Message::TeletextImagePrepared(sequence, handle) => {
                 if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
                     if let Some(handle) = handle {
@@ -404,24 +386,6 @@ impl cosmic::Application for TvApp {
                         });
                     }
                     self.pending_teletext_frame = None;
-                }
-            }
-            Message::VideoImageAllocated(sequence, allocation) => {
-                if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
-                    match allocation {
-                        Some(allocation) => {
-                            self.video_image = Some(allocation);
-                            self.video_frame = self.pending_video_frame.take();
-                        }
-                        None => {
-                            // Do not mark an unuploaded frame as presented.
-                            // FrameTick will retry the same newest decoded frame;
-                            // otherwise a transient GPU allocation error permanently
-                            // freezes the picture because its sequence looks current.
-                            self.pending_video_frame = None;
-                            self.status = "Video texture upload failed; retrying.".into();
-                        }
-                    }
                 }
             }
             Message::TeletextImageAllocated(sequence, allocation) => {
@@ -488,9 +452,6 @@ impl cosmic::Application for TvApp {
                         self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
-                        self.video_image = None;
-                        self.pending_video_frame = None;
-                        self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
                         self.teletext_frame = None;
                         self.teletext_image = None;
                         self.pending_teletext_frame = None;
@@ -651,7 +612,6 @@ impl cosmic::Application for TvApp {
                         self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
-                        self.video_image = None;
                         self.teletext_frame = None;
                         self.teletext_image = None;
                         self.teletext_visible = false;
@@ -691,8 +651,6 @@ impl cosmic::Application for TvApp {
                     self.programme_info_visible = true;
                     self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
                     self.video_frame = None;
-                    self.video_image = None;
-                    self.pending_video_frame = None;
                     self.teletext_frame = None;
                     self.teletext_image = None;
                     self.pending_teletext_frame = None;
@@ -813,8 +771,6 @@ impl cosmic::Application for TvApp {
                 self.selected_channel_page = None;
                 self.playback_active = false;
                 self.video_frame = None;
-                self.video_image = None;
-                self.pending_video_frame = None;
                 self.teletext_frame = None;
                 self.teletext_image = None;
                 self.pending_teletext_frame = None;
@@ -1020,21 +976,13 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback error: {error}");
                     } else if let Some(frame) = player.latest_frame() {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new && self.pending_video_frame.is_none() {
-                            let first_frame = self.video_image.is_none();
-                            self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
-                            let sequence = self.video_upload_generation;
-                            self.pending_video_frame = Some(frame.clone());
-                            // Pixel-aspect correction and resampling are CPU-heavy.
-                            // Run them away from the UI thread so frame delivery
-                            // cannot block input, layout or presentation.
-                            frame_tasks.push(Task::perform(
-                                async move {
-                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
-                                        .await.ok().flatten()
-                                },
-                                move |handle| cosmic::Action::App(Message::VideoImagePrepared(sequence, handle)),
-                            ));
+                        if is_new {
+                            let first_frame = self.video_frame.is_none();
+                            // Keep decoded RGBA frames in CPU memory and let the
+                            // persistent WGPU texture receive them directly. This
+                            // avoids rebuilding an Iced image handle and allocating
+                            // a new GPU texture for every broadcast frame.
+                            self.video_frame = Some(frame);
                             self.last_video_frame_at = Some(Instant::now());
                             if first_frame { self.status = "Live video received and decoded.".into(); }
                         }
@@ -1466,13 +1414,17 @@ impl TvApp {
             }
         }
 
-        let displayed_images = if self.teletext_visible {
-            self.teletext_image.as_ref().or(self.video_image.as_ref())
-        } else {
-            self.video_image.as_ref()
-        };
-        let preview_content: Element<'_, Message> = if let Some(tiles) = displayed_images {
-            video_image_view(tiles)
+        let preview_content: Element<'_, Message> = if self.teletext_visible {
+            if let Some(tiles) = &self.teletext_image {
+                video_image_view(tiles)
+            } else if let Some(frame) = &self.video_frame {
+                video_shader_view(frame)
+            } else {
+                widget::container(cosmic::iced::widget::Space::new())
+                    .width(Length::Fill).height(Length::Fill).into()
+            }
+        } else if let Some(frame) = &self.video_frame {
+            video_shader_view(frame)
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
@@ -1846,6 +1798,304 @@ impl TvApp {
 /// Preserve broadcast detail while keeping per-frame GPU uploads bounded.
 /// Lanczos resampling avoids the aliasing and broken-looking text produced by
 /// the former nearest-neighbour 520k-pixel reduction.
+
+#[derive(Debug, Clone)]
+struct VideoProgram {
+    frame: VideoFrame,
+}
+
+impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
+    type State = ();
+    type Primitive = VideoPrimitive;
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        _cursor: cosmic::iced::mouse::Cursor,
+        _bounds: cosmic::iced::Rectangle,
+    ) -> Self::Primitive {
+        VideoPrimitive { frame: self.frame.clone() }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct VideoPrimitive {
+    frame: VideoFrame,
+}
+
+impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
+    type Pipeline = VideoPipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Self::Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &cosmic::iced::Rectangle,
+        _viewport: &cosmic::iced::widget::shader::Viewport,
+    ) {
+        let width = self.frame.width;
+        let height = self.frame.height;
+        if width == 0 || height == 0
+            || self.frame.pixels.len() != width as usize * height as usize * 4
+        {
+            return;
+        }
+
+        if pipeline.texture_size != Some((width, height)) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("COSMIC FRITZ TV live video"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("COSMIC FRITZ TV video bind group"),
+                layout: &pipeline.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&pipeline.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: pipeline.uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            pipeline.texture = Some(texture);
+            pipeline.bind_group = Some(bind_group);
+            pipeline.texture_size = Some((width, height));
+        }
+
+        if let Some(texture) = &pipeline.texture {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                self.frame.pixels.as_slice(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
+        let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
+        let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
+            / self.frame.par_d.max(1) as f32)
+            / height as f32;
+        let mut uniform = Vec::with_capacity(16);
+        for value in [screen_aspect, image_aspect, 0.0_f32, 0.0_f32] {
+            uniform.extend_from_slice(&value.to_ne_bytes());
+        }
+        queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
+    }
+
+    fn draw(
+        &self,
+        pipeline: &Self::Pipeline,
+        render_pass: &mut wgpu::RenderPass<'_>,
+    ) -> bool {
+        let Some(bind_group) = pipeline.bind_group.as_ref() else {
+            return false;
+        };
+        render_pass.set_pipeline(&pipeline.render_pipeline);
+        render_pass.set_bind_group(0, bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
+        true
+    }
+}
+
+struct VideoPipeline {
+    render_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    uniform_buffer: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    texture: Option<wgpu::Texture>,
+    bind_group: Option<wgpu::BindGroup>,
+    texture_size: Option<(u32, u32)>,
+}
+
+impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
+    fn new(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        const SHADER: &str = r#"
+struct VideoUniforms {
+    screen_aspect: f32,
+    image_aspect: f32,
+    padding: vec2<f32>,
+};
+
+@group(0) @binding(0) var video_texture: texture_2d<f32>;
+@group(0) @binding(1) var video_sampler: sampler;
+@group(0) @binding(2) var<uniform> video_uniforms: VideoUniforms;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
+    let positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0)
+    );
+    let coordinates = array<vec2<f32>, 3>(
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(2.0, 1.0),
+        vec2<f32>(0.0, -1.0)
+    );
+    var output: VertexOutput;
+    output.position = vec4<f32>(positions[index], 0.0, 1.0);
+    output.uv = coordinates[index];
+    return output;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    var uv = input.uv;
+    if (video_uniforms.screen_aspect > video_uniforms.image_aspect) {
+        let content_width = video_uniforms.image_aspect / video_uniforms.screen_aspect;
+        uv.x = (uv.x - 0.5) / content_width + 0.5;
+    } else {
+        let content_height = video_uniforms.screen_aspect / video_uniforms.image_aspect;
+        uv.y = (uv.y - 0.5) / content_height + 0.5;
+    }
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    return textureSample(video_texture, video_sampler, uv);
+}
+"#;
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("COSMIC FRITZ TV video layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("COSMIC FRITZ TV video uniforms"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("COSMIC FRITZ TV video sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("COSMIC FRITZ TV video shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER)),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("COSMIC FRITZ TV video pipeline layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("COSMIC FRITZ TV video pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+
+        Self {
+            render_pipeline,
+            bind_group_layout,
+            uniform_buffer,
+            sampler,
+            texture: None,
+            bind_group: None,
+            texture_size: None,
+        }
+    }
+}
+
+fn video_shader_view(frame: &VideoFrame) -> Element<'_, Message> {
+    cosmic::iced::widget::shader::Shader::new(VideoProgram { frame: frame.clone() })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
 fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
     const MAX_IMAGE_PIXELS: u64 = 1_500_000;
     let source_width = frame.width as usize;
