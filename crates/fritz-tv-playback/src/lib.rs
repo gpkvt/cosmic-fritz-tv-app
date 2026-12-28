@@ -6,7 +6,6 @@ use gstreamer as gst;
 use gst::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
-use gst_video::prelude::*;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -47,30 +46,29 @@ impl Player {
             .field("format", "RGBA")
             .build();
         let appsink = gst_app::AppSink::builder().caps(&caps).build();
-        appsink.set_property("max-buffers", 1u32);
-        appsink.set_property("drop", true);
+        appsink.set_max_buffers(1);
+        appsink.set_drop(true);
         appsink.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
                     let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                     let caps = sample.caps().ok_or(gst::FlowError::NotNegotiated)?;
                     let info = gst_video::VideoInfo::from_caps(caps)
-                        .map_err(|_| gst::FlowError::NotNegotiated)?;
+                        .ok_or(gst::FlowError::NotNegotiated)?;
                     let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)
-                        .map_err(|_| gst::FlowError::Error)?;
-
-                    let width = frame.width();
-                    let height = frame.height();
-                    let stride = frame.plane_stride()[0] as usize;
+                    let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
+                    let offset = info.offset()[0];
+                    let width = info.width();
+                    let height = info.height();
                     let row_bytes = width as usize * 4;
                     if stride < row_bytes {
                         return Err(gst::FlowError::Error);
                     }
-                    let plane = frame.plane_data(0).map_err(|_| gst::FlowError::Error)?;
+                    let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                    let plane = mapped.as_slice();
                     let mut pixels = Vec::with_capacity(row_bytes * height as usize);
                     for row in 0..height as usize {
-                        let start = row * stride;
+                        let start = offset + row * stride;
                         let end = start + row_bytes;
                         if end > plane.len() {
                             return Err(gst::FlowError::Error);
