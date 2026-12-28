@@ -1377,14 +1377,7 @@ fn variant_identity(name: &str) -> Option<(String, bool)> {
     (!identity.is_empty()).then_some((identity, is_hd))
 }
 
-async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
-    let channels: Vec<_> = channels.collect();
-    let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
-    let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
-        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None)
-    }).collect();
-
+fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
     let mut consumed = vec![false; raw.len()];
     let mut grouped = Vec::with_capacity(raw.len());
     for index in 0..raw.len() {
@@ -1431,6 +1424,16 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         }
     }
     grouped
+}
+
+async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
+    let channels: Vec<_> = channels.collect();
+    let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
+    let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None)
+    }).collect();
+    group_channel_variants(raw)
 }
 
 
@@ -1959,6 +1962,27 @@ mod channel_variant_tests {
         assert_eq!(variant_identity("BBC One HD"), Some(("bbc one".into(), true)));
         assert_eq!(variant_identity("BBC One SD"), Some(("bbc one".into(), false)));
         assert_eq!(channel_variant_suffix("NPO 1-HD").map(|(name, hd)| (name, hd)), Some(("NPO 1", true)));
+    }
+
+    #[test]
+    fn groups_explicit_hd_sd_and_unlabelled_counterparts_once() {
+        use super::{group_channel_variants, ChannelData};
+        let channels: Vec<ChannelData> = vec![
+            ("BBC One HD".into(), "TV".into(), "rtsp://example/hd".into(), Some("hd.png".into()), None, None, None),
+            ("BBC One SD".into(), "TV".into(), "rtsp://example/sd".into(), Some("sd.png".into()), None, None, None),
+            ("NPO 1".into(), "TV".into(), "rtsp://example/npo-sd".into(), None, None, None, None),
+            ("NPO 1 HD".into(), "TV".into(), "rtsp://example/npo-hd".into(), None, None, None, None),
+            ("CNN International".into(), "TV".into(), "https://example/cnn".into(), None, None, None, None),
+        ];
+        let grouped = group_channel_variants(channels);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].0, "BBC One");
+        assert_eq!(grouped[0].2, "rtsp://example/hd");
+        assert_eq!(grouped[0].5.as_deref(), Some("rtsp://example/hd"));
+        assert_eq!(grouped[0].6.as_deref(), Some("rtsp://example/sd"));
+        assert_eq!(grouped[1].0, "NPO 1");
+        assert_eq!(grouped[1].5.as_deref(), Some("rtsp://example/npo-hd"));
+        assert_eq!(grouped[1].6.as_deref(), Some("rtsp://example/npo-sd"));
     }
 
     #[test]
