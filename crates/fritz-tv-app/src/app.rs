@@ -219,8 +219,21 @@ impl cosmic::Application for TvApp {
             Message::FrameTick => {
                 if let Some(player) = &self.player {
                     if let Some((title, artist)) = player.poll_metadata() {
-                        if title.is_some() { self.radio_now_playing.title = title; }
-                        if artist.is_some() { self.radio_now_playing.artist = artist; }
+                        if let Some(artist) = artist {
+                            self.radio_now_playing.artist = Some(artist);
+                        }
+                        if let Some(title) = title {
+                            if self.radio_now_playing.artist.is_none() {
+                                if let Some((artist, track)) = title.split_once(" - ") {
+                                    self.radio_now_playing.artist = Some(artist.trim().to_owned());
+                                    self.radio_now_playing.title = Some(track.trim().to_owned());
+                                } else {
+                                    self.radio_now_playing.title = Some(title);
+                                }
+                            } else {
+                                self.radio_now_playing.title = Some(title);
+                            }
+                        }
                     }
                     if let Some(error) = player.poll_error() {
                         self.status = format!("Playback error: {error}");
