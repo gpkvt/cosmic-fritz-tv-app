@@ -1341,6 +1341,7 @@ async fn run_background_epg_scan(
             let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
             let mut assembler = fritz_tv_core::EitSectionAssembler::default();
             let mut buffer = vec![0u8; 65536];
+            let mut last_keepalive = Instant::now();
 
             while tokio::time::Instant::now() < deadline {
                 match tokio::time::timeout(
@@ -1364,9 +1365,12 @@ async fn run_background_epg_scan(
                             }
                         }
                     }
-                    Ok(Ok((_length, _other_source))) => {}
+                    Ok(Ok((_length, _other_source))) | Err(_) => {}
                     Ok(Err(_)) => break,
-                    Err(_) => continue,
+                }
+                if last_keepalive.elapsed() >= Duration::from_secs(25) {
+                    if lease.session_mut().keep_alive().await.is_err() { break; }
+                    last_keepalive = Instant::now();
                 }
             }
             let _ = lease.teardown().await;
