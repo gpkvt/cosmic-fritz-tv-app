@@ -478,6 +478,18 @@ impl cosmic::Application for TvApp {
             },
             Message::PlaylistLoaded(result) => match result {
                 Ok((tv, radio, source)) => {
+                    if self.clear_channels_on_import {
+                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        if let Some(task) = self.epg_scan_task.take() { task.abort(); }
+                        if let Some(player) = &mut self.player { let _ = player.stop(); }
+                        self.selected_channel = None;
+                        self.playback_active = false;
+                        self.video_frame = None;
+                        self.teletext_frame = None;
+                        self.teletext_visible = false;
+                        self.programme_info_visible = false;
+                        self.programme_info_until = None;
+                    }
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
                     self.start_background_epg_scan();
