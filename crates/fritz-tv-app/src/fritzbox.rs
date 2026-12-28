@@ -4,6 +4,17 @@ use url::Url;
 
 const SSDP_ADDR: &str = "239.255.255.250:1900";
 
+/// Validate a manually entered FRITZ!Box LAN address.
+pub fn validate_manual_address(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    let address = value.parse::<std::net::Ipv4Addr>()
+        .map_err(|_| "Enter a valid FRITZ!Box IPv4 address, for example 192.168.178.1.".to_owned())?;
+    if !address.is_private() {
+        return Err("The FRITZ!Box address must be a private LAN IPv4 address.".into());
+    }
+    Ok(address.to_string())
+}
+
 /// Discover the FRITZ!Box SAT>IP endpoint without guessing private HTTP
 /// playlist URLs. AVM documents downloading tv.m3u from the web interface;
 /// that file is then imported through the regular M3U importer.
@@ -97,6 +108,13 @@ fn header<'a>(response: &'a str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_private_manual_addresses() {
+        assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
+        assert!(validate_manual_address("example.com").is_err());
+        assert!(validate_manual_address("8.8.8.8").is_err());
+    }
 
     #[test]
     fn parses_ssdp_headers_case_insensitively() {
