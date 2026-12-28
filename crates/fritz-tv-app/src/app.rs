@@ -36,6 +36,8 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
+    EnterFullscreen,
+    ExitFullscreen,
     ImportPlaylist,
     PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
     LibraryLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String>),
@@ -159,6 +161,7 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Recordings", Page::Recordings))
             .push(nav_button("Settings", Page::Settings))
             .push(nav_button("Log", Page::Log))
+            .push(widget::button::text("Fullscreen").on_press(Message::EnterFullscreen))
             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
@@ -211,6 +214,14 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
+            Message::EnterFullscreen => {
+                return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Fullscreen)
+                    .map(|_| cosmic::Action::App(Message::Noop));
+            }
+            Message::ExitFullscreen => {
+                return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Windowed)
+                    .map(|_| cosmic::Action::App(Message::Noop));
+            }
             Message::ClearLog => self.log_entries.clear(),
             Message::SelectPage(page) => {
                 self.page = page;
@@ -371,11 +382,9 @@ impl cosmic::Application for TvApp {
                             .transpose();
                         match satip_params {
                             Ok(Some(Some(mut params))) => {
-                                // Teletext is carried on a separate PID within the DVB multiplex.
-                                // Request the full multiplex so tsdemux can discover that PID and its PMT descriptor.
-                                params.pids = "all".into();
-                                params.parameters.retain(|(key, _)| !key.eq_ignore_ascii_case("pids"));
-                                params.parameters.push(("pids".into(), "all".into()));
+                                // Keep the channel's service PID filter. Requesting the entire
+                                // DVB multiplex for every channel needlessly multiplies
+                                // LAN traffic and can cause RTP loss and decoder corruption.
                                 match player.start_mpeg_ts() {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
