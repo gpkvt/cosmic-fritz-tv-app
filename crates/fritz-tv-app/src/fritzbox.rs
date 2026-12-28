@@ -155,9 +155,6 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         }
         return Err(format!("No channel lists could be imported. {}", failures.join("; ")));
     }
-    if combined.channels.iter().all(|channel| channel.logo.is_none()) {
-        return Err(format!("Imported {} channels, but the FRITZ!Box playlists contained no logo URLs. {}", combined.channels.len(), successes.join(", ")));
-    }
     Ok(combined)
 }
 
