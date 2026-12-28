@@ -1266,6 +1266,116 @@ fn app_data_dir() -> Result<PathBuf, String> {
 }
 
 
+
+fn shared_tuner_pool(
+    pools: &Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
+    server: SocketAddr,
+) -> Result<TunerPool, String> {
+    let mut pools = pools.lock().map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
+    if let Some(pool) = pools.get(&server) {
+        return Ok(pool.clone());
+    }
+    let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
+    pools.insert(server, pool.clone());
+    Ok(pool)
+}
+
+fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
+    if let Ok(mut entries) = queue.lock() {
+        if entries.len() < 10_000 && !entries.iter().any(|entry| entry.id == programme.id) {
+            entries.push(programme);
+        }
+    }
+}
+
+/// Continuously collect DVB EIT from each distinct multiplex. It only uses
+/// try_tune(), so an occupied tuner is never waited on or taken from playback.
+async fn run_background_epg_scan(
+    channel_urls: Vec<String>,
+    pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
+    eit_queue: Arc<Mutex<Vec<Programme>>>,
+) {
+    let mut transponders: Vec<(SocketAddr, DvbCParams)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw_url in channel_urls {
+        let Ok(url) = Url::parse(&raw_url) else { continue; };
+        let Ok(Some(mut params)) = DvbCParams::from_satip_url(&url) else { continue; };
+        let Some(host) = url.host_str() else { continue; };
+        let port = url.port().unwrap_or(554);
+        let Ok(mut addresses) = tokio::net::lookup_host((host, port)).await else { continue; };
+        let Some(server) = addresses.find(|address| address.is_ipv4()) else { continue; };
+
+        // PAT plus DVB EIT: enough to collect schedule/now-next data without
+        // streaming every elementary audio/video PID from the multiplex.
+        params.pids = "0,18".into();
+        if let Some((_, value)) = params.parameters.iter_mut().find(|(key, _)| key == "pids") {
+            *value = "0,18".into();
+        } else {
+            params.parameters.push(("pids".into(), "0,18".into()));
+        }
+        let key = (server, params.source, params.frequency_mhz, params.symbol_rate, params.modulation.clone());
+        if seen.insert(key) {
+            transponders.push((server, params));
+        }
+    }
+    if transponders.is_empty() { return; }
+
+    loop {
+        for (server, params) in &transponders {
+            let pool = match shared_tuner_pool(&pools, *server) {
+                Ok(pool) => pool,
+                Err(_) => continue,
+            };
+            let mut lease = match pool.try_tune(params).await {
+                Ok(Some(lease)) => lease,
+                Ok(None) | Err(_) => continue,
+            };
+            let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
+            let Some((rtp_port, _)) = negotiated_server_ports(transport) else {
+                let _ = lease.teardown().await;
+                continue;
+            };
+            let expected_rtp = SocketAddr::new(server.ip(), rtp_port);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            let mut assembler = fritz_tv_core::EitSectionAssembler::default();
+            let mut buffer = vec![0u8; 65536];
+
+            while tokio::time::Instant::now() < deadline {
+                match tokio::time::timeout(
+                    Duration::from_secs(2),
+                    lease.session().receive_rtp(&mut buffer),
+                ).await {
+                    Ok(Ok((length, source))) if source == expected_rtp => {
+                        if let Ok(packet) = RtpPacket::parse(&buffer[..length]) {
+                            if let Ok(ts) = packet.mpeg_ts() {
+                                for ts_packet in ts.chunks_exact(188) {
+                                    if let Ok(sections) = assembler.push_ts_packet(ts_packet) {
+                                        for section in sections {
+                                            if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
+                                                for event in events {
+                                                    enqueue_eit(&eit_queue, event.programme);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(Ok((_length, _other_source))) => {}
+                    Ok(Err(_)) => break,
+                    Err(_) => continue,
+                }
+            }
+            let _ = lease.teardown().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        // Repeat the full multiplex sweep regularly; XMLTV remains available
+        // as a complementary source for longer-range programme schedules.
+        tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+    }
+}
+
 async fn run_satip_stream(
     host: String,
     port: u16,
@@ -1458,7 +1568,9 @@ async fn run_satip_stream(
                             if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                 if let Ok(mut queue) = eit_queue.lock() {
                                     for event in events {
-                                        if queue.len() < 10_000 { queue.push(event.programme); }
+                                        if queue.len() < 10_000 && !queue.iter().any(|entry| entry.id == event.programme.id) {
+                                            queue.push(event.programme);
+                                        }
                                     }
                                 }
                             }
