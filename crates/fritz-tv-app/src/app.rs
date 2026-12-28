@@ -618,7 +618,7 @@ impl cosmic::Application for TvApp {
                             .map(DvbCParams::from_satip_url)
                             .transpose();
                         match satip_params {
-                            Ok(Some(Some(mut params))) => {
+                            Ok(Some(Some(params))) => {
                                 // Keep the channel's service PID filter. Requesting the entire
                                 // DVB multiplex for every channel needlessly multiplies
                                 // LAN traffic and can cause RTP loss and decoder corruption.
@@ -1868,7 +1868,6 @@ async fn run_satip_stream(
     let mut invalid_rtp_packets = 0u64;
     let mut invalid_ts_packets = 0u64;
     let mut empty_rtp_packets = 0u64;
-    let mut last_packet_info = String::from("no packet received");
     let mut packet_sizes = BTreeMap::<usize, u64>::new();
     let mut payload_types = BTreeMap::<u8, u64>::new();
     let mut invalid_rtp_reasons = BTreeMap::<String, u64>::new();
@@ -1967,11 +1966,11 @@ async fn run_satip_stream(
                     Err(error) => {
                         invalid_rtp_packets += 1;
                         *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
-                        last_packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
+                        let packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
                                 *slot = Some(format!(
-                                    "SAT>IP: {received_packets} UDP packets; {valid_rtp_packets} valid RTP; {invalid_rtp_packets} invalid. {last_packet_info}"
+                                    "SAT>IP: {received_packets} UDP packets; {valid_rtp_packets} valid RTP; {invalid_rtp_packets} invalid. {packet_info}"
                                 ));
                             }
                         }
@@ -1982,27 +1981,22 @@ async fn run_satip_stream(
                 *payload_types.entry(packet.payload_type).or_default() += 1;
                 if packet.payload.is_empty() {
                     empty_rtp_packets += 1;
-                    last_packet_info = format!("empty RTP payload (PT={}, sequence={})", packet.payload_type, packet.sequence_number);
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
                 }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
-                        last_packet_info = format!(
-                            "RTP PT={} seq={} payload={} bytes",
-                            packet.payload_type, packet.sequence_number, packet.payload.len()
-                        );
                         data
                     }
                     Err(error) => {
                         invalid_ts_packets += 1;
                         *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
-                        last_packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
+                        let packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
                                 *slot = Some(format!(
-                                    "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} TS packets; {invalid_ts_packets} invalid TS. {last_packet_info}"
+                                    "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} TS packets; {invalid_ts_packets} invalid TS. {packet_info}"
                                 ));
                             }
                         }
