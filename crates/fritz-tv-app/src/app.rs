@@ -1429,11 +1429,15 @@ fn variant_identity(name: &str) -> Option<(String, bool)> {
 }
 
 fn channel_entry_variant(channel: &ChannelData) -> Option<(String, bool)> {
-    variant_identity(&channel.0).or_else(|| {
-        let is_hd = channel.7?;
-        let identity = normalized_channel_identity(&channel.0);
-        (!identity.is_empty()).then_some((identity, is_hd))
-    })
+    match (variant_identity(&channel.0), channel.7) {
+        (Some((identity, _)), Some(is_hd)) => Some((identity, is_hd)),
+        (Some(variant), None) => Some(variant),
+        (None, Some(is_hd)) => {
+            let identity = normalized_channel_identity(&channel.0);
+            (!identity.is_empty()).then_some((identity, is_hd))
+        }
+        (None, None) => None,
+    }
 }
 
 fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
