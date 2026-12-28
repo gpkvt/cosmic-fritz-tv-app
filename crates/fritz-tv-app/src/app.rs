@@ -129,7 +129,7 @@ impl cosmic::Application for TvApp {
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
         let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let toolbar = widget::row::with_capacity(7)
+        let toolbar = widget::row::with_capacity(9)
             .push(widget::text::title3("FRITZ! TV"))
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
@@ -471,7 +471,7 @@ impl TvApp {
             }
         }
         widget::column::with_capacity(3)
-            .push(widget::row::with_capacity(2)
+            .push(widget::row::with_capacity(3)
                 .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
