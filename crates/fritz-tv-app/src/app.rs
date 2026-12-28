@@ -43,8 +43,6 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
-    SelectChannelVariant(usize, bool, bool),
-    SetAutoQuality,
     EnterFullscreen,
     ExitFullscreen,
     ImportPlaylist,
@@ -132,7 +130,6 @@ pub struct TvApp {
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
     last_recovery_attempt: Option<Instant>,
-    quality_auto: bool,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
     fritzbox_username: String,
@@ -200,7 +197,6 @@ impl cosmic::Application for TvApp {
             signal_good_since: None,
             last_video_frame_at: None,
             last_recovery_attempt: None,
-            quality_auto: true,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
@@ -644,14 +640,7 @@ impl cosmic::Application for TvApp {
                     } else {
                         self.radio_station_logo = None;
                     }
-                    let quality_label = if channel.hd_url.as_deref() == Some(channel.url.as_str()) {
-                        Some("HD")
-                    } else if channel.sd_url.as_deref() == Some(channel.url.as_str()) {
-                        Some("SD")
-                    } else { None };
-                    self.status = quality_label
-                        .map(|quality| format!("Opening {} ({quality})…", channel.name))
-                        .unwrap_or_else(|| format!("Opening {}…", channel.name));
+                    self.status = format!("Opening {}…", channel.name);
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
@@ -727,50 +716,6 @@ impl cosmic::Application for TvApp {
                         self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play streams.".into();
                     }
                 }
-            }
-            Message::SelectChannelVariant(index, use_hd, automatic) => {
-                // Variant indexes belong to the TV library. The channel page is
-                // also used for radio, so never let a stale TV selection index
-                // retune a radio station with the same list position.
-                if self.page == Page::Tv
-                    && self.selected_channel_page == Some(Page::Tv)
-                    && self.selected_channel == Some(index)
-                {
-                    self.quality_auto = automatic;
-                    let next_url = self.tv_channels.get(index).and_then(|channel| {
-                        if use_hd { channel.hd_url.clone() } else { channel.sd_url.clone() }
-                    });
-                    if let Some(next_url) = next_url {
-                        let changed = self.tv_channels.get(index).is_some_and(|channel| channel.url != next_url);
-                        let quality_label = if use_hd { "HD" } else { "SD" };
-                        if changed {
-                            let channel_name = self.tv_channels[index].name.clone();
-                            if let Some(channel) = self.tv_channels.get_mut(index) { channel.url = next_url.clone(); }
-                            self.signal_bad_since = None;
-                            self.signal_good_since = None;
-                            if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
-                            self.status = format!("Switching {channel_name} to {quality_label}…");
-                            self.log_entries.push(format!(
-                                "{}  Manual picture quality request: {channel_name} → {quality_label} · {next_url}",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                            ));
-                            if self.log_entries.len() > 500 {
-                                self.log_entries.drain(..self.log_entries.len() - 500);
-                            }
-                            return self.update(Message::SelectChannel(index));
-                        } else {
-                            self.status = format!("{} is already using {quality_label}.", self.tv_channels[index].name);
-                        }
-                    } else {
-                        self.status = format!("{} has no {} stream variant.", self.tv_channels.get(index).map(|channel| channel.name.as_str()).unwrap_or("This channel"), if use_hd { "HD" } else { "SD" });
-                    }
-                }
-            }
-            Message::SetAutoQuality => {
-                self.quality_auto = true;
-                self.signal_bad_since = None;
-                self.signal_good_since = None;
-                self.status = "Automatic picture quality enabled.".into();
             }
             Message::StopPlayback => {
                 self.signal_bad_since = None;
@@ -936,30 +881,6 @@ impl cosmic::Application for TvApp {
                             self.log_entries.push(format!("{}  SAT>IP stream interrupted; waiting for signal recovery before reconnecting.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
-                }
-                let auto_switch = self.selected_channel.and_then(|index| {
-                    let channel = self.tv_channels.get(index)?;
-                    if self.selected_channel_page != Some(Page::Tv) || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
-                    let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
-                    let is_hd = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                    if is_hd {
-                        self.signal_good_since = None;
-                        if quality <= 5 {
-                            let since = self.signal_bad_since.get_or_insert_with(Instant::now);
-                            if since.elapsed() >= Duration::from_secs(8) { return Some((index, false)); }
-                        } else { self.signal_bad_since = None; }
-                    } else {
-                        self.signal_bad_since = None;
-                        if quality >= 11 {
-                            let since = self.signal_good_since.get_or_insert_with(Instant::now);
-                            if since.elapsed() >= Duration::from_secs(30) { return Some((index, true)); }
-                        } else { self.signal_good_since = None; }
-                    }
-                    None
-                });
-                if let Some((index, use_hd)) = auto_switch {
-                    self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
-                    return self.update(Message::SelectChannelVariant(index, use_hd, true));
                 }
                 // A recovered RF lock does not necessarily revive a decoder after
                 // packet loss. Restart the SAT>IP session once signal is healthy
@@ -1332,24 +1253,6 @@ impl TvApp {
             widget::button::text("Teletext").on_press(Message::ToggleTeletext).into()
         };
 
-        let variant_controls: Element<'_, Message> = self.selected_channel
-            .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
-            .filter(|(_, channel)| self.page == Page::Tv
-                && self.selected_channel_page == Some(Page::Tv)
-                && channel.hd_url.is_some()
-                && channel.sd_url.is_some())
-            .map(|(index, channel)| {
-                let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                widget::row::with_capacity(4)
-                    .push(widget::text::caption(if self.quality_auto { if hd_selected { "AUTO · CURRENT HD" } else { "AUTO · CURRENT SD" } } else { "QUALITY" }))
-                    .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
-                    .push(widget::button::text(if !self.quality_auto && hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
-                    .push(widget::button::text(if !self.quality_auto && !hd_selected { "SD ✓" } else { "SD" }).on_press(Message::SelectChannelVariant(index, false, false)))
-                    .spacing(6)
-                    .into()
-            })
-            .unwrap_or_else(|| widget::text::caption("").into());
-
         widget::column::with_capacity(9)
             .push(widget::text::title1(self.page.title()))
             .push(widget::row::with_capacity(4)
@@ -1359,7 +1262,6 @@ impl TvApp {
                 .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
                 .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
                 .spacing(8))
-            .push(variant_controls)
             .push(teletext_controls)
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
