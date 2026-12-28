@@ -1,5 +1,9 @@
 use std::{collections::BTreeMap, net::IpAddr, sync::{Arc, Mutex}, time::Duration};
-use tokio::{net::{lookup_host, UdpSocket}, time::timeout};
+use tokio::{net::{lookup_host, UdpSocket}, time::{timeout, sleep}};
+use pbkdf2::pbkdf2_hmac;
+use sha2::Sha256;
+use md5::{Digest, Md5};
+use fritz_tv_core::Playlist;
 use url::Url;
 
 const SSDP_ADDR: &str = "239.255.255.250:1900";
@@ -105,6 +109,169 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
     Ok(found.into_iter().filter_map(|(base, name)| {
         Url::parse(&base).ok().map(|url| (url, name))
     }).collect())
+}
+
+/// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed by
+/// FRITZ!OS but are not part of AVM's documented public API.
+pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
+    let address = validate_manual_address(address)?;
+    let base = format!("http://{address}");
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()
+        .map_err(|error| error.to_string())?;
+    let sid = if !username.trim().is_empty() || !password.is_empty() {
+        Some(login(&client, &base, username.trim(), password).await?)
+    } else { None };
+
+    let mut combined = Playlist::default();
+    let mut successes = Vec::new();
+    let mut failures = Vec::new();
+    for name in ["tvhd.m3u", "tvsd.m3u", "radio.m3u"] {
+        let url = format!("{base}/dvb/m3u/{name}");
+        let mut request = client.get(&url);
+        if let Some(sid) = sid.as_deref() { request = request.query(&[("sid", sid)]); }
+        let response = request.send().await.map_err(|error| format!("Could not reach FRITZ!Box playlist {name}: {error}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            failures.push(format!("{name}: HTTP {status}"));
+            continue;
+        }
+        let body = response.text().await.map_err(|error| format!("Could not read {name}: {error}"))?;
+        if !body.trim_start().starts_with("#EXTM3U") {
+            failures.push(format!("{name}: response was not an M3U playlist"));
+            continue;
+        }
+        let base_url = Url::parse(&url).map_err(|error| error.to_string())?;
+        match Playlist::parse_with_base(&body, Some(&base_url)) {
+            Ok(mut playlist) => {
+                successes.push(format!("{name} ({} channels)", playlist.channels.len()));
+                combined.channels.append(&mut playlist.channels);
+            }
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    if combined.channels.is_empty() {
+        if sid.is_none() && failures.iter().any(|failure| failure.contains("401") || failure.contains("403")) {
+            return Err("The FRITZ!Box requires login. Enter an optional FRITZ!Box username and password, then try again.".into());
+        }
+        return Err(format!("No channel lists could be imported. {}", failures.join("; ")));
+    }
+    if combined.channels.iter().all(|channel| channel.logo.is_none()) {
+        return Err(format!("Imported {} channels, but the FRITZ!Box playlists contained no logo URLs. {}", combined.channels.len(), successes.join(", ")));
+    }
+    Ok(combined)
+}
+
+async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
+    if password.is_empty() { return Err("Enter a password when supplying a FRITZ!Box username.".into()); }
+    let challenge_url = format!("{base}/login_sid.lua?version=2");
+    let challenge_response = client.get(&challenge_url).send().await
+        .map_err(|error| format!("Could not request FRITZ!Box login challenge: {error}"))?;
+    if !challenge_response.status().is_success() {
+        return Err(format!("FRITZ!Box login challenge returned HTTP {}.", challenge_response.status()));
+    }
+    let xml = challenge_response.text().await.map_err(|error| error.to_string())?;
+    let challenge = xml_tag(&xml, "Challenge").ok_or("FRITZ!Box did not return a login challenge.")?;
+    let block_time = xml_tag(&xml, "BlockTime").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+    if block_time > 0 { sleep(Duration::from_secs(block_time.min(30))).await; }
+    let response = challenge_response_value(&challenge, password)?;
+    let login_response = client.post(&challenge_url)
+        .form(&[("username", username), ("response", response.as_str())])
+        .send().await.map_err(|error| format!("FRITZ!Box login request failed: {error}"))?;
+    if !login_response.status().is_success() {
+        return Err(format!("FRITZ!Box login returned HTTP {}.", login_response.status()));
+    }
+    let xml = login_response.text().await.map_err(|error| error.to_string())?;
+    let sid = xml_tag(&xml, "SID").ok_or("FRITZ!Box login response did not contain a session ID.")?;
+    if sid == "0000000000000000" { return Err("FRITZ!Box rejected the username or password.".into()); }
+    Ok(sid)
+}
+
+fn xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    Some(xml[start..end].trim().to_owned())
+}
+
+fn challenge_response_value(challenge: &str, password: &str) -> Result<String, String> {
+    if let Some(rest) = challenge.strip_prefix("2$") {
+        let parts: Vec<_> = rest.split('progress: &Arc<Mutex<Option<String>>>, message: &str) {
+    if let Ok(mut current) = progress.lock() {
+        *current = Some(message.to_owned());
+    }
+}
+
+fn header<'a>(response: &'a str, name: &str) -> Option<String> {
+    response.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_private_manual_addresses() {
+        assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
+        assert!(validate_manual_address("example.com").is_err());
+        assert!(validate_manual_address("8.8.8.8").is_err());
+    }
+
+    #[test]
+    fn parses_ssdp_headers_case_insensitively() {
+        let response = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.42.1:49000/igddesc.xml\r\nSERVER: FRITZ!Box\r\n\r\n";
+        assert_eq!(header(response, "location").as_deref(), Some("http://192.168.42.1:49000/igddesc.xml"));
+        assert_eq!(header(response, "server").as_deref(), Some("FRITZ!Box"));
+    }
+}
+).collect();
+        if parts.len() != 4 { return Err("FRITZ!Box returned an unsupported PBKDF2 challenge.".into()); }
+        let iterations1 = parts[0].parse::<u32>().map_err(|_| "Invalid PBKDF2 iteration count.")?;
+        let salt1 = decode_hex(parts[1])?;
+        let iterations2 = parts[2].parse::<u32>().map_err(|_| "Invalid PBKDF2 iteration count.")?;
+        let salt2 = decode_hex(parts[3])?;
+        if iterations1 == 0 || iterations2 == 0 || iterations1 > 1_000_000 || iterations2 > 1_000_000 {
+            return Err("FRITZ!Box PBKDF2 iteration count is outside the supported range.".into());
+        }
+        let mut first = [0u8; 32];
+        pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt1, iterations1, &mut first);
+        let mut second = [0u8; 32];
+        pbkdf2_hmac::<Sha256>(&first, &salt2, iterations2, &mut second);
+        Ok(format!("{}{}{}", parts[3], "$", encode_hex(&second)))
+    } else {
+        let input = format!("{challenge}-{password}");
+        let mut utf16le = Vec::new();
+        for ch in input.chars() {
+            let compatible = if ch as u32 > 255 { '.' } else { ch };
+            let mut units = [0u16; 2];
+            for unit in compatible.encode_utf16(&mut units).iter() {
+                utf16le.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+        let digest = Md5::digest(&utf16le);
+        Ok(format!("{challenge}-{}", encode_hex(&digest)))
+    }
+}
+
+fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
+    if value.len() % 2 != 0 { return Err("Invalid hexadecimal salt in FRITZ!Box challenge.".into()); }
+    (0..value.len()).step_by(2).map(|index| {
+        u8::from_str_radix(&value[index..index + 2], 16)
+            .map_err(|_| "Invalid hexadecimal salt in FRITZ!Box challenge.".to_owned())
+    }).collect()
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 fn set_progress(progress: &Arc<Mutex<Option<String>>>, message: &str) {
