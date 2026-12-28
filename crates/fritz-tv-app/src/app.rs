@@ -729,30 +729,40 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::SelectChannelVariant(index, use_hd, automatic) => {
-                self.quality_auto = automatic;
-                let next_url = self.tv_channels.get(index).and_then(|channel| {
-                    if use_hd { channel.hd_url.clone() } else { channel.sd_url.clone() }
-                });
-                if let Some(next_url) = next_url {
-                    let changed = self.tv_channels.get(index).is_some_and(|channel| channel.url != next_url);
-                    if changed {
-                        if let Some(channel) = self.tv_channels.get_mut(index) { channel.url = next_url; }
-                        self.signal_bad_since = None;
-                        self.signal_good_since = None;
-                        if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
+                // Variant indexes belong to the TV library. The channel page is
+                // also used for radio, so never let a stale TV selection index
+                // retune a radio station with the same list position.
+                if self.page == Page::Tv
+                    && self.selected_channel_page == Some(Page::Tv)
+                    && self.selected_channel == Some(index)
+                {
+                    self.quality_auto = automatic;
+                    let next_url = self.tv_channels.get(index).and_then(|channel| {
+                        if use_hd { channel.hd_url.clone() } else { channel.sd_url.clone() }
+                    });
+                    if let Some(next_url) = next_url {
+                        let changed = self.tv_channels.get(index).is_some_and(|channel| channel.url != next_url);
                         let quality_label = if use_hd { "HD" } else { "SD" };
-                        self.status = format!("Switching {} to {quality_label}…", self.tv_channels[index].name);
-                        if automatic {
+                        if changed {
+                            let channel_name = self.tv_channels[index].name.clone();
+                            if let Some(channel) = self.tv_channels.get_mut(index) { channel.url = next_url.clone(); }
+                            self.signal_bad_since = None;
+                            self.signal_good_since = None;
+                            if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
+                            self.status = format!("Switching {channel_name} to {quality_label}…");
                             self.log_entries.push(format!(
-                                "{}  Automatic picture quality switched {} to {quality_label}.",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-                                self.tv_channels[index].name
+                                "{}  Manual picture quality request: {channel_name} → {quality_label} · {next_url}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                             ));
                             if self.log_entries.len() > 500 {
                                 self.log_entries.drain(..self.log_entries.len() - 500);
                             }
+                            return self.update(Message::SelectChannel(index));
+                        } else {
+                            self.status = format!("{} is already using {quality_label}.", self.tv_channels[index].name);
                         }
-                        if self.selected_channel == Some(index) { return self.update(Message::SelectChannel(index)); }
+                    } else {
+                        self.status = format!("{} has no {} stream variant.", self.tv_channels.get(index).map(|channel| channel.name.as_str()).unwrap_or("This channel"), if use_hd { "HD" } else { "SD" });
                     }
                 }
             }
@@ -1324,7 +1334,10 @@ impl TvApp {
 
         let variant_controls: Element<'_, Message> = self.selected_channel
             .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
-            .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
+            .filter(|(_, channel)| self.page == Page::Tv
+                && self.selected_channel_page == Some(Page::Tv)
+                && channel.hd_url.is_some()
+                && channel.sd_url.is_some())
             .map(|(index, channel)| {
                 let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                 widget::row::with_capacity(4)
