@@ -5,8 +5,8 @@ A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U
 ## Current implementation
 
 - **Native COSMIC shell** with TV, Radio, Programme Guide and Recordings sections.
-- **FRITZ!Box SAT>IP discovery** through SSDP and `fritz.box` DNS. Channel lists are imported using the standard M3U importer from the `tv.m3u` file exported by the FRITZ!Box web interface; the app does not probe undocumented playlist URLs.
-- **Station artwork**: reads `tvg-logo` / `logo` metadata from M3U and caches image assets locally for the channel list, radio list, guide and programme information overlay. There is no documented public FRITZ!Box channel-logo API; the app does not guess private firmware endpoints.
+- **FRITZ!Box SAT>IP discovery and channel import** through SSDP and `fritz.box` DNS. Settings can fetch the commonly exposed `/dvb/m3u/tvhd.m3u`, `/dvb/m3u/tvsd.m3u` and `/dvb/m3u/radio.m3u` lists directly, with optional FRITZ!OS challenge-response login. These playlist paths are not documented by AVM and may vary by firmware; manual export of `tv.m3u` through the FRITZ!Box web interface and ordinary M3U import remain available as a fallback.
+- **Station artwork**: reads `tvg-logo` / `logo` metadata from imported M3U lists and caches image assets locally for the channel list, radio list, guide and programme information overlay. The FRITZ!Box M3U endpoints may not include logo metadata; there is no documented separate public FRITZ!Box channel-logo API.
 - **M3U/M3U8 import** through the desktop file chooser.
 - **Generic playlist parsing** for `#EXTM3U`, `#EXTINF`, quoted attributes, `#EXTGRP`, `#EXTVLCOPT`, absolute and relative stream URLs.
 - **Persistent channel library** in SQLite under `$XDG_DATA_HOME/cosmic-fritz-tv/tv.sqlite3` (normally `~/.local/share/cosmic-fritz-tv/tv.sqlite3`).
