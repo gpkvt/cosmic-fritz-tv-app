@@ -97,30 +97,94 @@ impl Player {
         self.ts_appsrc = None;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
 
-        let sequence = Arc::new(AtomicU64::new(0));
-        let description = concat!(
-            "appsrc name=ts_source is-live=true format=time block=true ",
-            "caps=\"video/mpegts,systemstream=(boolean)true,packetsize=(int)188\" ! ",
-            "tsdemux name=demux ",
-            "demux. ! queue ! decodebin ! videoconvert ! video/x-raw,format=RGBA ! ",
-            "appsink name=video_sink sync=false max-buffers=1 drop=true ",
-            "demux. ! queue ! decodebin ! audioconvert ! audioresample ! ",
-            "volume name=radio_volume ! autoaudiosink"
-        );
-        let element = gst::parse::launch(description)
-            .map_err(|error| PlaybackError::Pipeline(error.to_string()))?;
-        let pipeline = element.downcast::<gst::Pipeline>()
-            .map_err(|_| PlaybackError::Pipeline("transport-stream description did not create a pipeline".into()))?;
-        let video_sink = pipeline.by_name("video_sink")
-            .ok_or_else(|| PlaybackError::Pipeline("video_sink element is missing".into()))?
-            .downcast::<gst_app::AppSink>()
-            .map_err(|_| PlaybackError::Pipeline("video_sink is not an appsink".into()))?;
-        configure_video_sink(&video_sink, self.latest_frame.clone(), sequence);
-        let appsrc = pipeline.by_name("ts_source")
-            .ok_or_else(|| PlaybackError::Pipeline("appsrc element is missing".into()))?
-            .downcast::<gst_app::AppSrc>()
-            .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
+        // Route dynamic transport-stream pads by media type. Unconstrained
+        // parse-launch demux links can send an audio stream to the video branch.
+        let pipeline = gst::Pipeline::new();
+        let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
+        let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
+        let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
+        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
+        let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
+        let video_sink = gst_app::AppSink::builder().name("video_sink")
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+            .max_buffers(1).drop(true).sync(false).build();
+        let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
+        let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
+        let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
+        let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
+        let volume = gst::ElementFactory::make("volume").name("radio_volume").build()?;
+        let audio_sink = gst::ElementFactory::make("autoaudiosink").name("audio_sink").build()?;
+
+        appsrc.set_property("is-live", true);
+        appsrc.set_property("format", gst::Format::Time);
+        appsrc.set_property("block", true);
+        appsrc.set_property("caps", &gst::Caps::builder("video/mpegts")
+            .field("systemstream", true).field("packetsize", 188i32).build());
+        video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
+            .field("format", "RGBA").build());
+
+        let video_sink_element: gst::Element = video_sink.clone().upcast();
+        pipeline.add_many(&[
+            &appsrc, &demux, &video_queue, &video_decode, &video_convert,
+            &video_caps, &video_sink_element, &audio_queue, &audio_decode,
+            &audio_convert, &audio_resample, &volume, &audio_sink,
+        ])?;
+
+        appsrc.link(&demux)?;
+        video_queue.link(&video_decode)?;
+        video_convert.link(&video_caps)?;
+        video_caps.link(&video_sink_element)?;
+        audio_queue.link(&audio_decode)?;
+        audio_convert.link(&audio_resample)?;
+        audio_resample.link(&volume)?;
+        volume.link(&audio_sink)?;
+
+        let video_queue_sink = video_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
+        let audio_queue_sink = audio_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
+        demux.connect_pad_added(move |_demux, src_pad| {
+            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
+            let media = caps.structure(0).map(|structure| structure.name()).unwrap_or("");
+            let target = if media.starts_with("video/") {
+                Some(&video_queue_sink)
+            } else if media.starts_with("audio/") {
+                Some(&audio_queue_sink)
+            } else {
+                None
+            };
+            if let Some(target) = target {
+                if !target.is_linked() { let _ = src_pad.link(target); }
+            }
+        });
+
+        let video_target = video_convert.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video converter has no sink pad".into()))?;
+        video_decode.connect_pad_added(move |_decode, src_pad| {
+            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
+            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/"))
+                && !video_target.is_linked()
+            {
+                let _ = src_pad.link(&video_target);
+            }
+        });
+
+        let audio_target = audio_convert.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("audio converter has no sink pad".into()))?;
+        audio_decode.connect_pad_added(move |_decode, src_pad| {
+            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
+            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/"))
+                && !audio_target.is_linked()
+            {
+                let _ = src_pad.link(&audio_target);
+            }
+        });
+
+        configure_video_sink(&video_sink, self.latest_frame.clone(), Arc::new(AtomicU64::new(0)));
         pipeline.set_state(gst::State::Playing)?;
+        let appsrc = appsrc.downcast::<gst_app::AppSrc>()
+            .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
         Ok(TsInput { appsrc })
