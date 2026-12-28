@@ -126,6 +126,9 @@ pub struct RtspSession {
     /// Exact RTSP SETUP exchange for diagnostics.
     pub setup_request: String,
     pub setup_response: String,
+    /// Exact RTSP PLAY exchange for diagnostics.
+    pub play_request: String,
+    pub play_response: String,
 }
 
 impl RtspSession {
@@ -158,6 +161,8 @@ impl RtspSession {
             negotiated_transport,
             setup_request: setup,
             setup_response: response,
+            play_request: String::new(),
+            play_response: String::new(),
         };
         session.play().await?;
         Ok(session)
@@ -171,6 +176,8 @@ impl RtspSession {
         let uri = self.stream_uri();
         let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
+        self.play_request = req;
+        self.play_response = response.clone();
         ensure_ok(&response)
     }
 
