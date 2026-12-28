@@ -146,7 +146,6 @@ impl cosmic::Application for TvApp {
         match message {
             Message::SelectPage(page) => {
                 self.page = page;
-                self.selected_channel = None;
             }
             Message::DiscoverFritzBox => {
                 self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
