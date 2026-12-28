@@ -801,3 +801,30 @@ async fn run_satip_stream(
     receive_result?;
     teardown.map_err(|error| format!("SAT>IP teardown failed: {error}"))
 }
+
+
+#[cfg(test)]
+mod xmltv_import_tests {
+    use super::decode_xmltv_bytes;
+    use std::io::Write;
+
+    #[test]
+    fn accepts_plain_xmltv() {
+        let xml = br#"<tv><programme channel="news" start="20261228180000 +0000" stop="20261228190000 +0000"><title>News</title></programme></tv>"#;
+        assert!(decode_xmltv_bytes(xml).unwrap().contains("<tv>"));
+    }
+
+    #[test]
+    fn decompresses_gzip_xmltv() {
+        let xml = b"<tv><programme><title>News</title></programme></tv>";
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(xml).unwrap();
+        let compressed = encoder.finish().unwrap();
+        assert_eq!(decode_xmltv_bytes(&compressed).unwrap().as_bytes(), xml);
+    }
+
+    #[test]
+    fn rejects_non_utf8_xmltv() {
+        assert!(decode_xmltv_bytes(&[0xff, 0xfe, 0xfd]).is_err());
+    }
+}
