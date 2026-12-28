@@ -469,7 +469,7 @@ impl TvApp {
                 .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
                 .spacing(12).align_y(Alignment::Center))
             .push(widget::text::caption("Reminders are saved locally and trigger a desktop notification five minutes before programme start."))
-            .push(widget::container(list).height(Length::Fill))
+            .push(widget::scrollable(list).height(Length::Fill))
             .push(widget::text::caption(&self.status))
             .spacing(16).height(Length::Fill).into()
     }
