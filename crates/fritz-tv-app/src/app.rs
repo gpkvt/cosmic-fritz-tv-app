@@ -1167,18 +1167,35 @@ impl TvApp {
                 .into()
         };
 
-        let preview = widget::container(
-            widget::column::with_capacity(2)
-                .push(widget::container(preview_content)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill))
-                .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::text::caption("").into() })
-                .height(Length::Fill)
-        )
+        // Keep programme information on a separate Stack layer. Putting it
+        // after the video in a Column reserves vertical space and shrinks the
+        // picture whenever the EPG panel is visible.
+        let preview_base: Element<'_, Message> = widget::container(preview_content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into();
+        let mut preview_stack = cosmic::iced::widget::Stack::new()
+            .push(preview_base)
             .width(Length::Fill)
             .height(Length::Fill);
+        if self.programme_info_visible {
+            // The full-size layer only positions the panel at the bottom;
+            // Stack sizes itself from the video base layer, not this overlay.
+            let overlay: Element<'_, Message> = widget::container(
+                widget::column::with_capacity(2)
+                    .push(cosmic::iced::widget::Space::new().height(Length::Fill))
+                    .push(self.programme_info_overlay())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+            preview_stack = preview_stack.push(overlay);
+        }
+        let preview: Element<'_, Message> = preview_stack.into();
 
         let variant_controls: Element<'_, Message> = self.selected_channel
             .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
