@@ -1,5 +1,5 @@
 use fritz_tv_core::{FritzBoxCatalogue, FritzBoxEndpoints, Playlist};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, net::IpAddr, time::Duration};
 use tokio::{net::{lookup_host, UdpSocket}, time::timeout};
 use url::Url;
 
@@ -129,7 +129,7 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() { break; }
         match timeout(remaining, socket.recv_from(&mut buffer)).await {
-            Ok(Ok((length, _peer))) => {
+            Ok(Ok((length, peer))) => {
                 let response = String::from_utf8_lossy(&buffer[..length]);
                 let location = header(&response, "LOCATION");
                 let server = header(&response, "SERVER");
@@ -137,11 +137,17 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
                     if let Ok(url) = Url::parse(&location) {
                         let is_satip = response.to_ascii_lowercase().contains("satipserver")
                             || server.as_deref().is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
+                        // SSDP LOCATION is untrusted input. Some devices or
+                        // network components advertise a public/WAN address here.
+                        // Only accept private IPv4 LAN responders and contact the
+                        // responding peer, never the host advertised in LOCATION.
                         if is_satip {
-                            if let Some(host) = url.host_str() {
-                                let scheme = if url.scheme() == "https" { "https" } else { "http" };
-                                let base = Url::parse(&format!("{scheme}://{host}/")).map_err(|error| error.to_string())?;
-                                found.entry(base.to_string()).or_insert(server);
+                            if let IpAddr::V4(peer_ip) = peer.ip() {
+                                if peer_ip.is_private() {
+                                    let base = Url::parse(&format!("http://{peer_ip}/"))
+                                        .map_err(|error| error.to_string())?;
+                                    found.entry(base.to_string()).or_insert(server);
+                                }
                             }
                         }
                     }
