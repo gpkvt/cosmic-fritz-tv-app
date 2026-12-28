@@ -123,6 +123,9 @@ pub struct RtspSession {
     pub rtcp: UdpSocket,
     /// Transport parameters negotiated by the SAT>IP server in the SETUP response.
     pub negotiated_transport: Option<String>,
+    /// Exact RTSP SETUP exchange for diagnostics.
+    pub setup_request: String,
+    pub setup_response: String,
 }
 
 impl RtspSession {
@@ -153,6 +156,8 @@ impl RtspSession {
         let mut session = Self {
             control, target, cseq: 1, session_id, stream_id, rtp, rtcp,
             negotiated_transport,
+            setup_request: setup,
+            setup_response: response,
         };
         session.play().await?;
         Ok(session)
