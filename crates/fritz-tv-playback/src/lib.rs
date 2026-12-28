@@ -37,6 +37,7 @@ pub struct Player {
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    diagnostics: Arc<Mutex<Vec<String>>>,
 }
 
 /// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
@@ -77,6 +78,7 @@ impl Player {
             ts_pipeline: None,
             ts_appsrc: None,
             latest_frame,
+            diagnostics: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -96,6 +98,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
 
         // Route dynamic transport-stream pads by media type. Unconstrained
         // parse-launch demux links can send an audio stream to the video branch.
@@ -149,18 +152,24 @@ impl Player {
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
         let audio_queue_sink = audio_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
+        let pad_diagnostics = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             let media = caps.structure(0).map_or("", |structure| structure.name().as_str());
             let target = if media.starts_with("video/") {
-                Some(&video_queue_sink)
+                Some(("video", &video_queue_sink))
             } else if media.starts_with("audio/") {
-                Some(&audio_queue_sink)
+                Some(("audio", &audio_queue_sink))
             } else {
                 None
             };
-            if let Some(target) = target {
-                if !target.is_linked() { let _ = src_pad.link(target); }
+            if let Some((kind, target)) = target {
+                let result = if !target.is_linked() { src_pad.link(target) } else { Ok(gst::PadLinkSuccess::WasLinked) };
+                if let Ok(mut entries) = pad_diagnostics.lock() {
+                    entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result:?}", src_pad.name()));
+                }
+            } else if let Ok(mut entries) = pad_diagnostics.lock() {
+                entries.push(format!("MPEG-TS unhandled pad {} ({caps})", src_pad.name()));
             }
         });
 
@@ -177,12 +186,14 @@ impl Player {
 
         let audio_target = audio_convert.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio converter has no sink pad".into()))?;
+        let audio_diagnostics = self.diagnostics.clone();
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/"))
-                && !audio_target.is_linked()
-            {
-                let _ = src_pad.link(&audio_target);
+            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/")) {
+                let result = if !audio_target.is_linked() { src_pad.link(&audio_target) } else { Ok(gst::PadLinkSuccess::WasLinked) };
+                if let Ok(mut entries) = audio_diagnostics.lock() {
+                    entries.push(format!("Decoded audio pad {} ({caps}): {result:?}", src_pad.name()));
+                }
             }
         });
 
@@ -221,6 +232,10 @@ impl Player {
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         self.latest_frame.lock().ok()?.clone()
+    }
+
+    pub fn take_diagnostics(&self) -> Vec<String> {
+        self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default()
     }
 
     /// Read a pending GStreamer tag update (including ICY stream metadata).
