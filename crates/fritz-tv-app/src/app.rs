@@ -561,10 +561,10 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = channel.logo.clone();
                         let now = chrono::Utc::now().timestamp();
                         let current = self.programmes.iter()
-                            .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                            .find(|programme| programme_matches_channel(programme, &channel) && programme.contains(now))
                             .cloned();
                         let next = self.programmes.iter()
-                            .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
+                            .filter(|programme| programme_matches_channel(programme, &channel) && programme.start >= now)
                             .min_by_key(|programme| programme.start)
                             .cloned();
                         self.radio_now_playing = RadioNowPlaying {
@@ -1247,7 +1247,8 @@ impl TvApp {
                 .spacing(10))
             .push(widget::button::text("Import channels + logos from FRITZ!Box")
                 .on_press(Message::ImportFritzBox))
-            .push(widget::checkbox("Clear existing channel imports before importing", self.clear_channels_on_import)
+            .push(widget::checkbox(self.clear_channels_on_import)
+                .label("Clear existing channel imports before importing")
                 .on_toggle(Message::ClearChannelsOnImportChanged))
             .push(widget::text::caption("When enabled, a successful FRITZ!Box or M3U import replaces all imported channel sources. If disabled, imports are added or updated by source."))
             .push(widget::button::text("Clear all channel imports")
