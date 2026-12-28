@@ -49,6 +49,8 @@ pub enum Message {
     EpgLoaded(Result<Vec<Programme>, String>),
     SetReminder(usize),
     ReminderTick,
+    CopyStatus,
+    Noop,
 }
 
 pub struct TvApp {
@@ -169,6 +171,11 @@ impl cosmic::Application for TvApp {
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
         match message {
+            Message::CopyStatus => {
+                return cosmic::iced::clipboard::write(self.status.clone())
+                    .map(|_| cosmic::Action::App(Message::Noop));
+            }
+            Message::Noop => {}
             Message::SelectPage(page) => {
                 self.page = page;
             }
@@ -523,7 +530,7 @@ impl TvApp {
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption("Reminders are saved locally and trigger a desktop notification five minutes before programme start."))
             .push(widget::scrollable(list).height(Length::Fill))
-            .push(widget::text::caption(&self.status))
+            .push(status_row(&self.status))
             .spacing(16).height(Length::Fill).into()
     }
 
@@ -659,6 +666,15 @@ impl TvApp {
             .height(Length::Fill)
             .into()
     }
+}
+
+fn status_row(status: &str) -> Element<'_, Message> {
+    widget::row::with_capacity(2)
+        .push(widget::text::caption(status).width(Length::Fill))
+        .push(widget::button::text("Copy").on_press(Message::CopyStatus))
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn nav_button(label: &'static str, target: Page) -> Element<'static, Message> {
