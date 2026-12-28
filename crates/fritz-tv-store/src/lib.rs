@@ -1,6 +1,7 @@
 use std::path::Path;
 use fritz_tv_core::{Channel, ChannelKind, Playlist, Programme};
 use rusqlite::{Connection, OptionalExtension, params};
+use url::Url;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -9,6 +10,8 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("could not encode channel metadata: {0}")]
     Metadata(#[from] serde_json::Error),
+    #[error("invalid stored channel URL: {0}")]
+    Url(#[from] url::ParseError),
 }
 
 pub struct Store {
@@ -113,6 +116,34 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Load the persisted channel library in playlist order.
+    pub fn load_channels(&self) -> Result<Vec<Channel>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT name, url, kind, group_name, logo, tvg_id, attributes_json
+             FROM channels ORDER BY playlist_id, position"
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?.collect::<Result<Vec<_>, _>>()?;
+
+        rows.into_iter().map(|(name, raw_url, kind, group, logo, tvg_id, attributes)| {
+            Ok(Channel {
+                name,
+                url: Url::parse(&raw_url)?,
+                kind: if kind == "radio" { ChannelKind::Radio } else { ChannelKind::Tv },
+                group,
+                logo: logo.map(|value| Url::parse(&value)).transpose()?,
+                tvg_id,
+                attributes: serde_json::from_str(&attributes)?,
+            })
+        }).collect()
     }
 
     pub fn channel_count(&self) -> Result<u64, StoreError> {
