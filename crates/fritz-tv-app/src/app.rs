@@ -375,7 +375,6 @@ impl cosmic::Application for TvApp {
                         self.tv_channels.clear();
                         self.radio_channels.clear();
                         self.selected_channel = None;
-                self.selected_channel_page = None;
                         self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
@@ -696,6 +695,7 @@ impl cosmic::Application for TvApp {
                 if let Some(task) = self.satip_task.take() { task.abort(); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
+                self.selected_channel_page = None;
                 self.playback_active = false;
                 self.video_frame = None;
                 self.teletext_frame = None;
