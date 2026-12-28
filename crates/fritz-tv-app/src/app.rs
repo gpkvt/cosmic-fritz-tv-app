@@ -891,7 +891,10 @@ impl cosmic::Application for TvApp {
                     let Some(channel) = self.tv_channels.get(*index) else { return false; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value).unwrap_or(0);
-                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(6));
+                    // Allow a full tune/decoder startup window before recovery.
+                    // FRITZ!Box channel changes can take several seconds to produce
+                    // the first decoded frame even while RTP and RF lock are healthy.
+                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(15));
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(20));
                     stale && quality >= 8 && cooled_down
                 });
