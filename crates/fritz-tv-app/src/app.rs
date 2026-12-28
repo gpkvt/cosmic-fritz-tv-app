@@ -211,9 +211,9 @@ impl cosmic::Application for TvApp {
 
     fn view(&self) -> Element<'_, Message> {
         if self.fullscreen_video {
-            // Immersive video mode: the window is switched to the compositor's
-            // native fullscreen mode in EnterFullscreen. Render only the video
-            // surface here—no app toolbar, controls, padding, or programme panel.
+            // Native fullscreen video with the EPG panel layered over the
+            // picture. The info panel is shown briefly after channel changes,
+            // then FrameTick hides it automatically.
             let video: Element<'_, Message> = if let Some(handle) = &self.video_image {
                 widget::image(handle.clone())
                     .width(Length::Fill)
@@ -227,10 +227,24 @@ impl cosmic::Application for TvApp {
                     .center_y(Length::Fill)
                     .into()
             };
-            return widget::container(video)
+            let mut fullscreen = cosmic::iced::widget::Stack::new()
+                .push(video)
+                .width(Length::Fill)
+                .height(Length::Fill);
+            if self.programme_info_visible {
+                let overlay: Element<'_, Message> = widget::container(
+                    widget::column::with_capacity(2)
+                        .push(cosmic::iced::widget::Space::new().height(Length::Fill))
+                        .push(self.programme_info_overlay())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                )
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
+                fullscreen = fullscreen.push(overlay);
+            }
+            return fullscreen.into();
         }
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
