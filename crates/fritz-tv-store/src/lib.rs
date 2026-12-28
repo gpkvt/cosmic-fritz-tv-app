@@ -178,7 +178,11 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET channel_id=excluded.channel_id,
                title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
-               category=excluded.category, starts_at=excluded.starts_at, ends_at=excluded.ends_at",
+               category=excluded.category, starts_at=excluded.starts_at, ends_at=excluded.ends_at
+             WHERE programmes.channel_id IS NOT excluded.channel_id OR programmes.title IS NOT excluded.title
+                OR programmes.subtitle IS NOT excluded.subtitle OR programmes.description IS NOT excluded.description
+                OR programmes.category IS NOT excluded.category OR programmes.starts_at IS NOT excluded.starts_at
+                OR programmes.ends_at IS NOT excluded.ends_at",
             params![programme.id, programme.channel_id, programme.title, programme.subtitle,
                 programme.description, programme.category, programme.start, programme.end],
         )?;
