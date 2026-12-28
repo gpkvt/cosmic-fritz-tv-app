@@ -696,10 +696,10 @@ async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<St
 
 async fn import_xmltv() -> Result<Vec<Programme>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter("XMLTV programme guides", &["xml", "xmltv"])
+        .add_filter("XMLTV programme guides", &["xml", "xmltv", "gz"])
         .pick_file().await else { return Err("EPG import cancelled".into()); };
     let bytes = file.read().await;
-    let input = String::from_utf8(bytes).map_err(|e| format!("XMLTV file is not UTF-8: {e}"))?;
+    let input = decode_xmltv_bytes(&bytes)?;
     let mut guide = XmltvGuide::parse(&input).map_err(|e| e.to_string())?;
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -716,6 +716,27 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
         store.upsert_programme(programme).map_err(|e| e.to_string())?;
     }
     Ok(store.load_programmes().map_err(|e| e.to_string())?)
+}
+
+
+fn decode_xmltv_bytes(bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+
+    let decoded = if bytes.starts_with(&[0x1f, 0x8b]) {
+        const MAX_XMLTV_BYTES: u64 = 512 * 1024 * 1024;
+        let decoder = flate2::read::GzDecoder::new(bytes);
+        let mut limited = decoder.take(MAX_XMLTV_BYTES + 1);
+        let mut output = Vec::new();
+        limited.read_to_end(&mut output).map_err(|error| format!("Could not decompress XMLTV guide: {error}"))?;
+        if output.len() as u64 > MAX_XMLTV_BYTES {
+            return Err("Decompressed XMLTV guide exceeds the 512 MiB safety limit".into());
+        }
+        output
+    } else {
+        bytes.to_vec()
+    };
+
+    String::from_utf8(decoded).map_err(|error| format!("XMLTV file is not valid UTF-8: {error}"))
 }
 
 async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
