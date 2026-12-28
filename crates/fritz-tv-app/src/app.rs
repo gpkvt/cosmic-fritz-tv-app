@@ -356,18 +356,30 @@ impl cosmic::Application for TvApp {
             }
             Message::Noop => {}
             Message::EnterFullscreen => {
-                self.fullscreen_video = true;
-                if let Some(id) = self.core.main_window_id() {
-                    return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Fullscreen)
-                        .map(|_: ()| cosmic::Action::App(Message::Noop));
+                if !self.fullscreen_video {
+                    self.fullscreen_video = true;
+                    if let Some(id) = self.core.main_window_id() {
+                        return Task::batch([
+                            cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Fullscreen)
+                                .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                            cosmic::iced::window::toggle_decorations(id)
+                                .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                        ]);
+                    }
                 }
                 return Task::none();
             }
             Message::ExitFullscreen => {
-                self.fullscreen_video = false;
-                if let Some(id) = self.core.main_window_id() {
-                    return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
-                        .map(|_: ()| cosmic::Action::App(Message::Noop));
+                if self.fullscreen_video {
+                    self.fullscreen_video = false;
+                    if let Some(id) = self.core.main_window_id() {
+                        return Task::batch([
+                            cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
+                                .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                            cosmic::iced::window::toggle_decorations(id)
+                                .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                        ]);
+                    }
                 }
                 return Task::none();
             }
