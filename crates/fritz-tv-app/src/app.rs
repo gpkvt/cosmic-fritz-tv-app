@@ -87,6 +87,7 @@ pub enum Message {
     GuideSearchChanged(String),
     GuidePageChanged(usize),
     EpgLoaded(Result<Vec<Programme>, String>),
+    EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
     ReminderTick,
     CopyStatus,
@@ -124,6 +125,7 @@ pub struct TvApp {
     guide_search: String,
     guide_page_offset: usize,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
+    eit_persist_pending: bool,
     playback_active: bool,
     fullscreen_video: bool,
     programme_info_visible: bool,
@@ -195,6 +197,7 @@ impl cosmic::Application for TvApp {
             guide_search: String::new(),
             guide_page_offset: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
+            eit_persist_pending: false,
             playback_active: false,
             fullscreen_video: false,
             programme_info_visible: true,
@@ -596,7 +599,17 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::EpgTick => {
-                self.persist_incoming_eit();
+                if let Some(task) = self.persist_incoming_eit() { return task; }
+            }
+            Message::EitPersisted(result) => {
+                self.eit_persist_pending = false;
+                match result {
+                    Ok(programmes) => {
+                        self.programmes = programmes;
+                        self.rebuild_programme_index();
+                    }
+                    Err(error) => self.status = format!("Could not update DVB EPG data: {error}"),
+                }
             }
             Message::ReminderTick => {
                 let now = chrono::Utc::now().timestamp();
@@ -937,7 +950,7 @@ impl cosmic::Application for TvApp {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
-                self.persist_incoming_eit();
+                if let Some(task) = self.persist_incoming_eit() { frame_tasks.push(task); }
                 if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
@@ -1078,20 +1091,31 @@ impl TvApp {
         }));
     }
 
-    fn persist_incoming_eit(&mut self) {
+    fn persist_incoming_eit(&mut self) -> Option<Task<cosmic::Action<Message>>> {
+        if self.eit_persist_pending { return None; }
         let incoming = self.eit_queue.lock()
             .map(|mut queue| std::mem::take(&mut *queue))
             .unwrap_or_default();
-        if incoming.is_empty() { return; }
-        if let Ok(dir) = app_data_dir() {
-            if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
-                for programme in &incoming { let _ = store.upsert_programme(programme); }
-                if let Ok(all) = store.load_programmes() {
-                    self.programmes = all;
-                    self.rebuild_programme_index();
-                }
-            }
-        }
+        if incoming.is_empty() { return None; }
+        self.eit_persist_pending = true;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let result = (|| -> Result<Vec<Programme>, String> {
+                        let dir = app_data_dir().map_err(|error| error.to_string())?;
+                        let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                        for programme in &incoming {
+                            store.upsert_programme(programme).map_err(|error| error.to_string())?;
+                        }
+                        store.load_programmes().map_err(|error| error.to_string())
+                    })();
+                    result
+                })
+                .await
+                .map_err(|error| format!("EPG database worker failed: {error}"))?
+            },
+            |result| cosmic::Action::App(Message::EitPersisted(result)),
+        ))
     }
 
     fn rebuild_programme_index(&mut self) {
