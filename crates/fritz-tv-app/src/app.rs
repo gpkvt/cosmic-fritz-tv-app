@@ -1975,7 +1975,7 @@ mod channel_variant_tests {
             ("CNN International".into(), "TV".into(), "https://example/cnn".into(), None, None, None, None),
         ];
         let grouped = group_channel_variants(channels);
-        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped.len(), 3);
         assert_eq!(grouped[0].0, "BBC One");
         assert_eq!(grouped[0].2, "rtsp://example/hd");
         assert_eq!(grouped[0].5.as_deref(), Some("rtsp://example/hd"));
