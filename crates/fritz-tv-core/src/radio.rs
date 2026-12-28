@@ -9,6 +9,15 @@ pub enum RadioSource {
     DabPlus { ensemble_id: Option<String>, service_id: Option<String> },
 }
 
+/// A Dynamic Label Plus item tagged by the DAB+ PAD stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DabPlusDynamicLabel {
+    pub content_type: String,
+    pub text: String,
+    pub start: Option<u8>,
+    pub length: Option<u8>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DabPlusMetadata {
     pub ensemble_label: Option<String>,
@@ -17,6 +26,7 @@ pub struct DabPlusMetadata {
     pub ensemble_id: Option<String>,
     pub programme_type: Option<String>,
     pub dynamic_label: Option<String>,
+    pub dynamic_label_plus: Vec<DabPlusDynamicLabel>,
     pub bitrate_kbps: Option<u16>,
     pub stereo: Option<bool>,
     pub signal_strength_percent: Option<u8>,
