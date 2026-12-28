@@ -174,7 +174,7 @@ impl cosmic::Application for TvApp {
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                         .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo)))
                     .push(widget::container(video).width(Length::Fill).height(Length::Fill))
-                    .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::horizontal_space().into() })
+                    .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::text::caption("").into() })
                     .height(Length::Fill)
             )
             .padding(8)
@@ -258,13 +258,19 @@ impl cosmic::Application for TvApp {
             Message::Noop => {}
             Message::EnterFullscreen => {
                 self.fullscreen_video = true;
-                return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Fullscreen)
-                    .map(|_| cosmic::Action::App(Message::Noop));
+                if let Some(id) = self.core.main_window_id() {
+                    return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Fullscreen)
+                        .map(|_| cosmic::Action::App(Message::Noop));
+                }
+                return Task::none();
             }
             Message::ExitFullscreen => {
                 self.fullscreen_video = false;
-                return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Windowed)
-                    .map(|_| cosmic::Action::App(Message::Noop));
+                if let Some(id) = self.core.main_window_id() {
+                    return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
+                        .map(|_| cosmic::Action::App(Message::Noop));
+                }
+                return Task::none();
             }
             Message::ToggleProgrammeInfo => {
                 self.programme_info_visible = !self.programme_info_visible;
@@ -709,7 +715,7 @@ impl TvApp {
                     .push(widget::text::caption(format!("NOW ON  ·  {channel_name}")))
                     .push(widget::text::title2(current_title))
                     .push(widget::text::caption(current_time))
-                    .push(widget::progress_bar(0.0..=1.0, progress))
+                    .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
                     .push(widget::text::body(description))
                     .width(Length::Fill)
                     .spacing(4))
@@ -807,7 +813,7 @@ impl TvApp {
                     .height(Length::Fill)
                     .center_x(Length::Fill)
                     .center_y(Length::Fill))
-                .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::horizontal_space().into() })
+                .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::text::caption("").into() })
                 .height(Length::Fill)
         )
             .width(Length::Fill)
@@ -902,7 +908,7 @@ impl TvApp {
                         .push(widget::text::caption("NOW"))
                         .push(widget::text::title3(now_title))
                         .push(widget::text::caption(now_time))
-                        .push(widget::progress_bar(0.0..=1.0, now_progress))
+                        .push(cosmic::iced::widget::progress_bar(0.0..=1.0, now_progress))
                         .width(Length::Fill)
                         .spacing(3))
                     .push(widget::column::with_capacity(2)
