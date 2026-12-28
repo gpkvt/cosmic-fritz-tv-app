@@ -1228,19 +1228,6 @@ impl TvApp {
             widget::button::text("Teletext").on_press(Message::ToggleTeletext).into()
         };
 
-        widget::column::with_capacity(9)
-            .push(widget::text::title1(self.page.title()))
-            .push(status_row(&self.status))
-            .push(widget::row::with_capacity(4)
-                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
-                .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
-                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
-                .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
-                .spacing(8))
-            .push(variant_controls)
-            .push(teletext_controls)
-
         let variant_controls: Element<'_, Message> = self.selected_channel
             .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
             .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
