@@ -104,6 +104,10 @@ impl Player {
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
+        // fields directly to the UI as progressive frames causes visible
+        // combing/flicker, so deinterlace before conversion and capture.
+        let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
@@ -126,13 +130,14 @@ impl Player {
 
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         pipeline.add_many(&[
-            &appsrc, &demux, &video_queue, &video_decode, &video_convert,
-            &video_caps, &video_sink_element, &audio_queue, &audio_decode,
+            &appsrc, &demux, &video_queue, &video_decode, &deinterlace,
+            &video_convert, &video_caps, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
         ])?;
 
         appsrc.link(&demux)?;
         video_queue.link(&video_decode)?;
+        deinterlace.link(&video_convert)?;
         video_convert.link(&video_caps)?;
         video_caps.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
@@ -159,8 +164,8 @@ impl Player {
             }
         });
 
-        let video_target = video_convert.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("video converter has no sink pad".into()))?;
+        let video_target = deinterlace.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video deinterlacer has no sink pad".into()))?;
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/"))
