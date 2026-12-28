@@ -38,7 +38,6 @@ pub enum Message {
     ImportPlaylist,
     PlaylistLoaded(Result<(Vec<(String, String)>, Vec<(String, String)>, String), String>),
     LibraryLoaded(Result<(Vec<(String, String)>, Vec<(String, String)>), String>),
-    LibraryLoaded(Result<(Vec<(String, String)>, Vec<(String, String)>), String>),
 }
 
 pub struct TvApp {
@@ -127,18 +126,6 @@ impl cosmic::Application for TvApp {
                 return cosmic::task::future(async {
                     Message::PlaylistLoaded(import_playlist().await)
                 });
-            }
-            Message::LibraryLoaded(result) => {
-                match result {
-                    Ok((tv, radio)) => {
-                        self.tv_channels = tv.into_iter().map(|(name, detail)| ChannelEntry { name, detail }).collect();
-                        self.radio_channels = radio.into_iter().map(|(name, detail)| ChannelEntry { name, detail }).collect();
-                        if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
-                            self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
-                        }
-                    }
-                    Err(error) => self.status = format!("Could not load the local library: {error}"),
-                }
             }
             Message::LibraryLoaded(result) => {
                 match result {
@@ -279,29 +266,6 @@ fn app_data_dir() -> Result<PathBuf, String> {
     }
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     Ok(PathBuf::from(home).join(".local/share/cosmic-fritz-tv"))
-}
-
-
-async fn load_saved_channels() -> Result<(Vec<(String, String)>, Vec<(String, String)>), String> {
-    let database = app_data_dir()?.join("tv.sqlite3");
-    if !database.exists() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let store = Store::open(database).map_err(|error| error.to_string())?;
-    let channels = store.load_channels().map_err(|error| error.to_string())?;
-    let mut tv = Vec::new();
-    let mut radio = Vec::new();
-    for channel in channels {
-        let detail = channel.group.clone().unwrap_or_else(|| {
-            channel.url.host_str().unwrap_or("Stream").to_owned()
-        });
-        let entry = (channel.name, detail);
-        match channel.kind {
-            fritz_tv_core::ChannelKind::Tv => tv.push(entry),
-            fritz_tv_core::ChannelKind::Radio => radio.push(entry),
-        }
-    }
-    Ok((tv, radio))
 }
 
 
