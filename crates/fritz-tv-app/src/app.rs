@@ -74,6 +74,7 @@ pub enum Message {
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
     ImportEpg,
+    GuideSearchChanged(String),
     EpgLoaded(Result<Vec<Programme>, String>),
     SetReminder(usize),
     ReminderTick,
@@ -103,6 +104,7 @@ pub struct TvApp {
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
     programmes: Vec<Programme>,
+    guide_search: String,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     playback_active: bool,
     fullscreen_video: bool,
@@ -461,6 +463,9 @@ impl cosmic::Application for TvApp {
                 return cosmic::task::future(async move {
                     Message::PlaylistLoaded(import_playlist(clear_existing).await)
                 });
+            }
+            Message::GuideSearchChanged(query) => {
+                self.guide_search = query;
             }
             Message::ImportEpg => {
                 self.status = "Importing XMLTV programme guide…".into();
@@ -1142,6 +1147,7 @@ impl TvApp {
     }
     fn guide_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
+        let query = self.guide_search.trim().to_lowercase();
         let mut rows = widget::column::with_capacity(self.tv_channels.len().max(1)).spacing(8);
         if self.tv_channels.is_empty() {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
@@ -1154,6 +1160,11 @@ impl TvApp {
                 let next = self.programmes.iter()
                     .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                     .min_by_key(|programme| programme.start);
+                let searchable = format!("{} {} {} {} {}", channel.name, channel.detail,
+                    current.map(|(_, p)| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
+                    next.map(|p| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
+                    self.programmes.iter().filter(|p| programme_matches_channel(p, channel)).map(|p| p.title.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
+                if !query.is_empty() && !searchable.contains(&query) { continue; }
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
@@ -1218,6 +1229,8 @@ impl TvApp {
                 "{} TV channels · current and next programme · XMLTV plus continuous DVB EIT scans on idle SAT>IP tuners",
                 self.tv_channels.len()
             )))
+            .push(widget::text_input("Search channel or programme…", &self.guide_search)
+                .on_input(Message::GuideSearchChanged).width(Length::Fill))
             .push(widget::scrollable(rows).height(Length::Fill))
             .push(status_row(&self.status))
             .spacing(12)
