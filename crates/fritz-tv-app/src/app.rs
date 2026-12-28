@@ -1190,27 +1190,14 @@ impl TvApp {
                 .into()
         };
 
-        // EPG information is a true overlay: it must never participate in
-        // the video column's vertical layout or reduce the picture viewport.
-        let preview_base: Element<'_, Message> = widget::container(preview_content)
+        // Keep the channel preview clean: programme details belong in the
+        // guide and fullscreen information overlay, not on top of live video.
+        let preview: Element<'_, Message> = widget::container(preview_content)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .into();
-        let mut preview_stack = cosmic::iced::widget::Stack::new()
-            .push(preview_base)
-            .width(Length::Fill)
-            .height(Length::Fill);
-        if self.programme_info_visible {
-            let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(Alignment::End)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-        }
-        let preview: Element<'_, Message> = preview_stack.into();
 
         let teletext_controls: Element<'_, Message> = if self.teletext_visible {
             widget::row::with_capacity(8)
