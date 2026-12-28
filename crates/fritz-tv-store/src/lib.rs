@@ -284,7 +284,7 @@ impl Store {
             "DELETE FROM programmes
              WHERE id NOT IN (
                  SELECT id FROM programmes
-                 ORDER BY starts_at DESC, id
+                 ORDER BY starts_at ASC, id
                  LIMIT 2500
              )",
             [],
