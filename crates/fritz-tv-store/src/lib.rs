@@ -50,6 +50,7 @@ impl Store {
                  logo TEXT,
                  tvg_id TEXT,
                  attributes_json TEXT NOT NULL DEFAULT '{}',
+                 options_json TEXT NOT NULL DEFAULT '{}',
                  UNIQUE(playlist_id, position)
              );
              CREATE INDEX IF NOT EXISTS channels_tvg_id ON channels(tvg_id);
@@ -83,6 +84,15 @@ impl Store {
                  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
              );"
         )?;
+        let has_options: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name='options_json'",
+            [], |row| row.get(0)
+        )?;
+        if has_options == 0 {
+            self.connection.execute(
+                "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'", []
+            )?;
+        }
         Ok(())
     }
 
@@ -102,15 +112,16 @@ impl Store {
         {
             let mut insert = tx.prepare(
                 "INSERT INTO channels
-                 (playlist_id, position, name, url, kind, group_name, logo, tvg_id, attributes_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                 (playlist_id, position, name, url, kind, group_name, logo, tvg_id, attributes_json, options_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
             )?;
             for (position, channel) in playlist.channels.iter().enumerate() {
                 let kind = match channel.kind { ChannelKind::Tv => "tv", ChannelKind::Radio => "radio" };
                 insert.execute(params![
                     playlist_id, position as i64, channel.name, channel.url.as_str(), kind,
                     channel.group, channel.logo.as_ref().map(|u| u.as_str()),
-                    channel.tvg_id, serde_json::to_string(&channel.attributes)?
+                    channel.tvg_id, serde_json::to_string(&channel.attributes)?,
+                    serde_json::to_string(&channel.options)?
                 ])?;
             }
         }
@@ -121,7 +132,7 @@ impl Store {
     /// Load the persisted channel library in playlist order.
     pub fn load_channels(&self) -> Result<Vec<Channel>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT name, url, kind, group_name, logo, tvg_id, attributes_json
+            "SELECT name, url, kind, group_name, logo, tvg_id, attributes_json, options_json
              FROM channels ORDER BY playlist_id, position"
         )?;
         let rows = statement.query_map([], |row| {
@@ -129,11 +140,11 @@ impl Store {
                 row.get::<_, String>(0)?, row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
+                row.get::<_, String>(6)?, row.get::<_, String>(7)?,
             ))
         })?.collect::<Result<Vec<_>, _>>()?;
 
-        rows.into_iter().map(|(name, raw_url, kind, group, logo, tvg_id, attributes)| {
+        rows.into_iter().map(|(name, raw_url, kind, group, logo, tvg_id, attributes, options)| {
             Ok(Channel {
                 name,
                 url: Url::parse(&raw_url)?,
@@ -142,6 +153,7 @@ impl Store {
                 logo: logo.map(|value| Url::parse(&value)).transpose()?,
                 tvg_id,
                 attributes: serde_json::from_str(&attributes)?,
+                options: serde_json::from_str(&options)?,
             })
         }).collect()
     }
