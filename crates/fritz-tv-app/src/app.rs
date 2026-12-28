@@ -2064,6 +2064,13 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
     let bytes = file.read().await;
     let input = decode_xmltv_bytes(&bytes)?;
     let mut guide = XmltvGuide::parse(&input).map_err(|e| e.to_string())?;
+    // Import only the rolling 24-hour history and the nearest 2,500
+    // current/upcoming entries. Store-level pruning applies the same policy
+    // to DVB EIT updates and any previously persisted data.
+    let cutoff = chrono::Utc::now().timestamp().saturating_sub(24 * 60 * 60);
+    guide.programmes.retain(|programme| programme.end > cutoff);
+    guide.programmes.sort_by_key(|programme| programme.start);
+    guide.programmes.truncate(2_500);
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let store = Store::open(dir.join("tv.sqlite3")).map_err(|e| e.to_string())?;
