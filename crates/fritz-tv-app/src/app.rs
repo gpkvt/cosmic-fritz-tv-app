@@ -1892,7 +1892,8 @@ fn xmltv_declared_encoding(bytes: &[u8]) -> Option<String> {
     let lower = declaration.to_ascii_lowercase();
     let position = lower.find("encoding")? + "encoding".len();
     let attribute = declaration[position..].trim_start();
-    let value = attribute.strip_prefix('=')?.trim_start();
+    let equal = attribute.find('=')?;
+    let value = attribute[equal + 1..].trim_start();
     let quote = value.chars().next()?;
     if quote != '\'' && quote != '"' { return None; }
     let value = &value[quote.len_utf8()..];
