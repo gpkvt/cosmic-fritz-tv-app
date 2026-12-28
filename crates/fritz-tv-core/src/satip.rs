@@ -97,6 +97,13 @@ impl DvbCParams {
                 query.append_pair(key, value);
             }
         }
+        // SAT>IP defines pids as a comma-separated list. Keep the commas
+        // literal: some embedded SAT>IP servers (including FRITZ!Box) treat
+        // percent-encoded commas as part of a single PID token.
+        if let Some(query) = url.query() {
+            let query = query.replace("%2C", ",").replace("%2c", ",");
+            url.set_query(Some(&query));
+        }
         url
     }
 }
@@ -516,6 +523,8 @@ mod tests {
         assert_eq!(pairs.get("bw").map(String::as_str), Some("8"));
         assert_eq!(pairs.get("specinv").map(String::as_str), Some("0"));
         assert_eq!(pairs.get("pids").map(String::as_str), Some("0,16,17,18,20,5100"));
+        assert!(setup_uri.as_str().contains("pids=0,16,17,18,20,5100"));
+        assert!(!setup_uri.as_str().contains("%2C"));
     }
 
     #[test]
