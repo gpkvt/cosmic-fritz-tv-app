@@ -1250,9 +1250,24 @@ impl TvApp {
                 .into()
         };
 
-        // Keep the channel preview clean: programme details belong in the
-        // guide and fullscreen information overlay, not on top of live video.
-        let preview: Element<'_, Message> = widget::container(preview_content)
+        // Render programme information as a true overlay over the live
+        // preview. The Info button controls this in windowed mode as well as
+        // fullscreen; it must not consume a separate row beside the video.
+        let mut preview_stack = cosmic::iced::widget::Stack::new()
+            .push(preview_content)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.programme_info_visible && self.selected_channel_page == Some(Page::Tv) {
+            let overlay: Element<'_, Message> = widget::container(
+                self.programme_info_overlay()
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::End)
+            .into();
+            preview_stack = preview_stack.push(overlay);
+        }
+        let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
