@@ -6,7 +6,6 @@ use fritz_tv_playback::{Player, TsInput, VideoFrame};
 use fritz_tv_store::Store;
 use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +115,6 @@ pub struct TvApp {
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
-    satip_switch: Option<mpsc::UnboundedSender<(DvbCParams, TsInput)>>,
-    satip_server: Option<String>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -183,8 +180,6 @@ impl cosmic::Application for TvApp {
             programme_info_visible: true,
             programme_info_until: None,
             satip_task: None,
-            satip_switch: None,
-            satip_server: None,
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -397,8 +392,6 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         if let Some(task) = self.satip_task.take() { task.abort(); }
-                        self.satip_switch = None;
-                        self.satip_server = None;
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -550,8 +543,6 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, source)) => {
                     if self.clear_channels_on_import {
                         if let Some(task) = self.satip_task.take() { task.abort(); }
-                        self.satip_switch = None;
-                        self.satip_server = None;
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.selected_channel = None;
@@ -643,51 +634,12 @@ impl cosmic::Application for TvApp {
                     let satip_params = parsed_url.as_ref()
                         .map(DvbCParams::from_satip_url)
                         .transpose();
-                    let server_key = parsed_url.as_ref()
-                        .filter(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
-                        .map(|url| format!("{}:{}", url.host_str().unwrap_or_default(), url.port().unwrap_or(554)));
-                    let switch_params = satip_params.as_ref().ok()
-                        .and_then(|value| value.as_ref())
-                        .and_then(|value| value.as_ref())
-                        .cloned();
-                    let reuse_session = switch_params.is_some()
-                        && server_key.is_some()
-                        && self.satip_server == server_key
-                        && self.satip_switch.is_some();
-
                     if let Some(player) = &mut self.player {
-                        if reuse_session {
-                            // SAT>IP channel changes are PLAY requests within the
-                            // existing session. Rebuild only the local demux/decoder
-                            // graph, then hand the new appsrc to the live RTP receiver.
-                            let params = switch_params.expect("reusable SAT>IP parameters exist");
-                            match player.start_mpeg_ts() {
-                                Ok(input) => {
-                                    player.set_volume(self.volume);
-                                    player.set_muted(self.muted);
-                                    let sent = self.satip_switch.as_ref()
-                                        .is_some_and(|sender| sender.send((params, input)).is_ok());
-                                    if sent {
-                                        self.status = format!("Switching to {}…", channel.name);
-                                        self.playback_active = true;
-                                        return Task::none();
-                                    }
-                                    self.satip_switch = None;
-                                    self.satip_server = None;
-                                    if let Some(task) = self.satip_task.take() { task.abort(); }
-                                    return self.update(Message::SelectChannel(index));
-                                }
-                                Err(error) => {
-                                    self.playback_active = false;
-                                    self.status = format!("Could not restart video pipeline: {error}");
-                                    return Task::none();
-                                }
-                            }
-                        }
-
+                        // A fresh SETUP/PLAY pair is deliberately used for every
+                        // service change. Reusing an RTSP session while replacing
+                        // the MPEG-TS decoder graph caused intermittent stale-stream
+                        // frames and failed channel changes on the FRITZ!Box.
                         if let Some(task) = self.satip_task.take() { task.abort(); }
-                        self.satip_switch = None;
-                        self.satip_server = None;
                         match satip_params {
                             Ok(Some(Some(params))) => {
                                 // First tune allocates a session. Later channel
@@ -708,12 +660,9 @@ impl cosmic::Application for TvApp {
                                         let channel_names: HashMap<String, String> = self.tv_channels.iter()
                                             .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
                                             .collect();
-                                        let (switch_sender, switch_receiver) = mpsc::unbounded_channel();
-                                        self.satip_switch = Some(switch_sender);
-                                        self.satip_server = server_key;
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, switch_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
+                                            let result = run_satip_stream(host, port, params, input, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -787,8 +736,6 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(task) = self.satip_task.take() { task.abort(); }
-                self.satip_switch = None;
-                self.satip_server = None;
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.selected_channel_page = None;
@@ -1116,50 +1063,43 @@ impl TvApp {
         let next = candidates.iter().filter_map(|index| self.programmes.get(*index))
             .filter(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.start >= now)
             .min_by_key(|programme| programme.start);
-        let clock = |timestamp: i64, format: &str| {
+        let clock = |timestamp: i64| {
             chrono::DateTime::from_timestamp(timestamp, 0)
-                .map(|dt| dt.with_timezone(&chrono::Local).format(format).to_string())
+                .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
                 .unwrap_or_else(|| "--:--".into())
         };
         let channel_name = channel.map(|entry| entry.name.as_str()).unwrap_or("No channel selected");
-        let logo: Element<'_, Message> = channel.and_then(|entry| entry.logo.as_ref())
-            .map(|path| {
-                let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                widget::image(handle).width(64).height(64).into()
-            }).unwrap_or_else(|| widget::container(widget::text::title2("TV"))
-                .width(64).height(64).center_x(Length::Fill).center_y(Length::Fill).into());
         let current_title = current.map(|p| p.title.as_str()).unwrap_or("Programme information unavailable");
-        let current_time = current.map(|p| format!("{} – {}", clock(p.start, "%H:%M"), clock(p.end, "%H:%M")))
+        let current_time = current.map(|p| format!("{} – {}", clock(p.start), clock(p.end)))
             .unwrap_or_else(|| "Import an XMLTV guide or wait for DVB EIT data".into());
         let progress = current.map(|p| {
             let duration = (p.end - p.start).max(1) as f64;
             ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
         }).unwrap_or(0.0);
-        let description = current.and_then(|p| p.subtitle.as_deref().or(p.description.as_deref())).unwrap_or("");
-        let next_text = next.map(|p| format!("{}  ·  {}", clock(p.start, "%H:%M"), p.title))
+        let description = current.and_then(|p| p.subtitle.as_deref().or(p.description.as_deref()))
+            .map(|value| value.chars().take(180).collect::<String>())
+            .unwrap_or_default();
+        let next_text = next.map(|p| format!("{}  ·  {}", clock(p.start), p.title))
             .unwrap_or_else(|| "No further programme information".into());
-        widget::container(
-            widget::row::with_capacity(3)
-                .push(logo)
-                .push(widget::column::with_capacity(5)
-                    .push(widget::text::caption(format!("NOW ON  ·  {channel_name}")))
-                    .push(widget::text::title2(current_title))
-                    .push(widget::text::caption(current_time))
-                    .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
-                    .push(widget::text::body(description))
-                    .width(Length::Fill)
-                    .spacing(4))
-                .push(widget::container(widget::column::with_capacity(2)
-                    .push(widget::text::caption("UP NEXT"))
-                    .push(widget::text::body(next_text))
-                    .width(Length::Fixed(280.0)))
-                    .center_y(Length::Fill))
-                .spacing(18)
-                .align_y(Alignment::Center)
-        )
-        .padding(16)
-        .width(Length::Fill)
-        .into()
+
+        let mut details = widget::column::with_capacity(7)
+            .push(widget::text::caption(format!("NOW ON  ·  {channel_name}")))
+            .push(widget::text::title3(current_title))
+            .push(widget::text::caption(current_time))
+            .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
+            .spacing(4)
+            .width(Length::Fill);
+        if !description.is_empty() {
+            details = details.push(widget::text::body(description));
+        }
+        details = details
+            .push(widget::text::caption("UP NEXT"))
+            .push(widget::text::body(next_text));
+
+        widget::container(details)
+            .padding(12)
+            .width(Length::Fill)
+            .into()
     }
 
     fn log_page(&self) -> Element<'_, Message> {
@@ -1231,30 +1171,25 @@ impl TvApp {
                 .into()
         };
 
-        // Keep programme information on a separate Stack layer. Putting it
-        // after the video in a Column reserves vertical space and shrinks the
-        // picture whenever the EPG panel is visible.
-        let preview_base: Element<'_, Message> = widget::container(preview_content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .into();
-        let mut preview_stack = cosmic::iced::widget::Stack::new()
-            .push(preview_base)
-            .width(Length::Fill)
-            .height(Length::Fill);
-        if self.programme_info_visible {
-            // The full-size layer only positions the panel at the bottom;
-            // Stack sizes itself from the video base layer, not this overlay.
-            let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
+        // Keep EPG text in normal layout flow beneath the picture. Overlaying
+        // a multi-column panel on a resizable preview caused text to collide
+        // with the video and adjacent channel list.
+        let programme_panel: Element<'_, Message> = if self.programme_info_visible {
+            self.programme_info_overlay()
+        } else {
+            widget::text::caption("").into()
+        };
+        let preview: Element<'_, Message> = widget::column::with_capacity(2)
+            .push(widget::container(preview_content)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .align_y(Alignment::End)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-        }
-        let preview: Element<'_, Message> = preview_stack.into();
+                .center_x(Length::Fill)
+                .center_y(Length::Fill))
+            .push(programme_panel)
+            .spacing(10)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
 
         let variant_controls: Element<'_, Message> = self.selected_channel
             .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
@@ -2213,8 +2148,7 @@ async fn run_satip_stream(
     host: String,
     port: u16,
     params: DvbCParams,
-    mut input: TsInput,
-    mut switches: mpsc::UnboundedReceiver<(DvbCParams, TsInput)>,
+    input: TsInput,
     channel_names: HashMap<String, String>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
@@ -2318,23 +2252,6 @@ async fn run_satip_stream(
                         continue;
                     }
                     Err(error) => break Err(format!("SAT>IP RTCP receive failed: {error}")),
-                }
-            }
-            switch = switches.recv() => {
-                match switch {
-                    Some((params, next_input)) => {
-                        match lease.session().play_channel(&params).await {
-                            Ok(()) => {
-                                input = next_input;
-                                if let Ok(mut entries) = satip_log.lock() {
-                                    entries.push(format!("Changed SAT>IP channel within session {} using PLAY.", lease.session().session_id()));
-                                }
-                                continue;
-                            }
-                            Err(error) => break Err(format!("SAT>IP channel change failed: {error}")),
-                        }
-                    }
-                    None => break Err("SAT>IP channel switch channel closed".into()),
                 }
             }
             _ = keepalive.tick() => {
