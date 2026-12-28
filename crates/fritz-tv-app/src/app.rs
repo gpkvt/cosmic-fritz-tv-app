@@ -1841,7 +1841,85 @@ fn decode_xmltv_bytes(bytes: &[u8]) -> Result<String, String> {
         bytes.to_vec()
     };
 
-    String::from_utf8(decoded).map_err(|error| format!("XMLTV file is not valid UTF-8: {error}"))
+    let (mut text, encoding_name) = if decoded.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        (String::from_utf8(decoded[3..].to_vec())
+            .map_err(|error| format!("XMLTV file contains invalid UTF-8: {error}"))?, "UTF-8".to_owned())
+    } else if decoded.starts_with(&[0xFF, 0xFE]) || decoded.starts_with(&[0xFE, 0xFF]) {
+        decode_xmltv_utf16(&decoded[2..], decoded[0] == 0xFF)?
+    } else if decoded.starts_with(&[0x00, 0x3C, 0x00, 0x3F]) {
+        decode_xmltv_utf16(&decoded, false)?
+    } else if decoded.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
+        decode_xmltv_utf16(&decoded, true)?
+    } else {
+        let declared = xmltv_declared_encoding(&decoded);
+        let label = declared.as_deref().unwrap_or("utf-8");
+        let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+            .ok_or_else(|| format!("Unsupported XMLTV character encoding: {label}"))?;
+        let (value, had_errors) = encoding.decode_without_bom_handling(&decoded);
+        if had_errors {
+            return Err(format!("XMLTV contains invalid {} encoded text", encoding.name()));
+        }
+        (value.into_owned(), encoding.name().to_owned())
+    };
+
+    // The bytes have already been decoded. Tell the XML parser the resulting
+    // character stream is UTF-8 rather than the source file's original encoding.
+    normalize_xmltv_declaration(&mut text);
+    let _ = encoding_name;
+    Ok(text)
+}
+
+fn decode_xmltv_utf16(bytes: &[u8], little_endian: bool) -> Result<(String, String), String> {
+    if bytes.len() % 2 != 0 {
+        return Err("XMLTV UTF-16 data has an incomplete code unit".into());
+    }
+    let units = bytes.chunks_exact(2).map(|pair| {
+        if little_endian {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        }
+    }).collect::<Vec<_>>();
+    let text = String::from_utf16(&units)
+        .map_err(|error| format!("XMLTV contains invalid UTF-16 text: {error}"))?;
+    Ok((text, if little_endian { "UTF-16LE" } else { "UTF-16BE" }.to_owned()))
+}
+
+fn xmltv_declared_encoding(bytes: &[u8]) -> Option<String> {
+    let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    let declaration_end = prefix.find("?>")?;
+    let declaration = &prefix[..declaration_end];
+    let lower = declaration.to_ascii_lowercase();
+    let position = lower.find("encoding")? + "encoding".len();
+    let attribute = declaration[position..].trim_start();
+    let value = attribute.strip_prefix('=')?.trim_start();
+    let quote = value.chars().next()?;
+    if quote != '\'' && quote != '"' { return None; }
+    let value = &value[quote.len_utf8()..];
+    let end = value.find(quote)?;
+    Some(value[..end].to_owned())
+}
+
+fn normalize_xmltv_declaration(text: &mut String) {
+    let Some(end) = text.find("?>") else { return; };
+    let declaration = &text[..end];
+    let lower = declaration.to_ascii_lowercase();
+    let Some(position) = lower.find("encoding") else { return; };
+    let after_name = position + "encoding".len();
+    let Some(relative_equal) = declaration[after_name..].find('=') else { return; };
+    let value_start = after_name + relative_equal + 1;
+    let quote = match declaration[value_start..].trim_start().chars().next() {
+        Some('\'' ) => '\'',
+        Some('"') => '"',
+        _ => return,
+    };
+    let leading = declaration[value_start..].len()
+        - declaration[value_start..].trim_start().len();
+    let quoted_start = value_start + leading;
+    let content_start = quoted_start + 1;
+    let Some(content_end_relative) = text[content_start..end].find(quote) else { return; };
+    let content_end = content_start + content_end_relative;
+    text.replace_range(content_start..content_end, "UTF-8");
 }
 
 async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
