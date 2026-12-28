@@ -1026,7 +1026,7 @@ impl TvApp {
         widget::column::with_capacity(15)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("TV and radio sources"))
-            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically, or enter its address manually. Import the exported M3U channel list to add channels."))
+            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
