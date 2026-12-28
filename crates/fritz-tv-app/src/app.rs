@@ -365,9 +365,10 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleProgrammeInfo => {
                 self.programme_info_visible = !self.programme_info_visible;
-                self.programme_info_until = if self.programme_info_visible {
-                    Some(Instant::now() + Duration::from_secs(12))
-                } else { None };
+                // An explicit user request stays visible until the user hides it
+                // or changes channel. Only the automatic channel-change overlay
+                // uses a timeout.
+                self.programme_info_until = None;
             }
             Message::ClearLog => self.log_entries.clear(),
             Message::SetStatusBarVisible(visible) => {
