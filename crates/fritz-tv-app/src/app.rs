@@ -87,6 +87,7 @@ pub struct TvApp {
     programmes: Vec<Programme>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     playback_active: bool,
+    fullscreen_video: bool,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
@@ -130,6 +131,7 @@ impl cosmic::Application for TvApp {
             programmes: Vec::new(),
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             playback_active: false,
+            fullscreen_video: false,
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
@@ -151,6 +153,28 @@ impl cosmic::Application for TvApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        if self.fullscreen_video {
+            let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                let handle = cosmic::iced::widget::image::Handle::from_rgba(
+                    frame.width, frame.height, frame.pixels.as_ref().clone(),
+                );
+                widget::image(handle).width(Length::Fill).height(Length::Fill).into()
+            } else {
+                widget::text::title2("Waiting for live video…").into()
+            };
+            return widget::container(
+                widget::column::with_capacity(2)
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::button::text("Exit fullscreen  (Esc)").on_press(Message::ExitFullscreen))
+                        .push(cosmic::iced::widget::Space::new().width(Length::Fill)))
+                    .push(widget::container(video).width(Length::Fill).height(Length::Fill))
+                    .height(Length::Fill)
+            )
+            .padding(8)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+        }
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
         let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
@@ -226,10 +250,12 @@ impl cosmic::Application for TvApp {
             }
             Message::Noop => {}
             Message::EnterFullscreen => {
+                self.fullscreen_video = true;
                 return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Fullscreen)
                     .map(|_| cosmic::Action::App(Message::Noop));
             }
             Message::ExitFullscreen => {
+                self.fullscreen_video = false;
                 return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Windowed)
                     .map(|_| cosmic::Action::App(Message::Noop));
             }
