@@ -2966,6 +2966,16 @@ async fn run_satip_stream(
     let receive_result = loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
+            // RTCP status packets can arrive continuously even when RTP has
+            // stopped. Keep the RTSP session alive on an independent timer;
+            // tying OPTIONS to an RTP receive timeout lets RTCP traffic starve
+            // keepalives until the FRITZ!Box's 60-second session expires.
+            _ = keepalive.tick() => {
+                if let Err(error) = lease.session().keep_alive_connection().await {
+                    break Err(format!("SAT>IP keepalive failed: {error}"));
+                }
+                continue;
+            }
             _ = &mut stop => {
                 requested_stop = true;
                 break Ok(());
@@ -3152,9 +3162,9 @@ async fn run_satip_stream(
                         *slot = Some("SAT>IP RTSP session is active, but no RTP packets have arrived yet.".into());
                     }
                 }
-                if let Err(error) = lease.session_mut().keep_alive().await {
-                    break Err(format!("SAT>IP keepalive failed: {error}"));
-                }
+                // The independent 25-second keepalive timer above handles
+                // RTSP session maintenance. RTP receive timeouts are only
+                // useful for reporting an idle transport stream.
             }
             Err(error) => break Err(format!("SAT>IP receive failed: {error}")),
         }
