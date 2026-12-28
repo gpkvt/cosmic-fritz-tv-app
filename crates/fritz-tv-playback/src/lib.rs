@@ -135,20 +135,17 @@ impl Player {
         // arrival-ordered MPEG-TS payloads directly into appsrc.
         let rtp_jitterbuffer = gst::ElementFactory::make("rtpjitterbuffer")
             .name("rtp_jitterbuffer").build()?;
-        // A 500 ms reorder window absorbs short Wi-Fi scheduling bursts
-        // and packet reordering before MPEG-TS reaches the demuxer.
-        rtp_jitterbuffer.set_property("latency", 500u32);
+        // Keep a full second of RTP reordering headroom. The receiver timestamps
+        // packet arrival; rtpjitterbuffer uses the RTP clock to restore media
+        // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
+        rtp_jitterbuffer.set_property("latency", 1_000u32);
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
-        // GStreamer's default 700 ms demux latency is intended to smooth
-        // broadcast timing. SAT>IP arrives over a low-jitter wired/Wi-Fi LAN;
-        // keep a modest buffer for packet jitter without adding most of a
-        // second to every initial tune and channel change.
-        // Keep enough PCR/transport-stream timing headroom for brief
-        // arrival jitter instead of treating every late burst as a stall.
-        demux.set_property("latency", 500i32);
+        // Give PCR/PTS scheduling enough headroom to absorb short bursts
+        // without repeatedly starving the decoder on transient packet jitter.
+        demux.set_property("latency", 700i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
@@ -188,17 +185,17 @@ impl Player {
 
         appsrc.set_property("is-live", true);
         appsrc.set_property("format", gst::Format::Time);
-        // RTP is received outside GStreamer. Timestamp each live buffer on
-        // arrival so decoders/deinterlacers receive valid running-time PTS.
-        // Input buffers are timestamped from RTP (90 kHz) in push_rtp().
-        // Arrival-time stamping would inject UDP jitter into playback cadence.
-        appsrc.set_property("do-timestamp", false);
+        // Timestamp each incoming RTP datagram with its arrival running-time.
+        // rtpjitterbuffer uses these PTS values to measure network jitter and
+        // the RTP header's 90 kHz timestamps to reconstruct media presentation
+        // timing. Leaving PTS unset makes the jitter calculation unreliable.
+        appsrc.set_property("do-timestamp", true);
         // Never let downstream decoding stall the UDP receive task. Keep
         // a bounded queue and discard the oldest queued RTP datagrams only
         // under sustained overload; the RTP jitter buffer then detects gaps.
         appsrc.set_property("block", false);
-        appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 4096u64);
+        appsrc.set_property("max-bytes", 8 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 8192u64);
         appsrc.set_property_from_str("leaky-type", "downstream");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
             .field("media", "video")
