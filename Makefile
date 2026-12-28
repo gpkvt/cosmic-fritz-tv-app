@@ -11,12 +11,12 @@ ICON_FILE := resources/icons/hicolor/scalable/apps/$(APP_ID).svg
 
 .PHONY: all help build release run check test fmt fmt-check clippy clean install uninstall deps
 
-all: release
+all: install
 
 help:
 	@printf '%s\n' \
 		'COSMIC FRITZ! TV development targets:' \
-		'make / make release  Build optimized application' \
+		'make / make install  Pull, build, install and restart application' \
 		'make build           Build debug application' \
 		'make run             Build and launch application' \
 		'make check           Check all workspace crates' \
@@ -24,7 +24,8 @@ help:
 		'make fmt             Format Rust sources' \
 		'make fmt-check       Verify Rust formatting' \
 		'make clippy          Run Clippy on the workspace' \
-		'make install         Build, install, then restart the application' \
+		'make release         Build optimized application only' \
+		' make install        Pull, build, install and restart application' \
 		'make uninstall       Remove installed application files' \
 		'make deps            Install native build dependencies with APT' \
 		'make clean           Remove Cargo build artifacts'
