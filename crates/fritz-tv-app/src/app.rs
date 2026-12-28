@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page { Tv, Radio, Guide, Recordings, Settings }
+pub enum Page { Tv, Radio, Guide, Recordings, Settings, Log }
 
 impl Page {
     fn title(self) -> &'static str {
@@ -19,6 +19,7 @@ impl Page {
             Self::Guide => "Programme guide",
             Self::Recordings => "Recordings",
             Self::Settings => "Settings",
+            Self::Log => "Activity log",
         }
     }
 }
@@ -51,6 +52,7 @@ pub enum Message {
     ReminderTick,
     CopyStatus,
     Noop,
+    ClearLog,
 }
 
 pub struct TvApp {
@@ -72,6 +74,7 @@ pub struct TvApp {
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     status: String,
+    log_entries: Vec<String>,
 }
 
 impl cosmic::Application for TvApp {
@@ -107,6 +110,7 @@ impl cosmic::Application for TvApp {
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
+            log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status,
         };
         let title_task = app.core.main_window_id()
@@ -131,6 +135,7 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
             .push(nav_button("Settings", Page::Settings))
+            .push(nav_button("Log", Page::Log))
             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
@@ -144,6 +149,7 @@ impl cosmic::Application for TvApp {
             Page::Guide => self.guide_page(),
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
             Page::Settings => self.settings_page(),
+            Page::Log => self.log_page(),
         };
 
         let content = widget::column::with_capacity(2)
@@ -170,17 +176,20 @@ impl cosmic::Application for TvApp {
     }
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
+        let previous_status = self.status.clone();
         match message {
             Message::CopyStatus => {
                 return cosmic::iced::clipboard::write(self.status.clone())
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
+            Message::ClearLog => self.log_entries.clear(),
             Message::SelectPage(page) => {
                 self.page = page;
             }
             Message::DiscoverFritzBox => {
                 self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
+                self.record_status();
                 return cosmic::task::future(async {
                     Message::FritzBoxDiscovered(crate::fritzbox::discover_server().await)
                 });
@@ -200,6 +209,7 @@ impl cosmic::Application for TvApp {
             }
             Message::ImportEpg => {
                 self.status = "Importing XMLTV programme guide…".into();
+                self.record_status();
                 return cosmic::task::future(async { Message::EpgLoaded(import_xmltv().await) });
             }
             Message::EpgLoaded(result) => match result {
@@ -430,11 +440,48 @@ impl cosmic::Application for TvApp {
                 }
             }
         }
+        if self.status != previous_status {
+            self.record_status();
+        }
         Task::none()
     }
 }
 
 impl TvApp {
+    fn record_status(&mut self) {
+        if self.status.starts_with("SAT>IP:") || self.status.starts_with("SAT>IP tuner ") {
+            return;
+        }
+        let entry = format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), self.status);
+        if self.log_entries.last() != Some(&entry) {
+            self.log_entries.push(entry);
+            if self.log_entries.len() > 500 {
+                self.log_entries.drain(..self.log_entries.len() - 500);
+            }
+        }
+    }
+
+    fn log_page(&self) -> Element<'_, Message> {
+        let mut entries = widget::column::with_capacity(self.log_entries.len().max(1)).spacing(8);
+        if self.log_entries.is_empty() {
+            entries = entries.push(widget::text::body("No activity recorded yet."));
+        } else {
+            for entry in &self.log_entries {
+                entries = entries.push(widget::text::body(entry));
+            }
+        }
+        widget::column::with_capacity(3)
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::title1("Activity log"))
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .push(widget::button::text("Clear log").on_press(Message::ClearLog))
+                .align_y(Alignment::Center))
+            .push(widget::scrollable(entries).height(Length::Fill))
+            .spacing(12)
+            .height(Length::Fill)
+            .into()
+    }
+
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(6);
         if channels.is_empty() {
