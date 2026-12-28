@@ -451,13 +451,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_programmes_ending_more_than_one_day_ago() {
+    fn rejects_programmes_ending_more_than_four_hours_ago() {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let old = Programme {
             id: "old".into(), channel_id: "news".into(), title: "Old".into(),
             subtitle: None, description: None, category: None,
-            start: now - 90_000, end: now - 86_401,
+            start: now - 18_001, end: now - 14_401,
         };
         store.upsert_programme(&old).unwrap();
         assert!(store.load_programmes().unwrap().is_empty());
