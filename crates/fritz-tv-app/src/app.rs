@@ -961,11 +961,11 @@ async fn run_satip_stream(
                                             rtcp_packets, source
                                         ));
                                     }
-                                    if last_rtcp_status.as_deref() != Some(status.raw.as_str()) {
+                                    if last_rtcp_lock != Some(status.locked) {
                                         if let Ok(mut entries) = satip_log.lock() {
-                                            entries.push(format!("RTCP SES1 announcement from {source}:\n{}", status.raw));
+                                            entries.push(format!("RTCP SES1 tuner status from {source}:\n{}", status.raw));
                                         }
-                                        last_rtcp_status = Some(status.raw);
+                                        last_rtcp_lock = Some(status.locked);
                                     }
                                 }
                             }
