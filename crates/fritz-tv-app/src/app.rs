@@ -427,12 +427,18 @@ impl TvApp {
             let service = dab.service_label.as_deref().unwrap_or(station);
             let dynamic = dab.dynamic_label.as_deref().unwrap_or(title);
             let pty = dab.programme_type.as_deref().unwrap_or("Digital radio");
-            widget::column::with_capacity(4)
+            let mut details = widget::column::with_capacity(5 + dab.dynamic_label_plus.len())
                 .push(widget::text::body(format!("{ensemble}  ·  {service}")))
                 .push(widget::text::body(dynamic))
                 .push(widget::text::caption(pty))
-                .push(widget::text::caption(dab.bitrate_kbps.map(|value| format!("{value} kbps")).unwrap_or_else(|| "DAB+".into())))
-                .into()
+                .push(widget::text::caption(dab.bitrate_kbps.map(|value| format!("{value} kbps")).unwrap_or_else(|| "DAB+".into())));
+            for item in &dab.dynamic_label_plus {
+                details = details.push(widget::text::caption(format!("{}: {}", item.content_type, item.text)));
+            }
+            if let Some(slideshow) = &dab.slideshow {
+                details = details.push(widget::text::caption(format!("Slideshow: {}", slideshow.host_str().unwrap_or("available"))));
+            }
+            details.into()
         } else {
             widget::column::with_capacity(2)
                 .push(widget::text::body("Live programme information appears here when supplied by the station."))
