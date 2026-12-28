@@ -912,6 +912,8 @@ async fn run_satip_stream(
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
         entries.push(format!("RTSP SETUP response:\n{}", lease.session().setup_response));
+        entries.push(format!("RTSP PLAY request:\n{}", lease.session().play_request));
+        entries.push(format!("RTSP PLAY response:\n{}", lease.session().play_response));
     }
     let client_port = lease.session().rtp.local_addr().map(|address| address.port()).unwrap_or_default();
     let negotiated_transport = lease.session().negotiated_transport.as_deref()
