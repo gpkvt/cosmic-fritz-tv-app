@@ -62,41 +62,16 @@ pub struct Player {
 #[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
-    rtp_clock: Arc<Mutex<Option<u32>>>,
 }
 
 impl TsInput {
-    pub fn push(&self, transport_stream: &[u8]) -> Result<(), PlaybackError> {
-        self.push_timed(transport_stream, None)
-    }
-
-    /// Push an MPEG-TS RTP payload using the broadcaster's 90 kHz RTP clock.
-    /// This avoids replacing media timing with jittery local UDP arrival times.
-    pub fn push_rtp(&self, transport_stream: &[u8], rtp_timestamp: u32) -> Result<(), PlaybackError> {
-        self.push_timed(transport_stream, Some(rtp_timestamp))
-    }
-
-    fn push_timed(&self, transport_stream: &[u8], rtp_timestamp: Option<u32>) -> Result<(), PlaybackError> {
-        if transport_stream.is_empty() || transport_stream.len() % 188 != 0
-            || transport_stream.chunks_exact(188).any(|packet| packet[0] != 0x47)
-        {
-            return Err(PlaybackError::Stream("input must contain complete 188-byte MPEG-TS packets".into()));
+    /// Push a complete SAT>IP RTP datagram. GStreamer's rtpjitterbuffer
+    /// reorders packets and derives media timestamps from the RTP clock.
+    pub fn push_rtp(&self, rtp_packet: &[u8]) -> Result<(), PlaybackError> {
+        if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
+            return Err(PlaybackError::Stream("invalid RTP packet header".into()));
         }
-        let pts = if let Some(timestamp) = rtp_timestamp {
-            let origin = {
-                let mut clock = self.rtp_clock.lock()
-                    .map_err(|_| PlaybackError::Stream("RTP timestamp clock poisoned".into()))?;
-                *clock.get_or_insert(timestamp)
-            };
-            let ticks = rtp_ticks_from_origin(origin, timestamp);
-            Some(gst::ClockTime::from_nseconds(ticks.saturating_mul(1_000_000_000) / 90_000))
-        } else {
-            None
-        };
-        let mut buffer = gst::Buffer::from_mut_slice(transport_stream.to_vec());
-        if let Some(pts) = pts {
-            buffer.get_mut().ok_or_else(|| PlaybackError::Stream("could not make appsrc buffer writable".into()))?.set_pts(pts);
-        }
+        let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
             .map(|_| ())
             .map_err(|error| PlaybackError::Stream(error.to_string()))
@@ -155,6 +130,15 @@ impl Player {
         // parse-launch demux links can send an audio stream to the video branch.
         let pipeline = gst::Pipeline::new();
         let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
+        // Let GStreamer handle RTP packet ordering, duplicate detection,
+        // loss timing and 90 kHz timestamp reconstruction instead of feeding
+        // arrival-ordered MPEG-TS payloads directly into appsrc.
+        let rtp_jitterbuffer = gst::ElementFactory::make("rtpjitterbuffer")
+            .name("rtp_jitterbuffer").build()?;
+        rtp_jitterbuffer.set_property("latency", 100u32);
+        rtp_jitterbuffer.set_property("do-lost", true);
+        let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
+            .name("rtp_mpegts_depay").build()?;
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // GStreamer's default 700 ms demux latency is intended to smooth
         // broadcast timing. SAT>IP arrives over a low-jitter wired/Wi-Fi LAN;
@@ -207,21 +191,27 @@ impl Player {
         appsrc.set_property("do-timestamp", false);
         appsrc.set_property("block", true);
         appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
-        appsrc.set_property("caps", &gst::Caps::builder("video/mpegts")
-            .field("systemstream", true).field("packetsize", 188i32).build());
+        appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
+            .field("media", "video")
+            .field("encoding-name", "MP2T")
+            .field("clock-rate", 90_000i32)
+            .field("payload", 33i32)
+            .build());
         video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
             .field("format", "RGBA").build());
 
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add_many(&[
-            &appsrc, &demux, &video_queue, &video_decode, &deinterlace,
+            &appsrc, &rtp_jitterbuffer, &rtp_depay, &demux, &video_queue, &video_decode, &deinterlace,
             &video_convert, &video_caps, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
-        appsrc.link(&demux)?;
+        appsrc.link(&rtp_jitterbuffer)?;
+        rtp_jitterbuffer.link(&rtp_depay)?;
+        rtp_depay.link(&demux)?;
         video_queue.link(&video_decode)?;
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_caps)?;
@@ -301,7 +291,7 @@ impl Player {
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
-        Ok(TsInput { appsrc, rtp_clock: Arc::new(Mutex::new(None)) })
+        Ok(TsInput { appsrc })
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
@@ -457,23 +447,3 @@ fn configure_video_sink(
 }
 
 
-/// Convert a 32-bit RTP 90 kHz timestamp to elapsed ticks from stream start.
-/// wrapping_sub handles the normal RTP timestamp rollover at roughly 13 hours.
-fn rtp_ticks_from_origin(origin: u32, timestamp: u32) -> u64 {
-    timestamp.wrapping_sub(origin) as u64
-}
-
-#[cfg(test)]
-mod rtp_timing_tests {
-    use super::rtp_ticks_from_origin;
-
-    #[test]
-    fn converts_rtp_timestamp_delta_without_using_arrival_time() {
-        assert_eq!(rtp_ticks_from_origin(90_000, 180_000), 90_000);
-    }
-
-    #[test]
-    fn handles_rtp_timestamp_wraparound() {
-        assert_eq!(rtp_ticks_from_origin(u32::MAX - 89_999, 0), 90_000);
-    }
-}
