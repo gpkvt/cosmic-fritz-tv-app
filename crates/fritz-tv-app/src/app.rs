@@ -119,29 +119,19 @@ impl cosmic::Application for TvApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        // Limusic-inspired shell: a quiet navigation rail, clean workspace,
-        // and TV/Radio mode switch in the upper-right toolbar.
-        let sidebar = widget::column::with_capacity(4)
+        // Keep navigation in the app's top bar so the channel browser
+        // becomes the first content column.
+        let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
+        let toolbar = widget::row::with_capacity(7)
             .push(widget::text::title3("FRITZ! TV"))
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
-            .spacing(10)
-            .width(196);
-
-        let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let toolbar = widget::row::with_capacity(3)
-            .push(widget::text::title2(match self.page {
-                Page::Tv => "Live TV",
-                Page::Radio => "Radio",
-                Page::Guide => "Programme guide",
-                Page::Recordings => "Recordings",
-            }))
             .push(cosmic::iced::widget::Space::with_width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
             )))
-            .spacing(12)
+            .spacing(10)
             .align_y(Alignment::Center);
 
         let main = match self.page {
@@ -151,20 +141,14 @@ impl cosmic::Application for TvApp {
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
         };
 
-        let workspace = widget::column::with_capacity(2)
+        let content = widget::column::with_capacity(2)
             .push(toolbar)
             .push(widget::container(main).width(Length::Fill).height(Length::Fill))
             .spacing(18)
             .height(Length::Fill);
 
-        let content = widget::row::with_capacity(2)
-            .push(sidebar)
-            .push(workspace.width(Length::Fill))
-            .spacing(28)
-            .height(Length::Fill);
-
         widget::container(content)
-            .padding(22)
+            .padding(16)
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
