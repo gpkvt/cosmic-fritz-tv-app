@@ -72,6 +72,7 @@ pub enum Message {
     ImportFritzBox,
     ClearChannelImports,
     ClearChannelsOnImportChanged(bool),
+    SetStatusBarVisible(bool),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -135,6 +136,7 @@ pub struct TvApp {
     fritzbox_discovery_progress: Arc<Mutex<Option<String>>>,
     fritzbox_discovery_active: bool,
     status: String,
+    status_bar_visible: bool,
     log_entries: Vec<String>,
 }
 
@@ -201,6 +203,7 @@ impl cosmic::Application for TvApp {
             fritzbox_discovery_progress: Arc::new(Mutex::new(None)),
             fritzbox_discovery_active: false,
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
+            status_bar_visible: load_status_bar_visible(),
             status,
         };
         let title_task = app.core.main_window_id()
@@ -276,11 +279,15 @@ impl cosmic::Application for TvApp {
             Page::Log => self.log_page(),
         };
 
-        let content = widget::column::with_capacity(2)
+        let mut content = widget::column::with_capacity(3)
             .push(toolbar)
-            .push(widget::container(main).width(Length::Fill).height(Length::Fill))
-            .spacing(18)
-            .height(Length::Fill);
+            .push(widget::container(main).width(Length::Fill).height(Length::Fill));
+        if self.status_bar_visible {
+            content = content.push(widget::container(status_row(&self.status))
+                .padding([8, 12])
+                .width(Length::Fill));
+        }
+        let content = content.spacing(12).height(Length::Fill);
 
         widget::container(content)
             .padding(16)
@@ -361,6 +368,12 @@ impl cosmic::Application for TvApp {
                 } else { None };
             }
             Message::ClearLog => self.log_entries.clear(),
+            Message::SetStatusBarVisible(visible) => {
+                self.status_bar_visible = visible;
+                if let Err(error) = save_status_bar_visible(visible) {
+                    self.status = format!("Could not save status bar preference: {error}");
+                }
+            }
             Message::SelectPage(page) => {
                 self.page = page;
             }
@@ -1274,7 +1287,6 @@ impl TvApp {
 
         widget::column::with_capacity(9)
             .push(widget::text::title1(self.page.title()))
-            .push(status_row(&self.status))
             .push(widget::row::with_capacity(4)
                  .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
@@ -1412,6 +1424,12 @@ impl TvApp {
     fn settings_page(&self) -> Element<'_, Message> {
         widget::column::with_capacity(20)
             .push(widget::text::title1("Settings"))
+            .push(widget::text::title3("Interface"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.status_bar_visible).on_toggle(Message::SetStatusBarVisible))
+                .push(widget::text::body("Show status bar at the bottom of the window"))
+                .spacing(8)
+                .align_y(Alignment::Center))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
@@ -2019,6 +2037,20 @@ async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok(Vec::new()); }
     Store::open(database).map_err(|e| e.to_string())?.load_programmes().map_err(|e| e.to_string())
+}
+
+fn load_status_bar_visible() -> bool {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("status-bar-visible")).ok())
+        .map(|value| value.trim() != "false")
+        .unwrap_or(true)
+}
+
+fn save_status_bar_visible(visible: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("status-bar-visible"), if visible { "true" } else { "false" })
+        .map_err(|error| error.to_string())
 }
 
 fn load_fritzbox_address() -> String {
