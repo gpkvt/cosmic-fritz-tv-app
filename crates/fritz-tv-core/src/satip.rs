@@ -1,8 +1,13 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use thiserror::Error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
+    sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
 use url::Url;
@@ -17,12 +22,7 @@ pub struct SatIpTarget {
 
 impl SatIpTarget {
     pub fn new(server: SocketAddr, rtp_port: u16) -> Self {
-        Self {
-            server,
-            rtp_port,
-            rtcp_port: rtp_port.saturating_add(1),
-            timeout: Duration::from_secs(5),
-        }
+        Self { server, rtp_port, rtcp_port: rtp_port.saturating_add(1), timeout: Duration::from_secs(5) }
     }
 }
 
@@ -37,7 +37,7 @@ pub struct DvbCParams {
 
 impl DvbCParams {
     pub fn satip_uri(&self, server: SocketAddr) -> Url {
-        let mut url = Url::parse(&format!("rtsp://{server}/")).expect("socket address makes valid URL");
+        let mut url = Url::parse(&format!("rtsp://{server}/")).expect("socket address makes a valid RTSP URL");
         url.query_pairs_mut()
             .append_pair("src", &self.source.to_string())
             .append_pair("freq", &self.frequency_mhz.to_string())
@@ -53,9 +53,9 @@ impl DvbCParams {
 pub enum SatIpError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("RTSP response timed out")]
+    #[error("RTSP or RTP operation timed out")]
     Timeout,
-    #[error("RTSP server returned an invalid response: {0}")]
+    #[error("RTSP/RTP protocol error: {0}")]
     Protocol(String),
     #[error("RTSP request failed: {0}")]
     Rejected(String),
@@ -72,6 +72,7 @@ pub struct RtspSession {
 }
 
 impl RtspSession {
+    /// Bind RTP sockets, SETUP the requested tuner and PLAY its assigned stream ID.
     pub async fn tune(target: SatIpTarget, params: &DvbCParams) -> Result<Self, SatIpError> {
         let rtp = UdpSocket::bind(("0.0.0.0", target.rtp_port)).await?;
         let rtcp = UdpSocket::bind(("0.0.0.0", target.rtcp_port)).await?;
@@ -89,45 +90,215 @@ impl RtspSession {
         let session_id = header(&response, "Session")
             .ok_or_else(|| SatIpError::Protocol("missing Session header".into()))?
             .split(';').next().unwrap().trim().to_owned();
-
         let stream_id = header(&response, "com.ses.streamID")
             .ok_or_else(|| SatIpError::Protocol("missing com.ses.streamID header".into()))?
             .parse::<u32>()
             .map_err(|_| SatIpError::Protocol("invalid stream ID".into()))?;
 
-        let mut session = Self {
-            control, target, cseq: 1, session_id, stream_id, rtp, rtcp,
-        };
+        let mut session = Self { control, target, cseq: 1, session_id, stream_id, rtp, rtcp };
         session.play().await?;
         Ok(session)
     }
 
     pub fn stream_id(&self) -> u32 { self.stream_id }
+    pub fn session_id(&self) -> &str { &self.session_id }
 
     pub async fn play(&mut self) -> Result<(), SatIpError> {
         self.cseq += 1;
-        let uri = format!("rtsp://{}/stream={}", self.target.server, self.stream_id);
-        let req = format!(
-            "PLAY {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n",
-            self.cseq, self.session_id
-        );
+        let uri = self.stream_uri();
+        let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
+        let response = exchange(&mut self.control, &req, self.target.timeout).await?;
+        ensure_ok(&response)
+    }
+
+    /// Keep a SAT>IP session alive before the server-advertised timeout expires.
+    pub async fn keep_alive(&mut self) -> Result<(), SatIpError> {
+        self.cseq += 1;
+        let uri = self.stream_uri();
+        let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
 
     pub async fn teardown(&mut self) -> Result<(), SatIpError> {
         self.cseq += 1;
-        let uri = format!("rtsp://{}/stream={}", self.target.server, self.stream_id);
-        let req = format!(
-            "TEARDOWN {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n",
-            self.cseq, self.session_id
-        );
+        let uri = self.stream_uri();
+        let req = format!("TEARDOWN {uri} RTSP/1.0\r\nCSeq: {}\r\nSession: {}\r\n\r\n", self.cseq, self.session_id);
         let response = exchange(&mut self.control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
 
     pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
         self.rtp.recv_from(buffer).await
+    }
+
+    pub async fn receive_rtp_timeout(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), SatIpError> {
+        timeout(self.target.timeout, self.rtp.recv_from(buffer))
+            .await.map_err(|_| SatIpError::Timeout)?.map_err(SatIpError::Io)
+    }
+
+    fn stream_uri(&self) -> String {
+        format!("rtsp://{}/stream={}", self.target.server, self.stream_id)
+    }
+}
+
+/// A parsed RTP packet. The payload borrows the caller's receive buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtpPacket<'a> {
+    pub marker: bool,
+    pub payload_type: u8,
+    pub sequence_number: u16,
+    pub timestamp: u32,
+    pub ssrc: u32,
+    pub payload: &'a [u8],
+}
+
+impl<'a> RtpPacket<'a> {
+    pub fn parse(packet: &'a [u8]) -> Result<Self, SatIpError> {
+        if packet.len() < 12 {
+            return Err(SatIpError::Protocol("RTP packet is shorter than its fixed header".into()));
+        }
+        if packet[0] >> 6 != 2 {
+            return Err(SatIpError::Protocol("unsupported RTP version".into()));
+        }
+
+        let csrc_count = (packet[0] & 0x0f) as usize;
+        let has_extension = packet[0] & 0x10 != 0;
+        let has_padding = packet[0] & 0x20 != 0;
+        let mut payload_start = 12usize.checked_add(csrc_count * 4)
+            .ok_or_else(|| SatIpError::Protocol("RTP header length overflow".into()))?;
+        if payload_start > packet.len() {
+            return Err(SatIpError::Protocol("truncated RTP CSRC list".into()));
+        }
+
+        if has_extension {
+            if packet.len() < payload_start + 4 {
+                return Err(SatIpError::Protocol("truncated RTP extension header".into()));
+            }
+            let words = u16::from_be_bytes([packet[payload_start + 2], packet[payload_start + 3]]) as usize;
+            payload_start = payload_start.checked_add(4 + words * 4)
+                .ok_or_else(|| SatIpError::Protocol("RTP extension length overflow".into()))?;
+            if payload_start > packet.len() {
+                return Err(SatIpError::Protocol("truncated RTP extension data".into()));
+            }
+        }
+
+        let mut payload_end = packet.len();
+        if has_padding {
+            let padding = *packet.last().unwrap() as usize;
+            if padding == 0 || padding > payload_end.saturating_sub(payload_start) {
+                return Err(SatIpError::Protocol("invalid RTP padding length".into()));
+            }
+            payload_end -= padding;
+        }
+
+        Ok(Self {
+            marker: packet[1] & 0x80 != 0,
+            payload_type: packet[1] & 0x7f,
+            sequence_number: u16::from_be_bytes([packet[2], packet[3]]),
+            timestamp: u32::from_be_bytes(packet[4..8].try_into().unwrap()),
+            ssrc: u32::from_be_bytes(packet[8..12].try_into().unwrap()),
+            payload: &packet[payload_start..payload_end],
+        })
+    }
+
+    /// Return MPEG-TS payload from an RFC 2250 / SAT>IP RTP packet.
+    pub fn mpeg_ts(&self) -> Result<&'a [u8], SatIpError> {
+        if self.payload_type != 33 {
+            return Err(SatIpError::Protocol(format!("expected MPEG-TS RTP payload type 33, received {}", self.payload_type)));
+        }
+        if self.payload.is_empty() || self.payload.len() % 188 != 0 {
+            return Err(SatIpError::Protocol("RTP payload is not a whole number of 188-byte TS packets".into()));
+        }
+        if self.payload.chunks_exact(188).any(|ts| ts[0] != 0x47) {
+            return Err(SatIpError::Protocol("MPEG-TS sync byte 0x47 is missing".into()));
+        }
+        Ok(self.payload)
+    }
+}
+
+/// Limits concurrent tuner sessions and assigns a local RTP/RTCP port pair to each.
+#[derive(Clone)]
+pub struct TunerPool {
+    server: SocketAddr,
+    timeout: Duration,
+    permits: Arc<Semaphore>,
+    available_ports: Arc<Mutex<Vec<u16>>>,
+}
+
+impl TunerPool {
+    pub fn new(server: SocketAddr, max_tuners: usize, first_rtp_port: u16) -> Result<Self, SatIpError> {
+        if max_tuners == 0 {
+            return Err(SatIpError::Protocol("tuner pool must contain at least one tuner".into()));
+        }
+        let mut ports = Vec::with_capacity(max_tuners);
+        for index in 0..max_tuners {
+            let offset = u16::try_from(index).ok().and_then(|n| n.checked_mul(2))
+                .ok_or_else(|| SatIpError::Protocol("too many tuner slots".into()))?;
+            let port = first_rtp_port.checked_add(offset)
+                .ok_or_else(|| SatIpError::Protocol("RTP port range overflows".into()))?;
+            if port == 0 || port == u16::MAX {
+                return Err(SatIpError::Protocol("invalid RTP/RTCP port pair".into()));
+            }
+            ports.push(port);
+        }
+        Ok(Self {
+            server,
+            timeout: Duration::from_secs(5),
+            permits: Arc::new(Semaphore::new(max_tuners)),
+            available_ports: Arc::new(Mutex::new(ports)),
+        })
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub async fn tune(&self, params: &DvbCParams) -> Result<TunerLease, SatIpError> {
+        let permit = self.permits.clone().acquire_owned().await
+            .map_err(|_| SatIpError::Protocol("tuner pool is closed".into()))?;
+        let port = self.available_ports.lock()
+            .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
+            .pop().ok_or_else(|| SatIpError::Protocol("no local RTP port pair is available".into()))?;
+
+        let mut target = SatIpTarget::new(self.server, port);
+        target.timeout = self.timeout;
+        match RtspSession::tune(target, params).await {
+            Ok(session) => Ok(TunerLease {
+                session: Some(session), port: Some(port),
+                available_ports: self.available_ports.clone(), _permit: permit,
+            }),
+            Err(error) => {
+                if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Owns a live RTSP session and its tuner slot. Dropping it releases local resources.
+pub struct TunerLease {
+    session: Option<RtspSession>,
+    port: Option<u16>,
+    available_ports: Arc<Mutex<Vec<u16>>>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl TunerLease {
+    pub fn session(&self) -> &RtspSession { self.session.as_ref().expect("lease session is present") }
+    pub fn session_mut(&mut self) -> &mut RtspSession { self.session.as_mut().expect("lease session is present") }
+
+    pub async fn teardown(mut self) -> Result<(), SatIpError> {
+        if let Some(session) = self.session.as_mut() { session.teardown().await } else { Ok(()) }
+    }
+}
+
+impl Drop for TunerLease {
+    fn drop(&mut self) {
+        if let Some(port) = self.port.take() {
+            if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
+        }
     }
 }
 
@@ -141,8 +312,7 @@ async fn exchange(stream: &mut TcpStream, request: &str, wait: Duration) -> Resu
         response.extend_from_slice(&chunk[..count]);
         if response.windows(4).any(|w| w == b"\r\n\r\n") {
             let text = String::from_utf8_lossy(&response).into_owned();
-            let content_length = header(&text, "Content-Length")
-                .and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let content_length = header(&text, "Content-Length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
             let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
             if response.len() >= header_end + content_length { break; }
         }
@@ -171,12 +341,43 @@ mod tests {
 
     #[test]
     fn builds_dvbc_satip_uri() {
-        let p = DvbCParams {
+        let params = DvbCParams {
             source: 1, frequency_mhz: 240, symbol_rate: 6900,
             modulation: "256qam".into(), pids: "all".into(),
         };
-        let uri = p.satip_uri("192.168.42.1:554".parse().unwrap());
+        let uri = params.satip_uri("192.168.42.1:554".parse().unwrap());
         assert_eq!(uri.query_pairs().find(|(k, _)| k == "msys").unwrap().1, "dvbc");
         assert_eq!(uri.query_pairs().find(|(k, _)| k == "freq").unwrap().1, "240");
+    }
+
+    #[test]
+    fn parses_mpeg_ts_rtp_packet() {
+        let mut packet = vec![0u8; 12 + 188];
+        packet[0] = 0x80;
+        packet[1] = 33;
+        packet[2..4].copy_from_slice(&7u16.to_be_bytes());
+        packet[4..8].copy_from_slice(&9000u32.to_be_bytes());
+        packet[8..12].copy_from_slice(&42u32.to_be_bytes());
+        packet[12] = 0x47;
+        let parsed = RtpPacket::parse(&packet).unwrap();
+        assert_eq!(parsed.sequence_number, 7);
+        assert_eq!(parsed.timestamp, 9000);
+        assert_eq!(parsed.mpeg_ts().unwrap().len(), 188);
+    }
+
+    #[test]
+    fn rejects_invalid_ts_sync_byte() {
+        let mut packet = vec![0u8; 12 + 188];
+        packet[0] = 0x80;
+        packet[1] = 33;
+        let parsed = RtpPacket::parse(&packet).unwrap();
+        assert!(parsed.mpeg_ts().is_err());
+    }
+
+    #[test]
+    fn allocates_distinct_rtp_pairs_for_four_tuners() {
+        let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 4, 15000).unwrap();
+        let ports = pool.available_ports.lock().unwrap();
+        assert_eq!(*ports, vec![15000, 15002, 15004, 15006]);
     }
 }
