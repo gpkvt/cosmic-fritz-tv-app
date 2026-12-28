@@ -51,6 +51,7 @@ pub enum Message {
     SetReminder(usize),
     ReminderTick,
     CopyStatus,
+    CopyLog,
     Noop,
     ClearLog,
 }
@@ -180,6 +181,11 @@ impl cosmic::Application for TvApp {
         match message {
             Message::CopyStatus => {
                 return cosmic::iced::clipboard::write(self.status.clone())
+                    .map(|_: ()| cosmic::Action::App(Message::Noop));
+            }
+            Message::CopyLog => {
+                let contents = self.log_entries.join("\n");
+                return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
@@ -482,6 +488,7 @@ impl TvApp {
             .push(widget::row::with_capacity(3)
                 .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .push(widget::button::text("Copy log").on_press(Message::CopyLog))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
                 .align_y(Alignment::Center))
             .push(widget::scrollable(entries).height(Length::Fill))
