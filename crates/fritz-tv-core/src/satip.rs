@@ -193,6 +193,18 @@ impl SatIpRtcpStatus {
     }
 }
 
+
+/// Bind a non-blocking UDP socket with an explicitly sized receive queue.
+fn bind_udp_socket(port: u16, receive_buffer_bytes: usize) -> Result<UdpSocket, SatIpError> {
+    use socket2::{Domain, Protocol, Socket, SockAddr, Type};
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_recv_buffer_size(receive_buffer_bytes)?;
+    socket.bind(&SockAddr::from(SocketAddr::from(([0, 0, 0, 0], port))))?;
+    socket.set_nonblocking(true)?;
+    let socket: std::net::UdpSocket = socket.into();
+    Ok(UdpSocket::from_std(socket)?)
+}
+
 pub struct RtspSession {
     control: TcpStream,
     target: SatIpTarget,
@@ -214,8 +226,12 @@ pub struct RtspSession {
 impl RtspSession {
     /// Bind RTP sockets, SETUP the requested tuner and PLAY its assigned stream ID.
     pub async fn tune(target: SatIpTarget, params: &DvbCParams) -> Result<Self, SatIpError> {
-        let rtp = UdpSocket::bind(("0.0.0.0", target.rtp_port)).await?;
-        let rtcp = UdpSocket::bind(("0.0.0.0", target.rtcp_port)).await?;
+        // SAT>IP carries the complete transport stream over UDP. The
+        // operating-system default receive queue can be only a few hundred
+        // kilobytes, which is not enough to absorb brief scheduling/decoder
+        // stalls on a busy desktop. Give RTP a larger bounded kernel queue.
+        let rtp = bind_udp_socket(target.rtp_port, 4 * 1024 * 1024)?;
+        let rtcp = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
         let mut control = timeout(target.timeout, TcpStream::connect(target.server))
             .await.map_err(|_| SatIpError::Timeout)??;
 
