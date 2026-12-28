@@ -127,7 +127,7 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
-            .push(cosmic::iced::widget::Space::with_width(Length::Fill))
+            .push(cosmic::iced::widget::Space::new().width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
             )))
@@ -425,7 +425,7 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
-    fn channel_page(&self, channels: &[ChannelEntry]) -> Element<'_, Message> {
+    fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(6);
         if channels.is_empty() {
             list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
