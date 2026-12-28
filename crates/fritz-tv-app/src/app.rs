@@ -1,6 +1,9 @@
 use cosmic::iced::{Alignment, Length};
 use cosmic::prelude::*;
 use cosmic::widget;
+use fritz_tv_core::Playlist;
+use fritz_tv_store::Store;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -31,6 +34,8 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
+    ImportPlaylist,
+    PlaylistLoaded(Result<(Vec<(String, String)>, Vec<(String, String)>, String), String>),
 }
 
 pub struct TvApp {
@@ -112,6 +117,19 @@ impl cosmic::Application for TvApp {
                 self.page = page;
                 self.selected_channel = None;
             }
+            Message::ImportPlaylist => {
+                return Task::perform(import_playlist(), Message::PlaylistLoaded);
+            }
+            Message::PlaylistLoaded(result) => {
+                match result {
+                    Ok((tv, radio, source)) => {
+                        self.tv_channels = tv.into_iter().map(|(name, detail)| ChannelEntry { name, detail }).collect();
+                        self.radio_channels = radio.into_iter().map(|(name, detail)| ChannelEntry { name, detail }).collect();
+                        self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
+                    }
+                    Err(error) => self.status = format!("Playlist import failed: {error}"),
+                }
+            }
             Message::SelectChannel(index) => {
                 self.selected_channel = Some(index);
                 let channels = match self.page {
@@ -160,9 +178,10 @@ impl TvApp {
         .center_x()
         .center_y();
 
-        widget::column::with_capacity(4)
+        widget::column::with_capacity(5)
             .push(widget::text::title1(self.page.title()))
             .push(widget::text::body(&self.status))
+            .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
             .push(widget::row::with_capacity(2)
                 .push(widget::container(list).width(300).height(Length::Fill))
                 .push(preview)
@@ -174,9 +193,8 @@ impl TvApp {
     }
 }
 
-fn nav_button(label: &'static str, target: Page, active: Page) -> Element<'static, Message> {
+fn nav_button(label: &'static str, target: Page, _active: Page) -> Element<'static, Message> {
     let button = widget::button::text(label).on_press(Message::SelectPage(target));
-    let _is_active = target == active;
     button.into()
 }
 
@@ -186,4 +204,46 @@ fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Mes
         .push(widget::text::body(description))
         .spacing(16)
         .into()
+}
+
+
+async fn import_playlist() -> Result<(Vec<(String, String)>, Vec<(String, String)>, String), String> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .add_filter("M3U playlists", &["m3u", "m3u8"])
+        .pick_file()
+        .await
+    else {
+        return Err("Import cancelled".into());
+    };
+
+    let path = file.path().to_path_buf();
+    let source = path.display().to_string();
+    let bytes = file.read().await;
+    let input = String::from_utf8(bytes).map_err(|error| format!("Playlist is not valid UTF-8: {error}"))?;
+    let playlist = Playlist::parse(&input).map_err(|error| error.to_string())?;
+
+    let data_dir = app_data_dir()?;
+    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    let database = data_dir.join("tv.sqlite3");
+    let mut store = Store::open(database).map_err(|error| error.to_string())?;
+    store.import_playlist(&source, &playlist).map_err(|error| error.to_string())?;
+
+    let tv = playlist.tv().map(|channel| {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+        (channel.name.clone(), detail)
+    }).collect();
+    let radio = playlist.radio().map(|channel| {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+        (channel.name.clone(), detail)
+    }).collect();
+
+    Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+fn app_data_dir() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
+        return Ok(PathBuf::from(path).join("cosmic-fritz-tv"));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    Ok(PathBuf::from(home).join(".local/share/cosmic-fritz-tv"))
 }
