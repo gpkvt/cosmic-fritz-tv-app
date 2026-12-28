@@ -233,14 +233,16 @@ fn decode_iso6937(data: &[u8]) -> String {
         if let Some(mark) = combining {
             index += 1;
             if let Some(&base) = data.get(index) {
-                let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&[base]);
+                let encoded = [base];
+                let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&encoded);
                 output.push_str(&decoded);
                 output.push(mark);
                 index += 1;
             }
             continue;
         }
-        let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&[byte]);
+        let encoded = [byte];
+        let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&encoded);
         output.push_str(&decoded);
         index += 1;
     }
