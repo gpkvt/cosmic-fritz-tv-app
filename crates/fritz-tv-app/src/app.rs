@@ -1713,7 +1713,12 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
             &source,
             width as u32,
             height as u32,
-            image::imageops::FilterType::Lanczos3,
+            // This conversion runs on the UI update path for every decoded
+            // frame. Lanczos3 is disproportionately expensive at 25–50 fps
+            // and can starve presentation, which looks like intermittent
+            // freezes/flicker in both windowed and fullscreen playback.
+            // Triangle is a much cheaper high-quality low-pass resampler.
+            image::imageops::FilterType::Triangle,
         ).into_raw()
     };
 
