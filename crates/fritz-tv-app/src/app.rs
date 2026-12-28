@@ -2243,14 +2243,13 @@ async fn run_satip_stream(
     let mut service_names = HashMap::<u16, String>::new();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
+    let mut requested_stop = false;
     let receive_result = loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
-            stopped = &mut stop => {
-                if stopped.is_ok() {
-                    break Ok(());
-                }
-                Err(SatIpError::Timeout)
+            _ = &mut stop => {
+                requested_stop = true;
+                break Ok(());
             }
             result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
                 match result {
@@ -2425,6 +2424,11 @@ async fn run_satip_stream(
     };
     let teardown = lease.teardown().await;
     receive_result?;
+    // A teardown rejection during an intentional channel change must not
+    // overwrite the status of the newly selected channel.
+    if requested_stop {
+        return Ok(());
+    }
     teardown.map_err(|error| format!("SAT>IP teardown failed: {error}"))
 }
 
