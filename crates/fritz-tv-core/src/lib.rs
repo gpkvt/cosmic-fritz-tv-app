@@ -1,7 +1,6 @@
 pub mod epg;
 pub mod eit;
 pub mod xmltv;
-pub mod fritzbox;
 pub mod radio;
 pub mod m3u;
 pub mod satip;
