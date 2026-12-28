@@ -2026,9 +2026,23 @@ fn decode_xmltv_bytes(bytes: &[u8]) -> Result<String, String> {
             .ok_or_else(|| format!("Unsupported XMLTV character encoding: {label}"))?;
         let (value, had_errors) = encoding.decode_without_bom_handling(&decoded);
         if had_errors {
-            return Err(format!("XMLTV contains invalid {} encoded text", encoding.name()));
+            // A substantial number of XMLTV providers publish Western
+            // European feeds as Windows-1252/ISO-8859-1 without an XML
+            // encoding declaration. Only use this fallback when UTF-8 was
+            // assumed; an explicitly declared encoding remains authoritative.
+            if declared.is_none() && encoding == encoding_rs::UTF_8 {
+                let (fallback, fallback_errors) =
+                    encoding_rs::WINDOWS_1252.decode_without_bom_handling(&decoded);
+                if fallback_errors {
+                    return Err("XMLTV contains invalid character data".into());
+                }
+                (fallback.into_owned(), "Windows-1252 (undeclared fallback)".to_owned())
+            } else {
+                return Err(format!("XMLTV contains invalid {} encoded text", encoding.name()));
+            }
+        } else {
+            (value.into_owned(), encoding.name().to_owned())
         }
-        (value.into_owned(), encoding.name().to_owned())
     };
 
     // The bytes have already been decoded. Tell the XML parser the resulting
@@ -2122,6 +2136,20 @@ mod xmltv_encoding_tests {
     fn decodes_utf8_bom() {
         let xml = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv><programme><title>Nieuws</title></programme></tv>";
         assert!(decode_xmltv_bytes(xml.as_bytes()).unwrap().contains("Nieuws"));
+    }
+
+    #[test]
+    fn detects_undeclared_windows_1252_xmltv() {
+        let xml = b"<tv><programme><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
+        let decoded = decode_xmltv_bytes(xml).unwrap();
+        assert!(decoded.contains("Café – Nieuws"));
+        assert!(roxmltree::Document::parse(&decoded).is_ok());
+    }
+
+    #[test]
+    fn explicit_utf8_declaration_is_not_silently_reinterpreted() {
+        let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv><programme><title>Caf\xe9</title></programme></tv>";
+        assert!(decode_xmltv_bytes(xml).is_err());
     }
 }
 
