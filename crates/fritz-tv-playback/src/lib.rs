@@ -234,21 +234,7 @@ impl Player {
             }
         });
 
-        let teletext_target = teletext_sink.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("teletext appsink has no sink pad".into()))?;
-        let teletext_diagnostics = self.diagnostics.clone();
-        teletext_decoder.connect_pad_added(move |_decoder, src_pad| {
-            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
-                let result = if !teletext_target.is_linked() {
-                    format!("{:?}", src_pad.link(&teletext_target))
-                } else { "already linked".to_owned() };
-                if let Ok(mut entries) = teletext_diagnostics.lock() {
-                    entries.push(format!("DVB Teletext video output ({caps}): {result}"));
-                }
-            }
-        });
-
+        teletext_decoder.link(&teletext_sink_element)?;
         configure_video_sink(&video_sink, self.latest_frame.clone(), Arc::new(AtomicU64::new(0)));
         configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)));
         pipeline.set_state(gst::State::Playing)?;
