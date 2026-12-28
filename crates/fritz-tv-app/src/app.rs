@@ -44,6 +44,14 @@ pub enum Message {
     ToggleMute,
     VolumeDown,
     VolumeUp,
+    ToggleTeletext,
+    TeletextPageChanged(String),
+    TeletextSubpageChanged(String),
+    SetTeletextPage(u16),
+    ApplyTeletextSubpage,
+    TeletextPreviousPage,
+    TeletextNextPage,
+    TeletextHome,
     DiscoverFritzBox,
     FritzBoxAddressChanged(String),
     AddManualFritzBox,
@@ -66,6 +74,10 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
+    teletext_frame: Option<VideoFrame>,
+    teletext_visible: bool,
+    teletext_page: String,
+    teletext_subpage: String,
     volume: f64,
     muted: bool,
     radio_now_playing: RadioNowPlaying,
@@ -105,6 +117,10 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             player,
             video_frame: None,
+            teletext_frame: None,
+            teletext_visible: false,
+            teletext_page: "100".into(),
+            teletext_subpage: String::new(),
             volume: 1.0,
             muted: false,
             radio_now_playing: RadioNowPlaying::default(),
@@ -307,6 +323,10 @@ impl cosmic::Application for TvApp {
                 if let Some(channel) = selected {
                     self.selected_channel = Some(index);
                     self.video_frame = None;
+                    self.teletext_frame = None;
+                    self.teletext_visible = false;
+                    self.teletext_page = "100".into();
+                    self.teletext_subpage.clear();
                     if self.page == Page::Radio {
                         self.radio_station_logo = channel.logo.clone();
                         let now = chrono::Utc::now().timestamp();
@@ -350,7 +370,12 @@ impl cosmic::Application for TvApp {
                             .map(DvbCParams::from_satip_url)
                             .transpose();
                         match satip_params {
-                            Ok(Some(Some(params))) => {
+                            Ok(Some(Some(mut params))) => {
+                                // Teletext is carried on a separate PID within the DVB multiplex.
+                                // Request the full multiplex so tsdemux can discover that PID and its PMT descriptor.
+                                params.pids = "all".into();
+                                params.parameters.retain(|(key, _)| !key.eq_ignore_ascii_case("pids"));
+                                params.parameters.push(("pids".into(), "all".into()));
                                 match player.start_mpeg_ts() {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
@@ -405,6 +430,8 @@ impl cosmic::Application for TvApp {
                 self.selected_channel = None;
                 self.playback_active = false;
                 self.video_frame = None;
+                self.teletext_frame = None;
+                self.teletext_visible = false;
                 self.status = "Playback stopped.".into();
             }
             Message::ToggleMute => {
@@ -421,6 +448,50 @@ impl cosmic::Application for TvApp {
                 self.volume = (self.volume + 0.05).min(1.0);
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
+            }
+            Message::ToggleTeletext => {
+                self.teletext_visible = !self.teletext_visible;
+                self.status = if self.teletext_visible {
+                    "Teletext view enabled. Use page and subpage controls to navigate.".into()
+                } else {
+                    "Live TV view restored.".into()
+                };
+            }
+            Message::TeletextPageChanged(page) => self.teletext_page = page,
+            Message::TeletextSubpageChanged(subpage) => self.teletext_subpage = subpage,
+            Message::SetTeletextPage(page) => {
+                if (100..=899).contains(&page) {
+                    self.teletext_page = page.to_string();
+                    if let Some(player) = &self.player { player.set_teletext_page(page); }
+                    self.status = format!("Teletext page {page:03}.");
+                } else {
+                    self.status = "Teletext page must be between 100 and 899.".into();
+                }
+            }
+            Message::ApplyTeletextSubpage => {
+                let subpage = if self.teletext_subpage.trim().is_empty() {
+                    Some(-1)
+                } else {
+                    self.teletext_subpage.trim().parse::<i32>().ok().filter(|value| (0..=9999).contains(value))
+                };
+                if let Some(subpage) = subpage {
+                    if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
+                    self.status = if subpage < 0 { "Showing all available Teletext subpages.".into() }
+                        else { format!("Teletext subpage {subpage:04}.") };
+                } else {
+                    self.status = "Enter a Teletext subpage from 0000 to 9999, or leave it blank for all.".into();
+                }
+            }
+            Message::TeletextPreviousPage => {
+                let page = self.teletext_page.parse::<u16>().unwrap_or(100).saturating_sub(1).max(100);
+                return Task::done(cosmic::Action::App(Message::SetTeletextPage(page)));
+            }
+            Message::TeletextNextPage => {
+                let page = self.teletext_page.parse::<u16>().unwrap_or(100).saturating_add(1).min(899);
+                return Task::done(cosmic::Action::App(Message::SetTeletextPage(page)));
+            }
+            Message::TeletextHome => {
+                return Task::done(cosmic::Action::App(Message::SetTeletextPage(100)));
             }
             Message::FrameTick => {
                 let diagnostic_entries = self.satip_log.lock()
@@ -493,6 +564,10 @@ impl cosmic::Application for TvApp {
                                 self.status = "Live video received and decoded.".into();
                             }
                         }
+                    }
+                    if let Some(frame) = player.latest_teletext_frame() {
+                        let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new { self.teletext_frame = Some(frame); }
                     }
                 }
             }
