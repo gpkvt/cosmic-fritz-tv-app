@@ -113,6 +113,9 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
 
 /// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed by
 /// FRITZ!OS but are not part of AVM's documented public API.
+
+/// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed
+/// by FRITZ!OS but are not part of AVM's documented public API.
 pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
     let address = validate_manual_address(address)?;
     let base = format!("http://{address}");
@@ -136,7 +139,7 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
             continue;
         }
         let body = response.text().await.map_err(|error| format!("Could not read {name}: {error}"))?;
-        if !body.trim_start().starts_with("#EXTM3U") {
+        if !body.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
             failures.push(format!("{name}: response was not an M3U playlist"));
             continue;
         }
@@ -150,8 +153,8 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         }
     }
     if combined.channels.is_empty() {
-        if sid.is_none() && failures.iter().any(|failure| failure.contains("401") || failure.contains("403")) {
-            return Err("The FRITZ!Box requires login. Enter an optional FRITZ!Box username and password, then try again.".into());
+        if sid.is_none() && failures.iter().any(|failure| failure.contains("401") || failure.contains("403") || failure.contains("not an M3U")) {
+            return Err("No channel list was readable without login. Enter an optional FRITZ!Box username and password, then try again. Details: ".to_owned() + &failures.join("; "));
         }
         return Err(format!("No channel lists could be imported. {}", failures.join("; ")));
     }
@@ -193,55 +196,7 @@ fn xml_tag(xml: &str, tag: &str) -> Option<String> {
 
 fn challenge_response_value(challenge: &str, password: &str) -> Result<String, String> {
     if let Some(rest) = challenge.strip_prefix("2$") {
-        let parts: Vec<_> = rest.split('progress: &Arc<Mutex<Option<String>>>, message: &str) {
-    if let Ok(mut current) = progress.lock() {
-        *current = Some(message.to_owned());
-    }
-}
-
-fn header<'a>(response: &'a str, name: &str) -> Option<String> {
-    response.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_private_manual_addresses() {
-        assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
-        assert!(validate_manual_address("example.com").is_err());
-        assert!(validate_manual_address("8.8.8.8").is_err());
-    }
-
-    #[test]
-    fn calculates_avm_pbkdf2_challenge_response() {
-        let challenge = "2$10000$5A1711$2000$5A1722";
-        let response = challenge_response_value(challenge, "1example!").unwrap();
-        assert_eq!(
-            response,
-            "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb"
-        );
-    }
-
-    #[test]
-    fn extracts_session_xml_fields() {
-        let xml = "<SessionInfo><SID>0123456789abcdef</SID><Challenge>2$1$aa$1$bb</Challenge></SessionInfo>";
-        assert_eq!(xml_tag(xml, "SID").as_deref(), Some("0123456789abcdef"));
-        assert_eq!(xml_tag(xml, "Challenge").as_deref(), Some("2$1$aa$1$bb"));
-    }
-
-    #[test]
-    fn parses_ssdp_headers_case_insensitively() {
-        let response = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.42.1:49000/igddesc.xml\r\nSERVER: FRITZ!Box\r\n\r\n";
-        assert_eq!(header(response, "location").as_deref(), Some("http://192.168.42.1:49000/igddesc.xml"));
-        assert_eq!(header(response, "server").as_deref(), Some("FRITZ!Box"));
-    }
-}
-).collect();
+        let parts: Vec<_> = rest.split('$').collect();
         if parts.len() != 4 { return Err("FRITZ!Box returned an unsupported PBKDF2 challenge.".into()); }
         let iterations1 = parts[0].parse::<u32>().map_err(|_| "Invalid PBKDF2 iteration count.")?;
         let salt1 = decode_hex(parts[1])?;
@@ -310,6 +265,20 @@ mod tests {
         assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
         assert!(validate_manual_address("example.com").is_err());
         assert!(validate_manual_address("8.8.8.8").is_err());
+    }
+
+    #[test]
+    fn calculates_avm_pbkdf2_challenge_response() {
+        let challenge = "2$10000$5A1711$2000$5A1722";
+        let response = challenge_response_value(challenge, "1example!").unwrap();
+        assert_eq!(response, "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb");
+    }
+
+    #[test]
+    fn extracts_session_xml_fields() {
+        let xml = "<SessionInfo><SID>0123456789abcdef</SID><Challenge>2$1$aa$1$bb</Challenge></SessionInfo>";
+        assert_eq!(xml_tag(xml, "SID").as_deref(), Some("0123456789abcdef"));
+        assert_eq!(xml_tag(xml, "Challenge").as_deref(), Some("2$1$aa$1$bb"));
     }
 
     #[test]
