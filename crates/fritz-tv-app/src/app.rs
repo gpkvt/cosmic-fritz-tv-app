@@ -439,6 +439,13 @@ impl cosmic::Application for TvApp {
                     }
                 }
                 if let Some(player) = &self.player {
+                    for entry in player.take_diagnostics() {
+                        self.log_entries.push(format!(
+                            "{}  {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                            entry
+                        ));
+                    }
                     if let Some((title, artist)) = player.poll_metadata() {
                         if let Some(artist) = artist {
                             self.radio_now_playing.artist = Some(artist);
