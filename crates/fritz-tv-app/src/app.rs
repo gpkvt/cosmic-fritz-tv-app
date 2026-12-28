@@ -208,10 +208,11 @@ impl cosmic::Application for TvApp {
                 .filter(|(_, channel)| self.page == Page::Tv && channel.hd_url.is_some() && channel.sd_url.is_some())
                 .map(|(index, channel)| {
                     let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                    widget::row::with_capacity(3)
+                    widget::row::with_capacity(4)
+                        .push(widget::text::caption(if self.quality_auto { if hd_selected { "AUTO · CURRENT HD" } else { "AUTO · CURRENT SD" } } else { "QUALITY" }))
                         .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
-                        .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
-                        .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false, false)))
+                        .push(widget::button::text(if !self.quality_auto && hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
+                        .push(widget::button::text(if !self.quality_auto && !hd_selected { "SD ✓" } else { "SD" }).on_press(Message::SelectChannelVariant(index, false, false)))
                         .spacing(6)
                         .into()
                 })
@@ -1067,10 +1068,10 @@ impl TvApp {
             .map(|(index, channel)| {
                 let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                 widget::row::with_capacity(4)
-                    .push(widget::text::caption("QUALITY"))
+                    .push(widget::text::caption(if self.quality_auto { if hd_selected { "AUTO · CURRENT HD" } else { "AUTO · CURRENT SD" } } else { "QUALITY" }))
                     .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
-                    .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
-                    .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false, false)))
+                    .push(widget::button::text(if !self.quality_auto && hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
+                    .push(widget::button::text(if !self.quality_auto && !hd_selected { "SD ✓" } else { "SD" }).on_press(Message::SelectChannelVariant(index, false, false)))
                     .spacing(6)
                     .into()
             })
