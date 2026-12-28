@@ -951,7 +951,7 @@ async fn run_satip_stream(
                             Ok(statuses) => {
                                 for status in statuses {
                                     let lock = if status.locked { "LOCKED" } else { "NO LOCK" };
-                                    let quality_scale = if status.modulation_system == "dvbc" { 15.0 } else { 100.0 };
+                                    let quality_scale = 15.0;
                                     let quality_percent = (status.quality as f64 / quality_scale * 100.0).min(100.0);
                                     if let Ok(mut slot) = progress.lock() {
                                         *slot = Some(format!(
