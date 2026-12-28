@@ -25,7 +25,7 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
     ];
     for target in targets {
         let request = format!(
-            "M-SEARCH * HTTP/1.1\\r\\nHOST: {SSDP_ADDR}\\r\\nMAN: \\"ssdp:discover\\"\\r\\nMX: 2\\r\\nST: {target}\\r\\n\\r\\n"
+            "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_ADDR}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {target}\r\n\r\n"
         );
         let _ = socket.send_to(request.as_bytes(), SSDP_ADDR).await;
     }
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn parses_ssdp_headers_case_insensitively() {
-        let response = "HTTP/1.1 200 OK\\r\\nLOCATION: http://192.168.42.1:49000/igddesc.xml\\r\\nSERVER: FRITZ!Box\\r\\n\\r\\n";
+        let response = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.42.1:49000/igddesc.xml\r\nSERVER: FRITZ!Box\r\n\r\n";
         assert_eq!(header(response, "location").as_deref(), Some("http://192.168.42.1:49000/igddesc.xml"));
         assert_eq!(header(response, "server").as_deref(), Some("FRITZ!Box"));
     }
