@@ -65,9 +65,6 @@ impl Player {
 
         let latest_frame = Arc::new(Mutex::new(None));
         let sequence = Arc::new(AtomicU64::new(0));
-        let frame_target = latest_frame.clone();
-        let frame_sequence = sequence.clone();
-
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
@@ -107,7 +104,8 @@ impl Player {
             "tsdemux name=demux ",
             "demux. ! queue ! decodebin ! videoconvert ! video/x-raw,format=RGBA ! ",
             "appsink name=video_sink sync=false max-buffers=1 drop=true ",
-            "demux. ! queue ! decodebin ! audioconvert ! audioresample ! autoaudiosink"
+            "demux. ! queue ! decodebin ! audioconvert ! audioresample ! ",
+            "volume name=radio_volume ! autoaudiosink"
         );
         let element = gst::parse::launch(description)
             .map_err(|error| PlaybackError::Pipeline(error.to_string()))?;
@@ -136,11 +134,20 @@ impl Player {
     }
 
     pub fn set_volume(&self, volume: f64) {
-        self.playbin.set_property("volume", volume.clamp(0.0, 1.0));
+        let value = volume.clamp(0.0, 1.0);
+        if let Some(pipeline) = &self.ts_pipeline {
+            if let Some(element) = pipeline.by_name("radio_volume") { element.set_property("volume", value); }
+        } else {
+            self.playbin.set_property("volume", value);
+        }
     }
 
     pub fn set_muted(&self, muted: bool) {
-        self.playbin.set_property("mute", muted);
+        if let Some(pipeline) = &self.ts_pipeline {
+            if let Some(element) = pipeline.by_name("radio_volume") { element.set_property("mute", muted); }
+        } else {
+            self.playbin.set_property("mute", muted);
+        }
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
@@ -149,7 +156,7 @@ impl Player {
 
     /// Read a pending GStreamer tag update (including ICY stream metadata).
     pub fn poll_metadata(&self) -> Option<(Option<String>, Option<String>)> {
-        let bus = self.ts_pipeline.as_ref().and_then(gst::Pipeline::bus).or_else(|| self.playbin.bus())?;
+        let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
             &[gst::MessageType::Tag],
@@ -166,7 +173,7 @@ impl Player {
     }
 
     pub fn poll_error(&self) -> Option<String> {
-        let bus = self.playbin.bus()?;
+        let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
             &[gst::MessageType::Error],
