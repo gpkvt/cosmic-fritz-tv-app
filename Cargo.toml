@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fritz-tv-core", "crates/fritz-tv-app", "crates/fritz-tv-store"]
+members = ["crates/fritz-tv-core", "crates/fritz-tv-app", "crates/fritz-tv-store", "crates/fritz-tv-playback"]
 default-members = ["crates/fritz-tv-core", "crates/fritz-tv-app", "crates/fritz-tv-store"]
 
 [workspace.package]
