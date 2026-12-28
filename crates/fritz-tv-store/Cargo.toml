@@ -9,4 +9,5 @@ description = "SQLite persistence for COSMIC FRITZ! TV"
 fritz-tv-core = { path = "../fritz-tv-core" }
 rusqlite = "0.32"
 serde_json = "1"
+url = "2"
 thiserror.workspace = true
