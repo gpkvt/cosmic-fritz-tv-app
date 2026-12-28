@@ -214,6 +214,33 @@ impl Store {
         Ok(())
     }
 
+    /// Replace an XMLTV entry for the same channel and time slot.
+    /// This also removes stale mojibake rows left by earlier imports where the
+    /// old title was part of the generated programme ID.
+    pub fn replace_xmltv_programme(&self, programme: &Programme) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE OR IGNORE reminders SET programme_id=?1
+             WHERE programme_id IN (
+                 SELECT id FROM programmes
+                 WHERE channel_id=?2 AND starts_at=?3 AND ends_at=?4 AND id<>?1
+             )",
+            params![programme.id, programme.channel_id, programme.start, programme.end],
+        )?;
+        self.connection.execute(
+            "DELETE FROM reminders WHERE programme_id IN (
+                 SELECT id FROM programmes
+                 WHERE channel_id=?1 AND starts_at=?2 AND ends_at=?3 AND id<>?4
+             )",
+            params![programme.channel_id, programme.start, programme.end, programme.id],
+        )?;
+        self.connection.execute(
+            "DELETE FROM programmes
+             WHERE channel_id=?1 AND starts_at=?2 AND ends_at=?3 AND id<>?4",
+            params![programme.channel_id, programme.start, programme.end, programme.id],
+        )?;
+        self.upsert_programme(programme)
+    }
+
     pub fn programme_now(&self, channel_id: &str, timestamp: i64) -> Result<Option<Programme>, StoreError> {
         self.connection.query_row(
             "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at
@@ -349,6 +376,24 @@ mod tests {
         assert_eq!(store.due_reminders(900).unwrap().len(), 0);
         store.set_reminder("reminder-1", "news", 600).unwrap();
         assert_eq!(store.due_reminders(600).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn xmltv_reimport_replaces_old_mojibake_entry_for_same_slot() {
+        let store = Store::in_memory().unwrap();
+        let old = Programme {
+            id: "news:100:1000:CafÃ©".into(), channel_id: "news".into(), title: "CafÃ©".into(),
+            subtitle: None, description: None, category: None, start: 100, end: 1000,
+        };
+        let corrected = Programme {
+            id: "news:100:1000:Café".into(), channel_id: "news".into(), title: "Café".into(),
+            subtitle: None, description: None, category: None, start: 100, end: 1000,
+        };
+        store.upsert_programme(&old).unwrap();
+        store.replace_xmltv_programme(&corrected).unwrap();
+        let programmes = store.load_programmes().unwrap();
+        assert_eq!(programmes.len(), 1);
+        assert_eq!(programmes[0].title, "Café");
     }
 
     #[test]
