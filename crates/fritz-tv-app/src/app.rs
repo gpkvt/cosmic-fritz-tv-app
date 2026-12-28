@@ -24,6 +24,8 @@ impl Page {
     }
 }
 
+pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
+
 #[derive(Debug, Clone)]
 struct ChannelEntry {
     name: String,
@@ -31,17 +33,20 @@ struct ChannelEntry {
     url: String,
     logo: Option<String>,
     tvg_id: Option<String>,
+    hd_url: Option<String>,
+    sd_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
+    SelectChannelVariant(usize, bool),
     EnterFullscreen,
     ExitFullscreen,
     ImportPlaylist,
-    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String>),
-    LibraryLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>), String>),
+    PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
+    LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     FrameTick,
     EpgTick,
     ToggleProgrammeInfo,
@@ -104,6 +109,9 @@ pub struct TvApp {
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
+    satip_quality: Arc<Mutex<Option<u8>>>,
+    signal_bad_since: Option<Instant>,
+    signal_good_since: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
     fritzbox_username: String,
@@ -157,6 +165,9 @@ impl cosmic::Application for TvApp {
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
+            satip_quality: Arc::new(Mutex::new(None)),
+            signal_bad_since: None,
+            signal_good_since: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
@@ -467,8 +478,8 @@ impl cosmic::Application for TvApp {
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
@@ -490,8 +501,8 @@ impl cosmic::Application for TvApp {
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
                     }
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
@@ -506,6 +517,9 @@ impl cosmic::Application for TvApp {
                 };
                 if let Some(channel) = selected {
                     self.selected_channel = Some(index);
+                    self.signal_bad_since = None;
+                    self.signal_good_since = None;
+                    if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                     self.programme_info_visible = true;
                     self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
                     self.video_frame = None;
@@ -569,12 +583,13 @@ impl cosmic::Application for TvApp {
                                         let port = url.port().unwrap_or(554);
                                         let error_slot = self.satip_error.clone();
                                         let progress = self.satip_progress.clone();
+                                        let signal_quality = self.satip_quality.clone();
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         let tuner_pools = self.tuner_pools.clone();
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log, tuner_pools).await;
+                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -607,7 +622,26 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::SelectChannelVariant(index, use_hd) => {
+                let next_url = self.tv_channels.get(index).and_then(|channel| {
+                    if use_hd { channel.hd_url.clone() } else { channel.sd_url.clone() }
+                });
+                if let Some(next_url) = next_url {
+                    let changed = self.tv_channels.get(index).is_some_and(|channel| channel.url != next_url);
+                    if changed {
+                        if let Some(channel) = self.tv_channels.get_mut(index) { channel.url = next_url; }
+                        self.signal_bad_since = None;
+                        self.signal_good_since = None;
+                        if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
+                        self.status = format!("Switching to {} for {}…", if use_hd { "HD" } else { "SD" }, self.tv_channels[index].name);
+                        if self.selected_channel == Some(index) { return self.update(Message::SelectChannel(index)); }
+                    }
+                }
+            }
             Message::StopPlayback => {
+                self.signal_bad_since = None;
+                self.signal_good_since = None;
+                if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(task) = self.satip_task.take() { task.abort(); }
@@ -722,6 +756,30 @@ impl cosmic::Application for TvApp {
                         self.status = format!("SAT>IP playback stopped: {error}");
                         self.playback_active = false;
                     }
+                }
+                let auto_switch = self.selected_channel.and_then(|index| {
+                    let channel = self.tv_channels.get(index)?;
+                    if !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
+                    let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
+                    let is_hd = channel.url == channel.hd_url.as_deref().unwrap_or_default();
+                    if is_hd {
+                        self.signal_good_since = None;
+                        if quality <= 5 {
+                            let since = self.signal_bad_since.get_or_insert_with(Instant::now);
+                            if since.elapsed() >= Duration::from_secs(8) { return Some((index, false)); }
+                        } else { self.signal_bad_since = None; }
+                    } else {
+                        self.signal_bad_since = None;
+                        if quality >= 11 {
+                            let since = self.signal_good_since.get_or_insert_with(Instant::now);
+                            if since.elapsed() >= Duration::from_secs(30) { return Some((index, true)); }
+                        } else { self.signal_good_since = None; }
+                    }
+                    None
+                });
+                if let Some((index, use_hd)) = auto_switch {
+                    self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
+                    return self.update(Message::SelectChannelVariant(index, use_hd));
                 }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
@@ -953,7 +1011,21 @@ impl TvApp {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        widget::column::with_capacity(8)
+        let variant_controls: Element<'_, Message> = self.selected_channel
+            .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
+            .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
+            .map(|(index, channel)| {
+                let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
+                widget::row::with_capacity(3)
+                    .push(widget::text::caption("QUALITY"))
+                    .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true)))
+                    .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false)))
+                    .spacing(6)
+                    .into()
+            })
+            .unwrap_or_else(|| widget::text::caption("").into());
+
+        widget::column::with_capacity(9)
             .push(widget::text::title1(self.page.title()))
             .push(status_row(&self.status))
             .push(widget::row::with_capacity(4)
@@ -963,6 +1035,7 @@ impl TvApp {
                 .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
                 .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
                 .spacing(8))
+            .push(variant_controls)
             .push(widget::row::with_capacity(9)
                 .push(widget::button::text(if self.teletext_visible { "Live TV" } else { "Teletext" }).on_press(Message::ToggleTeletext))
                 .push(widget::button::text("Home 100").on_press(Message::TeletextHome))
@@ -1277,7 +1350,7 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<(String, String, String, Option<String>, Option<String>)> {
+async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
     let channels: Vec<_> = channels.collect();
     let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
     channels.into_iter().zip(logos).map(|(channel, logo)| {
@@ -1300,7 +1373,7 @@ async fn import_fritzbox_playlist(
     username: String,
     password: String,
     clear_existing: bool,
-) -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
+) -> Result<(Vec<ChannelData>, Vec<ChannelData>, String), String> {
     let address = crate::fritzbox::validate_manual_address(&address)?;
     let playlist = crate::fritzbox::fetch_channel_playlist(&address, &username, &password).await?;
     let logo_count = playlist.channels.iter().filter(|channel| channel.logo.is_some()).count();
@@ -1315,7 +1388,7 @@ async fn import_fritzbox_playlist(
     Ok((tv, radio, source))
 }
 
-async fn import_playlist(clear_existing: bool) -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
+async fn import_playlist(clear_existing: bool) -> Result<(Vec<ChannelData>, Vec<ChannelData>, String), String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter("M3U playlists", &["m3u", "m3u8"])
         .pick_file()
@@ -1340,7 +1413,7 @@ async fn import_playlist(clear_existing: bool) -> Result<(Vec<(String, String, S
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
 }
 
-async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>), String> {
+async fn load_saved_channels() -> Result<(Vec<ChannelData>, Vec<ChannelData>), String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok((Vec::new(), Vec::new())); }
     let store = Store::open(database).map_err(|error| error.to_string())?;
@@ -1551,6 +1624,7 @@ async fn run_satip_stream(
     progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
+    signal_quality: Arc<Mutex<Option<u8>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -1616,6 +1690,9 @@ async fn run_satip_stream(
                         match SatIpRtcpStatus::parse_compound(&rtcp_buffer[..length]) {
                             Ok(statuses) => {
                                 for status in statuses {
+                                    if let Ok(mut quality) = signal_quality.lock() {
+                                        *quality = Some(if status.locked { status.quality } else { 0 });
+                                    }
                                     let lock = if status.locked { "LOCKED" } else { "NO LOCK" };
                                     let quality_scale = 15.0;
                                     let quality_percent = (status.quality as f64 / quality_scale * 100.0).min(100.0);
