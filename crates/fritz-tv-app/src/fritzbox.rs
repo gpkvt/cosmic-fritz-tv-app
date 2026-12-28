@@ -18,6 +18,7 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
     }
 
     let mut last_error = "The discovered FRITZ!Box did not expose a readable DVB-C channel list.".to_owned();
+    let mut all_diagnostics = Vec::new();
     for (base, server_name) in locations {
         let endpoints = FritzBoxEndpoints::new(base.clone()).map_err(|error| error.to_string())?;
         let client = reqwest::Client::builder()
@@ -63,6 +64,7 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
             }
         }
 
+        all_diagnostics.extend(diagnostics);
         if success_count > 0 && !channels.is_empty() {
             let mut catalogue = FritzBoxCatalogue {
                 device_name: server_name,
@@ -79,10 +81,10 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
         }
     }
 
-    if diagnostics.is_empty() {
+    if all_diagnostics.is_empty() {
         Err(format!("{} The discovered FRITZ!Box returned no channels from its DVB-C playlist endpoints.", last_error))
     } else {
-        Err(format!("Could not import FRITZ!Box channel lists:\n{}", diagnostics.join("\n")))
+        Err(format!("Could not import FRITZ!Box channel lists:\n{}", all_diagnostics.join("\n")))
     }
 }
 
