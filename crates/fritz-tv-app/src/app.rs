@@ -2190,7 +2190,13 @@ async fn run_satip_stream(
     let server: SocketAddr = addresses.find(|address| address.is_ipv4())
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
     let pool = shared_tuner_pool(&tuner_pools, server)?;
-    let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
+    // A channel can be superseded while the tuner pool is acquiring an idle
+    // slot. Keep this phase cancellable too, otherwise rapid selections can
+    // leave obsolete tune requests queued behind an earlier session.
+    let mut lease = tokio::select! {
+        result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
+        _ = &mut stop => return Ok(()),
+    };
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
         entries.push(format!("RTSP SETUP response:\n{}", lease.session().setup_response));
