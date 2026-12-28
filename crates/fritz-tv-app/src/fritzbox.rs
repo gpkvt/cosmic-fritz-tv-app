@@ -1,0 +1,141 @@
+use fritz_tv_core::{FritzBoxCatalogue, FritzBoxEndpoints, Playlist};
+use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
+use tokio::{net::UdpSocket, time::timeout};
+use url::Url;
+
+const SSDP_ADDR: &str = "239.255.255.250:1900";
+
+#[derive(Debug)]
+pub struct DiscoveryResult {
+    pub catalogue: FritzBoxCatalogue,
+    pub playlist: Playlist,
+}
+
+pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
+    let locations = discover_satip_locations().await?;
+    if locations.is_empty() {
+        return Err("No SAT>IP server was discovered on the local network.".into());
+    }
+
+    let mut last_error = "The discovered FRITZ!Box did not expose a readable DVB-C channel list.".to_owned();
+    for (base, server_name) in locations {
+        let endpoints = FritzBoxEndpoints::new(base.clone()).map_err(|error| error.to_string())?;
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(8))
+            .build()
+            .map_err(|error| error.to_string())?;
+
+        let urls = endpoints.all();
+        let responses = futures_fetch(&client, &urls).await;
+        let mut channels = Vec::new();
+        let mut imported_urls = BTreeMap::new();
+        let mut success_count = 0usize;
+
+        for (index, response) in responses.into_iter().enumerate() {
+            let Ok(body) = response else { continue };
+            if body.trim().is_empty() { continue; }
+            let playlist_base = urls[index].clone();
+            match Playlist::parse_with_base(&body, Some(&playlist_base)) {
+                Ok(playlist) => {
+                    success_count += 1;
+                    for channel in playlist.channels {
+                        if imported_urls.insert(channel.url.to_string(), ()).is_none() {
+                            channels.push(channel);
+                        }
+                    }
+                }
+                Err(error) => last_error = error.to_string(),
+            }
+        }
+
+        if success_count > 0 && !channels.is_empty() {
+            let mut catalogue = FritzBoxCatalogue {
+                device_name: server_name,
+                model: None,
+                base_url: Some(base.clone()),
+                tv_hd_url: Some(endpoints.tv_hd()),
+                tv_sd_url: Some(endpoints.tv_sd()),
+                radio_url: Some(endpoints.radio()),
+                channels_imported: channels.len(),
+            };
+            // Keep the catalogue host URL, not an arbitrary SSDP description URL.
+            catalogue.base_url = Some(base);
+            return Ok(DiscoveryResult { catalogue, playlist: Playlist { channels } });
+        }
+    }
+
+    Err(last_error)
+}
+
+async fn futures_fetch(client: &reqwest::Client, urls: &[Url; 3]) -> Vec<Result<String, String>> {
+    let tasks = urls.iter().map(|url| async move {
+        let response = client.get(url.clone()).send().await.map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("{} returned HTTP {}", url, response.status()));
+        }
+        response.text().await.map_err(|error| error.to_string())
+    });
+    futures_util::future::join_all(tasks).await
+}
+
+async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|error| error.to_string())?;
+    socket.set_broadcast(true).map_err(|error| error.to_string())?;
+    let targets = [
+        "urn:ses-com:device:SatIPServer:1",
+        "upnp:rootdevice",
+        "ssdp:all",
+    ];
+    for target in targets {
+        let request = format!(
+            "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_ADDR}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {target}\r\n\r\n"
+        );
+        let _ = socket.send_to(request.as_bytes(), SSDP_ADDR).await;
+    }
+
+    let mut found = BTreeMap::<String, Option<String>>::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut buffer = [0u8; 8192];
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() { break; }
+        match timeout(remaining, socket.recv_from(&mut buffer)).await {
+            Ok(Ok((length, _peer))) => {
+                let response = String::from_utf8_lossy(&buffer[..length]);
+                let location = header(&response, "LOCATION");
+                let server = header(&response, "SERVER");
+                if let Some(location) = location {
+                    if let Ok(url) = Url::parse(location) {
+                        let is_satip = response.to_ascii_lowercase().contains("satipserver")
+                            || server.as_deref().is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
+                        if is_satip {
+                            if let Some(host) = url.host_str() {
+                                let scheme = if url.scheme() == "https" { "https" } else { "http" };
+                                let base = Url::parse(&format!("{scheme}://{host}/")).map_err(|error| error.to_string())?;
+                                found.entry(base.to_string()).or_insert(server);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Err(error)) => return Err(error.to_string()),
+            Err(_) => break,
+        }
+    }
+
+    // Some FRITZ!OS versions identify themselves through the UPnP root device
+    // while the SAT>IP search response is filtered by intermediate Wi-Fi gear.
+    // Accept a FRITZ!Box root-device response, but never arbitrary DLNA devices.
+    if found.is_empty() {
+        return Err("No FRITZ!Box SAT>IP discovery response was received.".into());
+    }
+    Ok(found.into_iter().filter_map(|(base, name)| Url::parse(&base).ok().map(|url| (url, name))).collect())
+}
+
+fn header<'a>(response: &'a str, name: &str) -> Option<String> {
+    response.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
+    })
+}
