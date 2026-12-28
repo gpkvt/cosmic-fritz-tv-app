@@ -2580,7 +2580,22 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if let Err(error) = input.push_rtp(transport_stream, packet.timestamp) { break Err(error.to_string()); }
+                if let Err(error) = input.push_rtp(transport_stream, packet.timestamp) {
+                    // Channel changes stop the receiver and replace the shared
+                    // GStreamer pipeline immediately. The old appsrc can therefore
+                    // return "Pad is flushing" before the stop branch wins the
+                    // select above. That is an expected teardown race, not a
+                    // playback failure for the newly selected channel.
+                    match stop.try_recv() {
+                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                            requested_stop = true;
+                            break Ok(());
+                        }
+                        Err(oneshot::error::TryRecvError::Empty) => {
+                            break Err(error.to_string());
+                        }
+                    }
+                }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
             }
             Err(SatIpError::Timeout) => {
