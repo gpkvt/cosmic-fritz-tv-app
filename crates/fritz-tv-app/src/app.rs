@@ -24,7 +24,7 @@ impl Page {
     }
 }
 
-pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
+pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>);
 
 #[derive(Debug, Clone)]
 struct ChannelEntry {
@@ -495,8 +495,8 @@ impl cosmic::Application for TvApp {
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
@@ -518,8 +518,8 @@ impl cosmic::Application for TvApp {
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
                     }
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.start_background_epg_scan();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
@@ -1428,18 +1428,26 @@ fn variant_identity(name: &str) -> Option<(String, bool)> {
     (!identity.is_empty()).then_some((identity, is_hd))
 }
 
+fn channel_entry_variant(channel: &ChannelData) -> Option<(String, bool)> {
+    variant_identity(&channel.0).or_else(|| {
+        let is_hd = channel.7?;
+        let identity = normalized_channel_identity(&channel.0);
+        (!identity.is_empty()).then_some((identity, is_hd))
+    })
+}
+
 fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
     let mut consumed = vec![false; raw.len()];
     let mut grouped = Vec::with_capacity(raw.len());
     for index in 0..raw.len() {
         if consumed[index] { continue; }
-        let current_variant = variant_identity(&raw[index].0);
+        let current_variant = channel_entry_variant(&raw[index]);
         let identity = current_variant.as_ref()
             .map(|(identity, _)| identity.clone())
             .unwrap_or_else(|| normalized_channel_identity(&raw[index].0));
         let counterpart = (index + 1..raw.len()).find(|other| {
             if consumed[*other] { return false; }
-            match (current_variant.as_ref(), variant_identity(&raw[*other].0)) {
+            match (current_variant.as_ref(), channel_entry_variant(&raw[*other])) {
                 (Some((identity, is_hd)), Some((other_identity, other_is_hd))) =>
                     identity == &other_identity && *is_hd != other_is_hd,
                 (Some((identity, _)), None) =>
@@ -1451,7 +1459,7 @@ fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
         });
 
         if let Some(other_index) = counterpart {
-            let other_variant = variant_identity(&raw[other_index].0);
+            let other_variant = channel_entry_variant(&raw[other_index]);
             let current_is_hd = current_variant.as_ref().map(|(_, is_hd)| *is_hd)
                 .unwrap_or_else(|| other_variant.as_ref().is_some_and(|(_, is_hd)| !*is_hd));
             let (hd, sd) = if current_is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
@@ -1466,6 +1474,7 @@ fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
                 hd.4.clone().or_else(|| sd.4.clone()),
                 Some(hd.2.clone()),
                 Some(sd.2.clone()),
+                None,
             ));
             consumed[index] = true;
             consumed[other_index] = true;
@@ -1482,7 +1491,8 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
     let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
     let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None)
+        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None,
+            channel.attributes.get("cosmic-fritz-tv-quality").and_then(|quality| match quality.as_str() { "hd" => Some(true), "sd" => Some(false), _ => None }))
     }).collect();
     group_channel_variants(raw)
 }
@@ -2019,11 +2029,11 @@ mod channel_variant_tests {
     fn groups_explicit_hd_sd_and_unlabelled_counterparts_once() {
         use super::{group_channel_variants, ChannelData};
         let channels: Vec<ChannelData> = vec![
-            ("BBC One HD".into(), "TV".into(), "rtsp://example/hd".into(), Some("hd.png".into()), None, None, None),
-            ("BBC One SD".into(), "TV".into(), "rtsp://example/sd".into(), Some("sd.png".into()), None, None, None),
-            ("NPO 1".into(), "TV".into(), "rtsp://example/npo-sd".into(), None, None, None, None),
-            ("NPO 1 HD".into(), "TV".into(), "rtsp://example/npo-hd".into(), None, None, None, None),
-            ("CNN International".into(), "TV".into(), "https://example/cnn".into(), None, None, None, None),
+            ("BBC One HD".into(), "TV".into(), "rtsp://example/hd".into(), Some("hd.png".into()), None, None, None, None),
+            ("BBC One SD".into(), "TV".into(), "rtsp://example/sd".into(), Some("sd.png".into()), None, None, None, None),
+            ("NPO 1".into(), "TV".into(), "rtsp://example/npo-sd".into(), None, None, None, None, None),
+            ("NPO 1 HD".into(), "TV".into(), "rtsp://example/npo-hd".into(), None, None, None, None, None),
+            ("CNN International".into(), "TV".into(), "https://example/cnn".into(), None, None, None, None, None),
         ];
         let grouped = group_channel_variants(channels);
         assert_eq!(grouped.len(), 3);
@@ -2034,6 +2044,20 @@ mod channel_variant_tests {
         assert_eq!(grouped[1].0, "NPO 1");
         assert_eq!(grouped[1].5.as_deref(), Some("rtsp://example/npo-hd"));
         assert_eq!(grouped[1].6.as_deref(), Some("rtsp://example/npo-sd"));
+    }
+
+    #[test]
+    fn groups_identically_named_fritzbox_hd_and_sd_entries_using_source_hint() {
+        use super::{group_channel_variants, ChannelData};
+        let channels: Vec<ChannelData> = vec![
+            ("Das Erste".into(), "TV".into(), "rtsp://example/hd".into(), None, None, None, None, Some(true)),
+            ("Das Erste".into(), "TV".into(), "rtsp://example/sd".into(), None, None, None, None, Some(false)),
+        ];
+        let grouped = group_channel_variants(channels);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].0, "Das Erste");
+        assert_eq!(grouped[0].5.as_deref(), Some("rtsp://example/hd"));
+        assert_eq!(grouped[0].6.as_deref(), Some("rtsp://example/sd"));
     }
 
     #[test]
