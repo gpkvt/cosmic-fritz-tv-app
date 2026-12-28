@@ -135,7 +135,7 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            .max_buffers(1).drop(true).sync(false).build();
+            .max_buffers(1).drop(true).sync(true).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
