@@ -62,6 +62,7 @@ pub struct TvApp {
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
     programmes: Vec<Programme>,
+    eit_queue: Arc<Mutex<Vec<Programme>>>,
     playback_active: bool,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -96,6 +97,7 @@ impl cosmic::Application for TvApp {
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
             programmes: Vec::new(),
+            eit_queue: Arc::new(Mutex::new(Vec::new())),
             playback_active: false,
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
@@ -269,8 +271,9 @@ impl cosmic::Application for TvApp {
                                         let host = url.host_str().unwrap_or_default().to_owned();
                                         let port = url.port().unwrap_or(554);
                                         let error_slot = self.satip_error.clone();
+                                        let eit_queue = self.eit_queue.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input).await;
+                                            let result = run_satip_stream(host, port, params, input, eit_queue).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -327,6 +330,15 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::FrameTick => {
+                let incoming = self.eit_queue.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
+                if !incoming.is_empty() {
+                    if let Ok(dir) = app_data_dir() {
+                        if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
+                            for programme in &incoming { let _ = store.upsert_programme(programme); }
+                            if let Ok(all) = store.load_programmes() { self.programmes = all; }
+                        }
+                    }
+                }
                 if let Ok(mut slot) = self.satip_error.lock() {
                     if let Some(error) = slot.take() {
                         self.status = format!("SAT>IP playback stopped: {error}");
@@ -712,6 +724,7 @@ async fn run_satip_stream(
     port: u16,
     params: DvbCParams,
     input: fritz_tv_playback::TsInput,
+    eit_queue: Arc<Mutex<Vec<Programme>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -720,14 +733,26 @@ async fn run_satip_stream(
     let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
     let mut buffer = vec![0u8; 65536];
+    let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let receive_result = loop {
         match lease.session().receive_rtp_timeout(&mut buffer).await {
             Ok((length, _source)) => {
                 let Ok(packet) = RtpPacket::parse(&buffer[..length]) else { continue };
                 let Ok(transport_stream) = packet.mpeg_ts() else { continue };
-                if let Err(error) = input.push(transport_stream) {
-                    break Err(error.to_string());
+                for ts_packet in transport_stream.chunks_exact(188) {
+                    if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
+                        for section in sections {
+                            if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
+                                if let Ok(mut queue) = eit_queue.lock() {
+                                    for event in events {
+                                        if queue.len() < 10_000 { queue.push(event.programme); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+                if let Err(error) = input.push(transport_stream) { break Err(error.to_string()); }
             }
             Err(SatIpError::Timeout) => {
                 if let Err(error) = lease.session_mut().keep_alive().await {
