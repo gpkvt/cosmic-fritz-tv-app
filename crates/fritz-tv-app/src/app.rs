@@ -245,10 +245,21 @@ impl cosmic::Application for TvApp {
                     self.video_frame = None;
                     if self.page == Page::Radio {
                         self.radio_station_logo = channel.logo.clone();
+                        let now = chrono::Utc::now().timestamp();
+                        let current = self.programmes.iter()
+                            .find(|programme| programme.channel_id == channel.name && programme.contains(now))
+                            .cloned();
+                        let next = self.programmes.iter()
+                            .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+                            .min_by_key(|programme| programme.start)
+                            .cloned();
                         self.radio_now_playing = RadioNowPlaying {
                             station: Some(channel.name.clone()), title: Some("Waiting for programme metadata…".into()),
-                            artist: None, album: None, artwork: None, programme: None,
-                            programme_description: None, next_programme: None, next_programme_start: None,
+                            artist: None, album: None, artwork: None,
+                            programme: current.as_ref().map(|programme| programme.title.clone()),
+                            programme_description: current.as_ref().and_then(|programme| programme.description.clone()),
+                            next_programme: next.as_ref().map(|programme| programme.title.clone()),
+                            next_programme_start: next.map(|programme| programme.start),
                             source_label: Some(if Url::parse(&channel.url).map(|url| url.scheme() == "rtsp").unwrap_or(false) { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
                             service: Some(fritz_tv_core::RadioServiceMetadata {
                                 station: Some(channel.name.clone()), ..Default::default()
