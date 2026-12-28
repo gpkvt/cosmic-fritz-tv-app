@@ -147,6 +147,11 @@ impl Player {
         // without repeatedly starving the decoder on transient packet jitter.
         demux.set_property("latency", 700i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
+        // Let the encoded video branch absorb a short decoder scheduling
+        // pause without immediately back-pressuring the shared TS demuxer.
+        video_queue.set_property("max-size-time", 2_000_000_000u64);
+        video_queue.set_property("max-size-bytes", 0u32);
+        video_queue.set_property("max-size-buffers", 0u32);
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
@@ -170,6 +175,11 @@ impl Player {
             // incorrectly aligned presentation clock here.
             .max_buffers(1).drop(true).sync(false).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
+        // Keep audio independently buffered so brief sink scheduling delays
+        // do not immediately stall demuxing and starve the video branch.
+        audio_queue.set_property("max-size-time", 2_000_000_000u64);
+        audio_queue.set_property("max-size-bytes", 0u32);
+        audio_queue.set_property("max-size-buffers", 0u32);
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
