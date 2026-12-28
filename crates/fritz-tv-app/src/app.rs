@@ -84,7 +84,7 @@ pub enum Message {
     CopyStatus,
     CopyLog,
     Noop,
-    SatIpStopped(usize),
+    SatIpStopped,
     ClearLog,
 }
 
@@ -118,6 +118,8 @@ pub struct TvApp {
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_stop: Option<oneshot::Sender<()>>,
+    satip_stopping: bool,
+    pending_channel: Option<(Page, usize)>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -184,6 +186,8 @@ impl cosmic::Application for TvApp {
             programme_info_until: None,
             satip_task: None,
             satip_stop: None,
+            satip_stopping: false,
+            pending_channel: None,
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -339,7 +343,13 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
-            Message::SatIpStopped(index) => return self.update(Message::SelectChannel(index)),
+            Message::SatIpStopped => {
+                self.satip_stopping = false;
+                if let Some((page, index)) = self.pending_channel.take() {
+                    self.page = page;
+                    return self.update(Message::SelectChannel(index));
+                }
+            }
             Message::EnterFullscreen => {
                 self.fullscreen_video = true;
                 if let Some(id) = self.core.main_window_id() {
@@ -578,6 +588,26 @@ impl cosmic::Application for TvApp {
                     _ => None,
                 };
                 if let Some(channel) = selected {
+                    // Coalesce rapid channel clicks while the previous RTSP
+                    // session is shutting down. Only the most recent selection
+                    // is allowed to start after TEARDOWN completes.
+                    if self.satip_stopping {
+                        self.pending_channel = Some((self.page, index));
+                        self.selected_channel = Some(index);
+                        self.selected_channel_page = Some(self.page);
+                        self.status = format!("Queued {} after releasing the current tuner…", channel.name);
+                        return Task::none();
+                    }
+                    if let Some(task) = self.satip_task.take() {
+                        self.pending_channel = Some((self.page, index));
+                        self.satip_stopping = true;
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                        self.status = format!("Releasing tuner before opening {}…", channel.name);
+                        return cosmic::task::future(async move {
+                            let _ = task.await;
+                            Message::SatIpStopped
+                        });
+                    }
                     self.selected_channel = Some(index);
                     self.selected_channel_page = Some(self.page);
                     self.signal_bad_since = None;
@@ -641,14 +671,6 @@ impl cosmic::Application for TvApp {
                     let satip_params = parsed_url.as_ref()
                         .map(DvbCParams::from_satip_url)
                         .transpose();
-                    if let Some(task) = self.satip_task.take() {
-                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                        self.status = format!("Releasing previous tuner before opening {}…", channel.name);
-                        return cosmic::task::future(async move {
-                            let _ = task.await;
-                            Message::SatIpStopped(index)
-                        });
-                    }
                     if let Some(player) = &mut self.player {
                         // A fresh SETUP/PLAY pair is deliberately used for every
                         // service change. Reusing an RTSP session while replacing
@@ -751,6 +773,7 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
+                self.pending_channel = None;
                 if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
@@ -1192,25 +1215,27 @@ impl TvApp {
                 .into()
         };
 
-        // Keep EPG text in normal layout flow beneath the picture. Overlaying
-        // a multi-column panel on a resizable preview caused text to collide
-        // with the video and adjacent channel list.
-        let programme_panel: Element<'_, Message> = if self.programme_info_visible {
-            self.programme_info_overlay()
-        } else {
-            widget::text::caption("").into()
-        };
-        let preview: Element<'_, Message> = widget::column::with_capacity(2)
-            .push(widget::container(preview_content)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill))
-            .push(programme_panel)
-            .spacing(10)
+        // EPG information is a true overlay: it must never participate in
+        // the video column's vertical layout or reduce the picture viewport.
+        let preview_base: Element<'_, Message> = widget::container(preview_content)
             .width(Length::Fill)
             .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
             .into();
+        let mut preview_stack = cosmic::iced::widget::Stack::new()
+            .push(preview_base)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.programme_info_visible {
+            let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::End)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
+        let preview: Element<'_, Message> = preview_stack.into();
 
         let teletext_controls: Element<'_, Message> = if self.teletext_visible {
             widget::row::with_capacity(8)
