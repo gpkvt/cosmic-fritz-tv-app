@@ -26,7 +26,8 @@ impl Page {
 }
 
 pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>);
-type VideoImageTiles = Vec<Vec<cosmic::iced::widget::image::Handle>>;
+type VideoImageAllocation = iced_runtime::core::image::Allocation;
+type VideoImageHandle = cosmic::iced::widget::image::Handle;
 
 #[derive(Debug, Clone)]
 struct ChannelEntry {
@@ -49,6 +50,8 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     FrameTick,
+    VideoImageAllocated(u64, Option<VideoImageAllocation>),
+    TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
     ToggleProgrammeInfo,
     StopPlayback,
@@ -99,9 +102,11 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
-    video_image: Option<VideoImageTiles>,
+    video_image: Option<VideoImageAllocation>,
+    pending_video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
-    teletext_image: Option<VideoImageTiles>,
+    teletext_image: Option<VideoImageAllocation>,
+    pending_teletext_frame: Option<VideoFrame>,
     teletext_visible: bool,
     teletext_enabled: bool,
     teletext_page: String,
@@ -167,8 +172,10 @@ impl cosmic::Application for TvApp {
             player,
             video_frame: None,
             video_image: None,
+            pending_video_frame: None,
             teletext_frame: None,
             teletext_image: None,
+            pending_teletext_frame: None,
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             teletext_page: "100".into(),
@@ -370,6 +377,18 @@ impl cosmic::Application for TvApp {
                 // uses a timeout.
                 self.programme_info_until = None;
             }
+            Message::VideoImageAllocated(sequence, allocation) => {
+                if self.pending_video_frame.as_ref().is_some_and(|frame| frame.sequence == sequence) {
+                    if let Some(allocation) = allocation { self.video_image = Some(allocation); }
+                    self.video_frame = self.pending_video_frame.take();
+                }
+            }
+            Message::TeletextImageAllocated(sequence, allocation) => {
+                if self.pending_teletext_frame.as_ref().is_some_and(|frame| frame.sequence == sequence) {
+                    if let Some(allocation) = allocation { self.teletext_image = Some(allocation); }
+                    self.teletext_frame = self.pending_teletext_frame.take();
+                }
+            }
             Message::ClearLog => self.log_entries.clear(),
             Message::SetStatusBarVisible(visible) => {
                 self.status_bar_visible = visible;
@@ -422,8 +441,10 @@ impl cosmic::Application for TvApp {
                         self.playback_active = false;
                         self.video_frame = None;
                         self.video_image = None;
+                        self.pending_video_frame = None;
                         self.teletext_frame = None;
                         self.teletext_image = None;
+                        self.pending_teletext_frame = None;
                         self.teletext_visible = false;
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
@@ -611,8 +632,10 @@ impl cosmic::Application for TvApp {
                     self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
                     self.video_frame = None;
                     self.video_image = None;
+                    self.pending_video_frame = None;
                     self.teletext_frame = None;
                     self.teletext_image = None;
+                    self.pending_teletext_frame = None;
                     self.teletext_visible = false;
                     self.teletext_page = "100".into();
                     self.teletext_subpage.clear();
@@ -731,8 +754,10 @@ impl cosmic::Application for TvApp {
                 self.playback_active = false;
                 self.video_frame = None;
                 self.video_image = None;
+                self.pending_video_frame = None;
                 self.teletext_frame = None;
                 self.teletext_image = None;
+                self.pending_teletext_frame = None;
                 self.teletext_visible = false;
                 self.status = "Playback stopped.".into();
             }
@@ -846,6 +871,7 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
+                let mut frame_tasks = Vec::new();
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
                     self.programme_info_until = None;
@@ -934,24 +960,36 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback error: {error}");
                     } else if let Some(frame) = player.latest_frame() {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new {
-                            let first_frame = self.video_frame.is_none();
-                            self.video_image = Some(video_image_tiles(&frame));
-                            self.video_frame = Some(frame);
-                            self.last_video_frame_at = Some(Instant::now());
-                            if first_frame {
-                                self.status = "Live video received and decoded.".into();
+                        if is_new && self.pending_video_frame.is_none() {
+                            if let Some(handle) = video_image_handle(&frame) {
+                                let first_frame = self.video_image.is_none();
+                                let sequence = frame.sequence;
+                                self.pending_video_frame = Some(frame);
+                                frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
+                                    cosmic::Action::App(Message::VideoImageAllocated(sequence, result.ok()))
+                                }));
+                                self.last_video_frame_at = Some(Instant::now());
+                                if first_frame { self.status = "Live video received and decoded.".into(); }
                             }
                         }
                     }
                     if let Some(frame) = player.latest_teletext_frame() {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new {
-                            self.teletext_image = Some(video_image_tiles(&frame));
-                            self.teletext_frame = Some(frame);
+                        if is_new && self.pending_teletext_frame.is_none() {
+                            if let Some(handle) = video_image_handle(&frame) {
+                                let sequence = frame.sequence;
+                                self.pending_teletext_frame = Some(frame);
+                                frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
+                                    cosmic::Action::App(Message::TeletextImageAllocated(sequence, result.ok()))
+                                }));
+                            }
                         }
                     }
                 }
+                if self.status != previous_status { self.record_status(); }
+                // Serialize large GPU uploads and keep the last ready frame
+                // visible until its replacement has finished uploading.
+                return Task::batch(frame_tasks);
             }
         }
         if self.status != previous_status {
@@ -1728,7 +1766,7 @@ impl TvApp {
 /// Preserve broadcast detail while keeping per-frame GPU uploads bounded.
 /// Lanczos resampling avoids the aliasing and broken-looking text produced by
 /// the former nearest-neighbour 520k-pixel reduction.
-fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
+fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
     const MAX_IMAGE_PIXELS: u64 = 1_500_000;
     let source_width = frame.width as usize;
     let source_height = frame.height as usize;
@@ -1737,7 +1775,7 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
         || frame.pixels.len()
             != source_width.saturating_mul(source_height).saturating_mul(4)
     {
-        return Vec::new();
+        return None;
     }
 
     // DVB streams often use non-square pixels (for example 720x576
@@ -1778,26 +1816,19 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
         ).into_raw()
     };
 
-    vec![vec![cosmic::iced::widget::image::Handle::from_rgba(
+    Some(cosmic::iced::widget::image::Handle::from_rgba(
         width as u32,
         height as u32,
         pixels,
-    )]]
+    ))
 }
 
-fn video_image_view(tiles: &[Vec<cosmic::iced::widget::image::Handle>]) -> Element<'_, Message> {
-    if let Some(tile) = tiles.first().and_then(|row| row.first()) {
-        widget::image(tile.clone())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(cosmic::iced::ContentFit::Contain)
-            .into()
-    } else {
-        widget::container(cosmic::iced::widget::Space::new())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
+fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
+    widget::image(allocation.handle().clone())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .content_fit(cosmic::iced::ContentFit::Contain)
+        .into()
 }
 
 fn status_row(status: &str) -> Element<'_, Message> {
