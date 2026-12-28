@@ -54,7 +54,7 @@ impl Player {
                     let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                     let caps = sample.caps().ok_or(gst::FlowError::NotNegotiated)?;
                     let info = gst_video::VideoInfo::from_caps(caps)
-                        .ok_or(gst::FlowError::NotNegotiated)?;
+                        .map_err(|_| gst::FlowError::NotNegotiated)?;
                     let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
                     let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
                     let offset = info.offset()[0];
