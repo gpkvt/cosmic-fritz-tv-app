@@ -121,6 +121,8 @@ pub struct RtspSession {
     stream_id: u32,
     pub rtp: UdpSocket,
     pub rtcp: UdpSocket,
+    /// Transport parameters negotiated by the SAT>IP server in the SETUP response.
+    pub negotiated_transport: Option<String>,
 }
 
 impl RtspSession {
@@ -146,8 +148,12 @@ impl RtspSession {
             .ok_or_else(|| SatIpError::Protocol("missing com.ses.streamID header".into()))?
             .parse::<u32>()
             .map_err(|_| SatIpError::Protocol("invalid stream ID".into()))?;
+        let negotiated_transport = header(&response, "Transport").map(str::to_owned);
 
-        let mut session = Self { control, target, cseq: 1, session_id, stream_id, rtp, rtcp };
+        let mut session = Self {
+            control, target, cseq: 1, session_id, stream_id, rtp, rtcp,
+            negotiated_transport,
+        };
         session.play().await?;
         Ok(session)
     }
