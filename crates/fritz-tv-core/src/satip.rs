@@ -271,7 +271,11 @@ impl RtspSession {
         ensure_ok(&response)
     }
 
-    pub async fn receive_rtcp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {\n        self.rtcp.recv_from(buffer).await\n    }\n\n    pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
+    pub async fn receive_rtcp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
+        self.rtcp.recv_from(buffer).await
+    }
+
+    pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
         self.rtp.recv_from(buffer).await
     }
 
