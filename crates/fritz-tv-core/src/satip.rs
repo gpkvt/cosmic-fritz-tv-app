@@ -501,7 +501,18 @@ impl TunerLease {
     pub fn session_mut(&mut self) -> &mut RtspSession { self.session.as_mut().expect("lease session is present") }
 
     pub async fn teardown(mut self) -> Result<(), SatIpError> {
-        if let Some(session) = self.session.as_mut() { session.teardown().await } else { Ok(()) }
+        // Channel changes must not wait for a slow or missing TEARDOWN reply.
+        // The request is still sent on the existing RTSP control connection;
+        // bound the acknowledgement wait so a server that has already stopped
+        // streaming cannot hold the next tune behind its control timeout.
+        if let Some(session) = self.session.as_mut() {
+            match timeout(Duration::from_millis(300), session.teardown()).await {
+                Ok(result) => result,
+                Err(_) => Ok(()),
+            }
+        } else {
+            Ok(())
+        }
     }
 }
 
