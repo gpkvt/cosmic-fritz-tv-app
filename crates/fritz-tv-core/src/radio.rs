@@ -1,38 +1,27 @@
 use url::Url;
 
-/// Origin of a radio service. DAB+ requires a compatible RF receiver; IP radio
-/// and hybrid stations use network streams.
+/// Network-radio source type. This is descriptive metadata only; no RF receiver is involved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RadioSource {
     Internet,
     FritzBoxDvbC,
-    DabPlus { ensemble_id: Option<String>, service_id: Option<String> },
 }
 
-/// A Dynamic Label Plus item tagged by the DAB+ PAD stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DabPlusDynamicLabel {
-    pub content_type: String,
-    pub text: String,
-    pub start: Option<u8>,
-    pub length: Option<u8>,
-}
-
+/// Station and stream metadata presented in a modern digital-radio display.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DabPlusMetadata {
-    pub ensemble_label: Option<String>,
-    pub service_label: Option<String>,
-    pub service_id: Option<String>,
-    pub ensemble_id: Option<String>,
-    pub programme_type: Option<String>,
-    pub dynamic_label: Option<String>,
-    pub dynamic_label_plus: Vec<DabPlusDynamicLabel>,
+pub struct RadioServiceMetadata {
+    pub station: Option<String>,
+    pub service_name: Option<String>,
+    pub description: Option<String>,
+    pub genre: Option<String>,
     pub bitrate_kbps: Option<u16>,
+    pub audio_format: Option<String>,
     pub stereo: Option<bool>,
-    pub signal_strength_percent: Option<u8>,
     pub slideshow: Option<Url>,
 }
 
+/// Live metadata for the selected radio station. Track metadata comes from the
+/// stream; programme information comes from EPG/XMLTV when available.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RadioNowPlaying {
     pub station: Option<String>,
@@ -41,6 +30,9 @@ pub struct RadioNowPlaying {
     pub album: Option<String>,
     pub artwork: Option<Url>,
     pub programme: Option<String>,
+    pub programme_description: Option<String>,
+    pub next_programme: Option<String>,
+    pub next_programme_start: Option<i64>,
     pub source_label: Option<String>,
-    pub dab: Option<DabPlusMetadata>,
+    pub service: Option<RadioServiceMetadata>,
 }
