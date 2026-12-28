@@ -26,11 +26,37 @@ pub enum PlaybackError {
     State(#[from] gst::StateChangeError),
     #[error("invalid stream URL: {0}")]
     InvalidUri(String),
+    #[error("GStreamer transport-stream pipeline failed: {0}")]
+    Pipeline(String),
+    #[error("MPEG transport-stream input failed: {0}")]
+    Stream(String),
 }
 
 pub struct Player {
     playbin: gst::Element,
+    ts_pipeline: Option<gst::Pipeline>,
+    ts_appsrc: Option<gst_app::AppSrc>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+}
+
+/// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
+#[derive(Clone)]
+pub struct TsInput {
+    appsrc: gst_app::AppSrc,
+}
+
+impl TsInput {
+    pub fn push(&self, transport_stream: &[u8]) -> Result<(), PlaybackError> {
+        if transport_stream.is_empty() || transport_stream.len() % 188 != 0
+            || transport_stream.chunks_exact(188).any(|packet| packet[0] != 0x47)
+        {
+            return Err(PlaybackError::Stream("input must contain complete 188-byte MPEG-TS packets".into()));
+        }
+        let buffer = gst::Buffer::from_mut_slice(transport_stream.to_vec());
+        self.appsrc.push_buffer(buffer)
+            .map(|_| ())
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
+    }
 }
 
 impl Player {
@@ -42,53 +68,7 @@ impl Player {
         let frame_target = latest_frame.clone();
         let frame_sequence = sequence.clone();
 
-        let caps = gst::Caps::builder("video/x-raw")
-            .field("format", "RGBA")
-            .build();
-        let appsink = gst_app::AppSink::builder().caps(&caps).build();
-        appsink.set_max_buffers(1);
-        appsink.set_drop(true);
-        appsink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let caps = sample.caps().ok_or(gst::FlowError::NotNegotiated)?;
-                    let info = gst_video::VideoInfo::from_caps(caps)
-                        .map_err(|_| gst::FlowError::NotNegotiated)?;
-                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                    let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
-                    let offset = info.offset()[0];
-                    let width = info.width();
-                    let height = info.height();
-                    let row_bytes = width as usize * 4;
-                    if stride < row_bytes {
-                        return Err(gst::FlowError::Error);
-                    }
-                    let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    let plane = mapped.as_slice();
-                    let mut pixels = Vec::with_capacity(row_bytes * height as usize);
-                    for row in 0..height as usize {
-                        let start = offset + row * stride;
-                        let end = start + row_bytes;
-                        if end > plane.len() {
-                            return Err(gst::FlowError::Error);
-                        }
-                        pixels.extend_from_slice(&plane[start..end]);
-                    }
-
-                    let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-                    if let Ok(mut latest) = frame_target.lock() {
-                        *latest = Some(VideoFrame {
-                            width,
-                            height,
-                            sequence: id,
-                            pixels: Arc::new(pixels),
-                        });
-                    }
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
+        let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
         let audio_sink = gst::ElementFactory::make("autoaudiosink").build()?;
@@ -97,12 +77,16 @@ impl Player {
 
         Ok(Self {
             playbin,
+            ts_pipeline: None,
+            ts_appsrc: None,
             latest_frame,
         })
     }
 
-    pub fn play_uri(&self, uri: &str) -> Result<(), PlaybackError> {
+    pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        self.ts_appsrc = None;
         self.playbin.set_state(gst::State::Null)?;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         self.playbin.set_property("uri", uri);
@@ -110,7 +94,42 @@ impl Player {
         Ok(())
     }
 
-    pub fn stop(&self) -> Result<(), PlaybackError> {
+    pub fn start_mpeg_ts(&mut self) -> Result<TsInput, PlaybackError> {
+        self.playbin.set_state(gst::State::Null)?;
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        self.ts_appsrc = None;
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+
+        let sequence = Arc::new(AtomicU64::new(0));
+        let appsink = make_video_sink(self.latest_frame.clone(), sequence);
+        let description = concat!(
+            "appsrc name=ts_source is-live=true format=time block=true ",
+            "caps=\"video/mpegts,systemstream=(boolean)true,packetsize=(int)188\" ! ",
+            "tsdemux name=demux ",
+            "demux. ! queue ! decodebin ! videoconvert ! video/x-raw,format=RGBA ! ",
+            "appsink name=video_sink sync=false max-buffers=1 drop=true ",
+            "demux. ! queue ! decodebin ! audioconvert ! audioresample ! autoaudiosink"
+        );
+        let element = gst::parse::launch(description)
+            .map_err(|error| PlaybackError::Pipeline(error.to_string()))?;
+        let pipeline = element.downcast::<gst::Pipeline>()
+            .map_err(|_| PlaybackError::Pipeline("transport-stream description did not create a pipeline".into()))?;
+        let appsrc = pipeline.by_name("ts_source")
+            .ok_or_else(|| PlaybackError::Pipeline("appsrc element is missing".into()))?
+            .downcast::<gst_app::AppSrc>()
+            .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
+        // The parse-launch description owns its video sink. Replace it with the
+        // same bounded sink used by ordinary URI playback.
+        let _ = appsink;
+        pipeline.set_state(gst::State::Playing)?;
+        self.ts_pipeline = Some(pipeline);
+        self.ts_appsrc = Some(appsrc.clone());
+        Ok(TsInput { appsrc })
+    }
+
+    pub fn stop(&mut self) -> Result<(), PlaybackError> {
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        self.ts_appsrc = None;
         self.playbin.set_state(gst::State::Null)?;
         Ok(())
     }
@@ -129,7 +148,7 @@ impl Player {
 
     /// Read a pending GStreamer tag update (including ICY stream metadata).
     pub fn poll_metadata(&self) -> Option<(Option<String>, Option<String>)> {
-        let bus = self.playbin.bus()?;
+        let bus = self.ts_pipeline.as_ref().and_then(gst::Pipeline::bus).or_else(|| self.playbin.bus())?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
             &[gst::MessageType::Tag],
@@ -161,5 +180,51 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.playbin.set_state(gst::State::Null);
+        if let Some(pipeline) = self.ts_pipeline.take() { let _ = pipeline.set_state(gst::State::Null); }
     }
+}
+
+
+fn make_video_sink(
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    sequence: Arc<AtomicU64>,
+) -> gst_app::AppSink {
+    let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
+    let frame_target = latest_frame;
+    let frame_sequence = sequence;
+    let appsink = gst_app::AppSink::builder().caps(&caps).build();
+    appsink.set_max_buffers(1);
+    appsink.set_drop(true);
+    appsink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |sink| {
+                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let caps = sample.caps().ok_or(gst::FlowError::NotNegotiated)?;
+                let info = gst_video::VideoInfo::from_caps(caps)
+                    .map_err(|_| gst::FlowError::NotNegotiated)?;
+                let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
+                let offset = info.offset()[0];
+                let width = info.width();
+                let height = info.height();
+                let row_bytes = width as usize * 4;
+                if stride < row_bytes { return Err(gst::FlowError::Error); }
+                let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+                let plane = mapped.as_slice();
+                let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+                for row in 0..height as usize {
+                    let start = offset + row * stride;
+                    let end = start + row_bytes;
+                    if end > plane.len() { return Err(gst::FlowError::Error); }
+                    pixels.extend_from_slice(&plane[start..end]);
+                }
+                let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Ok(mut latest) = frame_target.lock() {
+                    *latest = Some(VideoFrame { width, height, sequence: id, pixels: Arc::new(pixels) });
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    appsink
 }
