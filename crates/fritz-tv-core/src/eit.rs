@@ -17,6 +17,48 @@ pub enum EitError {
     InvalidSection,
 }
 
+/// Reassembles DVB EIT sections from 188-byte MPEG-TS packets on PID 0x0012.
+#[derive(Debug, Default, Clone)]
+pub struct EitSectionAssembler { buffer: Vec<u8> }
+impl EitSectionAssembler {
+    pub fn push_ts_packet(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, EitError> {
+        if packet.len() != 188 || packet[0] != 0x47 { return Err(EitError::InvalidSection); }
+        let pid = (((packet[1] & 0x1f) as u16) << 8) | packet[2] as u16;
+        if pid != 0x0012 { return Ok(Vec::new()); }
+        let control = (packet[3] >> 4) & 3;
+        if control == 0 { return Err(EitError::InvalidSection); }
+        if control == 2 { return Ok(Vec::new()); }
+        let mut offset = 4usize;
+        if control == 3 { offset = 5 + packet[4] as usize; if offset > 188 { return Err(EitError::InvalidSection); } }
+        if offset >= 188 { return Ok(Vec::new()); }
+        let payload = &packet[offset..];
+        if packet[1] & 0x40 != 0 {
+            if payload.is_empty() { return Err(EitError::InvalidSection); }
+            let pointer = payload[0] as usize;
+            if pointer + 1 > payload.len() { return Err(EitError::InvalidSection); }
+            self.buffer.extend_from_slice(&payload[1..1 + pointer]);
+            let mut sections = self.take_complete_sections()?;
+            self.buffer.clear();
+            self.buffer.extend_from_slice(&payload[1 + pointer..]);
+            sections.extend(self.take_complete_sections()?);
+            Ok(sections)
+        } else { self.buffer.extend_from_slice(payload); self.take_complete_sections() }
+    }
+    fn take_complete_sections(&mut self) -> Result<Vec<Vec<u8>>, EitError> {
+        let mut sections = Vec::new();
+        loop {
+            while self.buffer.first() == Some(&0xff) { self.buffer.remove(0); }
+            if self.buffer.len() < 3 { break; }
+            let len = (((self.buffer[1] & 0x0f) as usize) << 8) | self.buffer[2] as usize;
+            let total = 3usize.checked_add(len).ok_or(EitError::InvalidSection)?;
+            if total > 4096 { self.buffer.clear(); return Err(EitError::InvalidSection); }
+            if self.buffer.len() < total { break; }
+            sections.push(self.buffer.drain(..total).collect());
+        }
+        Ok(sections)
+    }
+}
+
 impl EitEvent {
     /// Parse a complete DVB EIT section (table IDs 0x4e through 0x6f).
     /// Programme channel_id is the decimal DVB service ID.
