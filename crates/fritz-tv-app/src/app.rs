@@ -362,9 +362,17 @@ impl cosmic::Application for TvApp {
                 }
                 match result {
                     Ok(host) => {
-                        self.status = format!(
-                            "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then open Settings here and import the exported M3U playlist."
-                        );
+                        let discovered_address = host.rsplit_once('(')
+                            .map(|(_, address)| address.trim_end_matches(')').trim().to_owned())
+                            .unwrap_or_else(|| host.clone());
+                        match crate::fritzbox::validate_manual_address(&discovered_address) {
+                            Ok(address) => {
+                                self.fritzbox_address = address.clone();
+                                let _ = save_fritzbox_address(&address);
+                                self.status = format!("Found FRITZ!Box at {address}. Its address is filled in below; use “Import channels + logos from FRITZ!Box” to load the channel lists.");
+                            }
+                            Err(_) => self.status = format!("Found {host}, but could not extract a usable LAN address. Enter it manually below."),
+                        }
                     }
                     Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
                 }
@@ -1015,7 +1023,7 @@ impl TvApp {
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
-        widget::column::with_capacity(9)
+        widget::column::with_capacity(15)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically, or enter its address manually. Import the exported M3U channel list to add channels."))
@@ -1052,7 +1060,7 @@ impl TvApp {
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
             .push(widget::text::title3("Channel artwork"))
-            .push(widget::text::body("Channel logos are read from tvg-logo / logo metadata in imported M3U playlists, downloaded and cached locally, then reused in the channel list, guide and on-screen programme information. FRITZ!Box firmware has no documented public channel-logo API, so no undocumented endpoint is assumed."))
+            .push(widget::text::body("Channel logos are read from tvg-logo / logo metadata in imported M3U playlists, downloaded and cached locally, then reused in the channel list, guide and on-screen programme information. FRITZ!Box does not document a separate public logo API. Logos are imported only when the channel list supplies tvg-logo / logo URLs."))
             .push(status_row(&self.status))
             .spacing(16)
             .height(Length::Fill)
