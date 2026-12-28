@@ -173,9 +173,78 @@ fn decode_datetime(data: &[u8]) -> Option<i64> {
     if t[0] > 23 || t[1] > 59 || t[2] > 59 { return None; }
     Some((mjd - 40587) * 86400 + i64::from(t[0]) * 3600 + i64::from(t[1]) * 60 + i64::from(t[2]))
 }
+/// Decode DVB SI text fields according to ETSI EN 300 468.
 fn decode_text(data: &[u8]) -> String {
-    let data = if data.first().is_some_and(|b| (1..=11).contains(b)) { &data[1..] } else { data };
-    String::from_utf8_lossy(data).trim().to_owned()
+    if data.is_empty() { return String::new(); }
+    match data[0] {
+        0x15 => String::from_utf8_lossy(&data[1..]).trim().to_owned(),
+        0x11 => {
+            let units = data[1..].chunks_exact(2)
+                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>();
+            String::from_utf16_lossy(&units).trim().to_owned()
+        }
+        0x01..=0x0b => {
+            let iso = match data[0] {
+                0x01 => 5, 0x02 => 6, 0x03 => 7, 0x04 => 8, 0x05 => 9,
+                0x06 => 10, 0x07 => 11, 0x09 => 13, 0x0a => 14,
+                0x0b => 15, _ => 0,
+            };
+            if iso == 0 { return decode_iso6937(&data[1..]).trim().to_owned(); }
+            let label = format!("iso-8859-{iso}");
+            let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+                .unwrap_or(encoding_rs::WINDOWS_1252);
+            encoding.decode_without_bom_handling(&data[1..]).0.trim().to_owned()
+        }
+        0x10 if data.len() >= 3 && data[1] == 0x00 => {
+            let label = format!("iso-8859-{}", data[2]);
+            let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
+                .unwrap_or(encoding_rs::WINDOWS_1252);
+            encoding.decode_without_bom_handling(&data[3..]).0.trim().to_owned()
+        }
+        _ => decode_iso6937(data).trim().to_owned(),
+    }
+}
+
+/// DVB's default ISO-6937 repertoire uses accent-prefix sequences.
+fn decode_iso6937(data: &[u8]) -> String {
+    let mut output = String::new();
+    let mut index = 0;
+    while index < data.len() {
+        let byte = data[index];
+        if byte == 0x8a {
+            output.push('\n');
+            index += 1;
+            continue;
+        }
+        if byte == 0x86 || byte == 0x87 || byte < 0x20 || (0x80..=0x9f).contains(&byte) {
+            index += 1;
+            continue;
+        }
+        let combining = match byte {
+            0xc1 => Some('\u{0300}'), 0xc2 => Some('\u{0301}'),
+            0xc3 => Some('\u{0302}'), 0xc4 => Some('\u{0303}'),
+            0xc5 => Some('\u{0304}'), 0xc6 => Some('\u{0306}'),
+            0xc7 => Some('\u{0307}'), 0xc8 => Some('\u{0308}'),
+            0xca => Some('\u{030a}'), 0xcb => Some('\u{0327}'),
+            0xcd => Some('\u{030b}'), 0xce => Some('\u{0328}'),
+            0xcf => Some('\u{030c}'), _ => None,
+        };
+        if let Some(mark) = combining {
+            index += 1;
+            if let Some(&base) = data.get(index) {
+                let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&[base]);
+                output.push_str(&decoded);
+                output.push(mark);
+                index += 1;
+            }
+            continue;
+        }
+        let (decoded, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&[byte]);
+        output.push_str(&decoded);
+        index += 1;
+    }
+    output
 }
 fn descriptors(data: &[u8]) -> Result<(String, Option<String>, Option<String>), EitError> {
     let mut pos = 0usize; let mut title = String::new(); let mut desc = None; let mut category = None;
@@ -220,6 +289,21 @@ mod tests {
         ];
         let services = DvbService::parse_sdt_section(&section).unwrap();
         assert_eq!(services, vec![DvbService { service_id: 42, name: "News HD".into() }]);
+    }
+
+    #[test]
+    fn decodes_default_dvb_iso6937_accented_text() {
+        assert_eq!(decode_text(&[b'C', 0xc2, b'e', b'f', b'e']), "Ce\u{0301}fe");
+    }
+
+    #[test]
+    fn decodes_dvb_utf8_selector() {
+        assert_eq!(decode_text(&[0x15, 0x43, 0x61, 0x66, 0xc3, 0xa9]), "Café");
+    }
+
+    #[test]
+    fn decodes_dvb_iso_8859_9_selector() {
+        assert_eq!(decode_text(&[0x05, 0x49, 0x73, 0x74, 0x61, 0x6e, 0x62, 0x75, 0x6c]), "Istanbul");
     }
 
     #[test]
