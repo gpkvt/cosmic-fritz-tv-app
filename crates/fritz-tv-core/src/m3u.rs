@@ -90,7 +90,8 @@ impl Playlist {
 
             let group = attrs.get("group-title").cloned().or(ext_group);
             let kind = classify(&attrs, group.as_deref(), &url);
-            let logo = attrs.get("tvg-logo").and_then(|v| Url::parse(v).ok());
+            let logo = attrs.get("tvg-logo").or_else(|| attrs.get("logo")).or_else(|| attrs.get("tvg-logo-url"))
+                .and_then(|value| Url::parse(value).ok().or_else(|| base.and_then(|base| base.join(value).ok())));
             let tvg_id = attrs.get("tvg-id").cloned();
 
             channels.push(Channel {
