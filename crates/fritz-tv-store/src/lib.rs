@@ -199,7 +199,7 @@ impl Store {
             "INSERT INTO reminders(programme_id, channel_id, notify_at, enabled)
              VALUES (?1, ?2, ?3, 1)
              ON CONFLICT(programme_id) DO UPDATE SET
-               channel_id=excluded.channel_id, notify_at=excluded.notify_at, enabled=1",
+               channel_id=excluded.channel_id, notify_at=excluded.notify_at, enabled=1, notified_at=NULL",
             params![programme_id, channel_id, notify_at],
         )?;
         Ok(())
@@ -286,6 +286,8 @@ mod tests {
         assert_eq!(store.due_reminders(300).unwrap().len(), 1);
         store.mark_reminder_notified("reminder-1", 300).unwrap();
         assert_eq!(store.due_reminders(900).unwrap().len(), 0);
+        store.set_reminder("reminder-1", "news", 600).unwrap();
+        assert_eq!(store.due_reminders(600).unwrap().len(), 1);
     }
 
     #[test]
