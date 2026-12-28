@@ -24,7 +24,7 @@ help:
 		'make fmt             Format Rust sources' \
 		'make fmt-check       Verify Rust formatting' \
 		'make clippy          Run Clippy on the workspace' \
-		'make install         Install binary, desktop entry and icon to PREFIX' \
+		'make install         Build, install, then restart the application' \
 		'make uninstall       Remove installed application files' \
 		'make deps            Install native build dependencies with APT' \
 		'make clean           Remove Cargo build artifacts'
@@ -67,6 +67,8 @@ install:
 	install -Dm755 target/release/$(BIN_NAME) "$(BINDIR)/$(BIN_NAME)"
 	install -Dm644 $(DESKTOP_FILE) "$(DATADIR)/applications/$(APP_ID).desktop"
 	install -Dm644 $(ICON_FILE) "$(DATADIR)/icons/hicolor/scalable/apps/$(APP_ID).svg"
+	@pkill -x "$(BIN_NAME)" 2>/dev/null || true
+	@nohup "$(BINDIR)/$(BIN_NAME)" >/dev/null 2>&1 </dev/null &
 
 uninstall:
 	rm -f "$(BINDIR)/$(BIN_NAME)"
