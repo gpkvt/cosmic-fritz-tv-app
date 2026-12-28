@@ -2122,6 +2122,25 @@ mod channel_variant_tests {
 }
 
 #[cfg(test)]
+mod epg_matching_tests {
+    use super::{programme_matches_channel, ChannelEntry, Programme};
+
+    #[test]
+    fn matches_epg_entries_after_hd_sd_suffix_normalization() {
+        let channel = ChannelEntry {
+            name: "NPO 1".into(), detail: "TV".into(), url: "rtsp://example/hd".into(),
+            logo: None, tvg_id: None, hd_url: Some("rtsp://example/hd".into()),
+            sd_url: Some("rtsp://example/sd".into()),
+        };
+        let programme = Programme {
+            id: "1".into(), channel_id: "NPO 1 HD".into(), title: "News".into(),
+            subtitle: None, description: None, category: None, start: 1, end: 2,
+        };
+        assert!(programme_matches_channel(&programme, &channel));
+    }
+}
+
+#[cfg(test)]
 mod satip_transport_tests {
     use super::negotiated_server_ports;
 
