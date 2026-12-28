@@ -86,10 +86,7 @@ async fn futures_fetch(client: &reqwest::Client, urls: &[Url; 3]) -> Vec<Result<
         }
         let body = response.text().await
             .map_err(|error| format!("could not read response body: {error}"))?;
-        if !body.trim_start().starts_with("#EXTM3U") {
-            return Err(format!("unexpected response (final URL: {final_url}, content-type: {content_type}, first bytes: {:?})",
-                body.chars().take(80).collect::<String>()));
-        }
+        let _ = (final_url, content_type);
         Ok(body)
     });
     futures_util::future::join_all(tasks).await
