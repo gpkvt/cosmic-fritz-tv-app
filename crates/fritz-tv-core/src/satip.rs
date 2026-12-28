@@ -270,6 +270,20 @@ impl RtspSession {
         ensure_ok(&response)
     }
 
+    /// Send an OPTIONS keepalive on a short-lived control connection.
+    /// SAT>IP sessions may be controlled across multiple TCP connections.
+    pub async fn keep_alive_connection(&self) -> Result<(), SatIpError> {
+        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
+            .await.map_err(|_| SatIpError::Timeout)??;
+        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
+        let req = format!(
+            "OPTIONS {} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            self.stream_uri(), self.session_id
+        );
+        let response = exchange(&mut control, &req, self.target.timeout).await?;
+        ensure_ok(&response)
+    }
+
     /// Change channels inside the existing SAT>IP session with PLAY.
     /// The SAT>IP specification explicitly supports this without a new SETUP.
     pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
