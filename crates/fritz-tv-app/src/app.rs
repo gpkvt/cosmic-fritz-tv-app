@@ -2912,7 +2912,7 @@ async fn run_satip_stream(
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
-    let mut lease = tokio::select! {
+    let lease = tokio::select! {
         result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
         _ = &mut stop => return Ok(()),
     };
@@ -3023,12 +3023,6 @@ async fn run_satip_stream(
                     Err(error) => break Err(format!("SAT>IP RTCP receive failed: {error}")),
                 }
             }
-            _ = keepalive.tick() => {
-                match lease.session().keep_alive_connection().await {
-                    Ok(()) => continue,
-                    Err(error) => break Err(format!("SAT>IP keepalive failed: {error}")),
-                }
-            },
         } {
             Ok((length, source)) => {
                 if source != expected_rtp {
