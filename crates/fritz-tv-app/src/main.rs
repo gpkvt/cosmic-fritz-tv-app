@@ -1,4 +1,5 @@
 mod app;
+mod fritzbox;
 
 fn main() -> cosmic::iced::Result {
     let settings = cosmic::app::Settings::default().size_limits(
