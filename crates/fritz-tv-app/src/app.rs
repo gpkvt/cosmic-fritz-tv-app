@@ -50,7 +50,9 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     FrameTick,
+    VideoImagePrepared(u64, Option<VideoImageHandle>),
     VideoImageAllocated(u64, Option<VideoImageAllocation>),
+    TeletextImagePrepared(u64, Option<VideoImageHandle>),
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
     ToggleProgrammeInfo,
@@ -380,6 +382,26 @@ impl cosmic::Application for TvApp {
                 // or changes channel. Only the automatic channel-change overlay
                 // uses a timeout.
                 self.programme_info_until = None;
+            }
+            Message::VideoImagePrepared(sequence, handle) => {
+                if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
+                    if let Some(handle) = handle {
+                        return iced_runtime::image::allocate(handle).map(move |result| {
+                            cosmic::Action::App(Message::VideoImageAllocated(sequence, result.ok()))
+                        });
+                    }
+                    self.pending_video_frame = None;
+                }
+            }
+            Message::TeletextImagePrepared(sequence, handle) => {
+                if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
+                    if let Some(handle) = handle {
+                        return iced_runtime::image::allocate(handle).map(move |result| {
+                            cosmic::Action::App(Message::TeletextImageAllocated(sequence, result.ok()))
+                        });
+                    }
+                    self.pending_teletext_frame = None;
+                }
             }
             Message::VideoImageAllocated(sequence, allocation) => {
                 if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
@@ -967,30 +989,37 @@ impl cosmic::Application for TvApp {
                     } else if let Some(frame) = player.latest_frame() {
                         let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new && self.pending_video_frame.is_none() {
-                            if let Some(handle) = video_image_handle(&frame) {
-                                let first_frame = self.video_image.is_none();
-                                self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
-                                let sequence = self.video_upload_generation;
-                                self.pending_video_frame = Some(frame);
-                                frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
-                                    cosmic::Action::App(Message::VideoImageAllocated(sequence, result.ok()))
-                                }));
-                                self.last_video_frame_at = Some(Instant::now());
-                                if first_frame { self.status = "Live video received and decoded.".into(); }
-                            }
+                            let first_frame = self.video_image.is_none();
+                            self.video_upload_generation = self.video_upload_generation.wrapping_add(1);
+                            let sequence = self.video_upload_generation;
+                            self.pending_video_frame = Some(frame.clone());
+                            // Pixel-aspect correction and resampling are CPU-heavy.
+                            // Run them away from the UI thread so frame delivery
+                            // cannot block input, layout or presentation.
+                            frame_tasks.push(Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                        .await.ok().flatten()
+                                },
+                                move |handle| cosmic::Action::App(Message::VideoImagePrepared(sequence, handle)),
+                            ));
+                            self.last_video_frame_at = Some(Instant::now());
+                            if first_frame { self.status = "Live video received and decoded.".into(); }
                         }
                     }
                     if let Some(frame) = player.latest_teletext_frame() {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
                         if is_new && self.pending_teletext_frame.is_none() {
-                            if let Some(handle) = video_image_handle(&frame) {
-                                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
-                                let sequence = self.teletext_upload_generation;
-                                self.pending_teletext_frame = Some(frame);
-                                frame_tasks.push(iced_runtime::image::allocate(handle).map(move |result| {
-                                    cosmic::Action::App(Message::TeletextImageAllocated(sequence, result.ok()))
-                                }));
-                            }
+                            self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                            let sequence = self.teletext_upload_generation;
+                            self.pending_teletext_frame = Some(frame.clone());
+                            frame_tasks.push(Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                        .await.ok().flatten()
+                                },
+                                move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
+                            ));
                         }
                     }
                 }
