@@ -1886,12 +1886,26 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
     let channels = store.load_channels().map_err(|e| e.to_string())?;
     let xml_names: HashMap<String, String> = guide.channels.iter()
         .map(|channel| (channel.id.clone(), channel.display_name.clone())).collect();
+    // Display names commonly differ only by provider HD/SD suffixes or
+    // punctuation. Resolve those to the canonical imported channel name,
+    // but only when the normalized name is unambiguous.
+    let mut channels_by_name: HashMap<String, Vec<String>> = HashMap::new();
+    for channel in &channels {
+        channels_by_name.entry(normalize_epg_channel_name(&channel.name))
+            .or_default().push(channel.name.clone());
+    }
     for programme in &mut guide.programmes {
         let display_name = xml_names.get(&programme.channel_id).map(String::as_str).unwrap_or("");
-        if let Some(channel) = channels.iter().find(|channel| {
-            channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())
-                || (!display_name.is_empty() && channel.name.eq_ignore_ascii_case(display_name))
-        }) { programme.channel_id = channel.name.clone(); }
+        let by_tvg_id = channels.iter().find(|channel|
+            channel.tvg_id.as_deref() == Some(programme.channel_id.as_str()));
+        let by_display_name = if display_name.is_empty() { None } else {
+            channels_by_name.get(&normalize_epg_channel_name(display_name))
+                .filter(|matches| matches.len() == 1)
+                .and_then(|matches| channels.iter().find(|channel| channel.name == matches[0]))
+        };
+        if let Some(channel) = by_tvg_id.or(by_display_name) {
+            programme.channel_id = channel.name.clone();
+        }
         store.upsert_programme(programme).map_err(|e| e.to_string())?;
     }
     Ok(store.load_programmes().map_err(|e| e.to_string())?)
