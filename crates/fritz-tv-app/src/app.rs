@@ -1350,18 +1350,27 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
+    let trimmed = name.trim_end();
+    let lower = trimmed.to_ascii_lowercase();
+    for suffix in ["uhd", "fhd", "1080p", "720p", "4k", "hd", "sd", "576p", "480p"] {
+        if lower.ends_with(suffix) {
+            let prefix = &trimmed[..trimmed.len() - suffix.len()];
+            if prefix.chars().last().is_some_and(|ch| !ch.is_ascii_alphanumeric()) {
+                return Some((prefix.trim_end_matches(|ch: char| !ch.is_ascii_alphanumeric()), matches!(suffix, "uhd" | "fhd" | "1080p" | "720p" | "4k" | "hd")));
+            }
+        }
+    }
+    None
+}
+
 fn variant_identity(name: &str) -> Option<(String, bool)> {
-    let words: Vec<String> = name.split(|ch: char| !ch.is_ascii_alphanumeric())
+    let (base, is_hd) = channel_variant_suffix(name)?;
+    let identity = base.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(|word| word.to_ascii_lowercase())
-        .collect();
-    let last = words.last()?.as_str();
-    let is_hd = matches!(last, "hd" | "uhd" | "fhd" | "4k" | "1080p" | "720p");
-    let is_sd = matches!(last, "sd" | "576p" | "480p");
-    if !is_hd && !is_sd { return None; }
-    let identity = words[..words.len() - 1].join(" ");
-    if identity.is_empty() { return None; }
-    Some((identity, is_hd))
+        .collect::<Vec<_>>().join(" ");
+    (!identity.is_empty()).then_some((identity, is_hd))
 }
 
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
@@ -1388,9 +1397,9 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         });
         if let Some(other_index) = counterpart {
             let (hd, sd) = if is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
-            let canonical_name = hd.0.split_whitespace()
-                .take_while(|word| !matches!(word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()).to_ascii_lowercase().as_str(), "hd" | "uhd" | "fhd" | "4k" | "1080p" | "720p"))
-                .collect::<Vec<_>>().join(" ");
+            let canonical_name = channel_variant_suffix(&hd.0)
+                .map(|(base, _)| base.to_owned())
+                .unwrap_or_else(|| hd.0.clone());
             grouped.push((
                 canonical_name,
                 hd.1.clone(),
@@ -1926,6 +1935,24 @@ fn log_satip_packet_diagnostics(
 }
 
 
+
+#[cfg(test)]
+mod channel_variant_tests {
+    use super::{channel_variant_suffix, variant_identity};
+
+    #[test]
+    fn identifies_hd_and_sd_suffixes_without_changing_channel_identity() {
+        assert_eq!(variant_identity("BBC One HD"), Some(("bbc one".into(), true)));
+        assert_eq!(variant_identity("BBC One SD"), Some(("bbc one".into(), false)));
+        assert_eq!(channel_variant_suffix("NPO 1-HD").map(|(name, hd)| (name, hd)), Some(("NPO 1", true)));
+    }
+
+    #[test]
+    fn does_not_classify_channels_without_explicit_quality_suffix() {
+        assert_eq!(variant_identity("BBC One"), None);
+        assert_eq!(variant_identity("Radio HD Hits"), None);
+    }
+}
 
 #[cfg(test)]
 mod satip_transport_tests {
