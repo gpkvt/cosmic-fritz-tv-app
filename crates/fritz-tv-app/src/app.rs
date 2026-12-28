@@ -1004,8 +1004,8 @@ impl cosmic::Application for TvApp {
                     }
                 }
                 if self.status != previous_status { self.record_status(); }
-                // Serialize large GPU uploads and keep the last ready frame
-                // visible until its replacement has finished uploading.
+                // Teletext still uses Iced image allocations; live TV video is
+                // uploaded directly into its persistent WGPU texture.
                 return Task::batch(frame_tasks);
             }
         }
@@ -1853,7 +1853,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
