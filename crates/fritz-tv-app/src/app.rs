@@ -130,13 +130,14 @@ impl cosmic::Application for TvApp {
             .width(196);
 
         let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let toolbar = widget::row::with_capacity(2)
+        let toolbar = widget::row::with_capacity(3)
             .push(widget::text::title2(match self.page {
                 Page::Tv => "Live TV",
                 Page::Radio => "Radio",
                 Page::Guide => "Programme guide",
                 Page::Recordings => "Recordings",
             }))
+            .push(cosmic::iced::widget::Space::with_width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
             )))
