@@ -179,7 +179,13 @@ impl Player {
             &[gst::MessageType::Error],
         )?;
         match message.view() {
-            gst::MessageView::Error(error) => Some(error.error().to_string()),
+            gst::MessageView::Error(error) => {
+                let message = error.error().to_string();
+                match error.debug() {
+                    Some(debug) if !debug.is_empty() => Some(format!("{message} ({debug})")),
+                    _ => Some(message),
+                }
+            },
             _ => None,
         }
     }
