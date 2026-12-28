@@ -48,6 +48,7 @@ pub struct Player {
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     diagnostics: Arc<Mutex<Vec<String>>>,
 }
 
@@ -76,6 +77,7 @@ impl Player {
         gst::init()?;
 
         let latest_frame = Arc::new(Mutex::new(None));
+        let latest_teletext_frame = Arc::new(Mutex::new(None));
         let sequence = Arc::new(AtomicU64::new(0));
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
@@ -89,6 +91,7 @@ impl Player {
             ts_pipeline: None,
             ts_appsrc: None,
             latest_frame,
+            latest_teletext_frame,
             diagnostics: Arc::new(Mutex::new(Vec::new())),
         })
     }
@@ -109,6 +112,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
 
         // Route dynamic transport-stream pads by media type. Unconstrained
@@ -133,6 +137,13 @@ impl Player {
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
         let volume = gst::ElementFactory::make("volume").name("radio_volume").build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
+        let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
+        let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
+        let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+            .max_buffers(1).drop(true).sync(false).build();
+        teletext_decoder.set_property("page", 100i32);
+        teletext_decoder.set_property("subpage", -1i32);
 
         appsrc.set_property("is-live", true);
         appsrc.set_property("format", gst::Format::Time);
@@ -143,10 +154,12 @@ impl Player {
             .field("format", "RGBA").build());
 
         let video_sink_element: gst::Element = video_sink.clone().upcast();
+        let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add_many(&[
             &appsrc, &demux, &video_queue, &video_decode, &deinterlace,
             &video_convert, &video_caps, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
+            &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
         appsrc.link(&demux)?;
@@ -158,11 +171,14 @@ impl Player {
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
         volume.link(&audio_sink)?;
+        teletext_queue.link(&teletext_decoder)?;
 
         let video_queue_sink = video_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
         let audio_queue_sink = audio_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
+        let teletext_queue_sink = teletext_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
         let pad_diagnostics = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -171,6 +187,8 @@ impl Player {
                 Some(("video", &video_queue_sink))
             } else if media.starts_with("audio/") {
                 Some(("audio", &audio_queue_sink))
+            } else if media.starts_with("application/x-teletext") {
+                Some(("teletext", &teletext_queue_sink))
             } else {
                 None
             };
@@ -216,7 +234,23 @@ impl Player {
             }
         });
 
+        let teletext_target = teletext_sink.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("teletext appsink has no sink pad".into()))?;
+        let teletext_diagnostics = self.diagnostics.clone();
+        teletext_decoder.connect_pad_added(move |_decoder, src_pad| {
+            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
+            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
+                let result = if !teletext_target.is_linked() {
+                    format!("{:?}", src_pad.link(&teletext_target))
+                } else { "already linked".to_owned() };
+                if let Ok(mut entries) = teletext_diagnostics.lock() {
+                    entries.push(format!("DVB Teletext video output ({caps}): {result}"));
+                }
+            }
+        });
+
         configure_video_sink(&video_sink, self.latest_frame.clone(), Arc::new(AtomicU64::new(0)));
+        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)));
         pipeline.set_state(gst::State::Playing)?;
         let appsrc = appsrc.downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
@@ -251,6 +285,22 @@ impl Player {
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         self.latest_frame.lock().ok()?.clone()
+    }
+
+    pub fn latest_teletext_frame(&self) -> Option<VideoFrame> {
+        self.latest_teletext_frame.lock().ok()?.clone()
+    }
+
+    pub fn set_teletext_page(&self, page: u16) {
+        if let Some(decoder) = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("teletext_decoder")) {
+            decoder.set_property("page", page as i32);
+        }
+    }
+
+    pub fn set_teletext_subpage(&self, subpage: i32) {
+        if let Some(decoder) = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("teletext_decoder")) {
+            decoder.set_property("subpage", subpage);
+        }
     }
 
     pub fn take_diagnostics(&self) -> Vec<String> {
