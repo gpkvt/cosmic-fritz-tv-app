@@ -95,7 +95,9 @@ impl cosmic::Application for TvApp {
             satip_error: Arc::new(Mutex::new(None)),
             status,
         };
-        let title_task = app.set_window_title("COSMIC FRITZ! TV");
+        let title_task = app.core.main_window_id()
+            .map(|id| app.set_window_title("COSMIC FRITZ! TV".to_owned(), id))
+            .unwrap_or_else(Task::none);
         let library_task = cosmic::task::future(async {
             Message::LibraryLoaded(load_saved_channels().await)
         });
