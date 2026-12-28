@@ -151,6 +151,11 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                 };
                 for channel in &mut playlist.channels {
                     channel.kind = kind;
+                    match name {
+                        "tvhd.m3u" => { channel.attributes.insert("cosmic-fritz-tv-quality".into(), "hd".into()); }
+                        "tvsd.m3u" => { channel.attributes.insert("cosmic-fritz-tv-quality".into(), "sd".into()); }
+                        _ => {}
+                    }
                 }
                 successes.push(format!("{name} ({} channels)", playlist.channels.len()));
                 combined.channels.append(&mut playlist.channels);
