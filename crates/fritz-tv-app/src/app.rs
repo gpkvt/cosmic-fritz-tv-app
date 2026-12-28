@@ -1364,12 +1364,16 @@ fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
     None
 }
 
-fn variant_identity(name: &str) -> Option<(String, bool)> {
-    let (base, is_hd) = channel_variant_suffix(name)?;
-    let identity = base.split(|ch: char| !ch.is_ascii_alphanumeric())
+fn normalized_channel_identity(name: &str) -> String {
+    name.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(|word| word.to_ascii_lowercase())
-        .collect::<Vec<_>>().join(" ");
+        .collect::<Vec<_>>().join(" ")
+}
+
+fn variant_identity(name: &str) -> Option<(String, bool)> {
+    let (base, is_hd) = channel_variant_suffix(name)?;
+    let identity = normalized_channel_identity(base);
     (!identity.is_empty()).then_some((identity, is_hd))
 }
 
@@ -1385,18 +1389,28 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
     let mut grouped = Vec::with_capacity(raw.len());
     for index in 0..raw.len() {
         if consumed[index] { continue; }
-        let Some((identity, is_hd)) = variant_identity(&raw[index].0) else {
-            grouped.push(raw[index].clone());
-            consumed[index] = true;
-            continue;
-        };
+        let current_variant = variant_identity(&raw[index].0);
+        let identity = current_variant.as_ref()
+            .map(|(identity, _)| identity.clone())
+            .unwrap_or_else(|| normalized_channel_identity(&raw[index].0));
         let counterpart = (index + 1..raw.len()).find(|other| {
             if consumed[*other] { return false; }
-            variant_identity(&raw[*other].0)
-                .is_some_and(|(other_identity, other_is_hd)| other_identity == identity && other_is_hd != is_hd)
+            match (current_variant.as_ref(), variant_identity(&raw[*other].0)) {
+                (Some((identity, is_hd)), Some((other_identity, other_is_hd))) =>
+                    identity == &other_identity && *is_hd != other_is_hd,
+                (Some((identity, _)), None) =>
+                    normalized_channel_identity(&raw[*other].0) == *identity,
+                (None, Some((other_identity, _))) =>
+                    identity == other_identity,
+                (None, None) => false,
+            }
         });
+
         if let Some(other_index) = counterpart {
-            let (hd, sd) = if is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
+            let other_variant = variant_identity(&raw[other_index].0);
+            let current_is_hd = current_variant.as_ref().map(|(_, is_hd)| *is_hd)
+                .unwrap_or_else(|| other_variant.as_ref().is_some_and(|(_, is_hd)| !*is_hd));
+            let (hd, sd) = if current_is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
             let canonical_name = channel_variant_suffix(&hd.0)
                 .map(|(base, _)| base.to_owned())
                 .unwrap_or_else(|| hd.0.clone());
