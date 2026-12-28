@@ -12,20 +12,21 @@ A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U
 - **Reminder persistence schema** and APIs.
 - **SAT>IP RTSP foundation** for DVB-C SETUP/PLAY/TEARDOWN and RTP reception.
 
-The current UI is an application shell: the preview is still a placeholder. Embedded video playback, DVB EIT/XMLTV ingestion, reminder notifications, multiview and tuner orchestration are not yet complete. The SAT>IP backend has not yet been verified against live RTP media.
+The current UI imports and persists generic playlists, restores the channel library on startup, and connects selected stream URLs to a GStreamer playbin pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. SAT>IP RTP sessions and the tuner pool are implemented as a separate backend, but are not yet connected to the GStreamer transport-stream pipeline. DVB EIT/XMLTV ingestion, reminder notifications and multiview remain future work.
 
 ## Workspace
 
 - `fritz-tv-core`: playlist, SAT>IP and EPG domain logic.
 - `fritz-tv-store`: SQLite channel, programme and reminder persistence.
-- `fritz-tv-app`: native libcosmic application and playlist import.
+- `fritz-tv-playback`: GStreamer URI playback, audio output and RGBA video-frame capture.
+- `fritz-tv-app`: native libcosmic application, playlist import and embedded video surface.
 
 ## Build dependencies
 
 Use the Pop!_OS/Ubuntu system repositories for native build dependencies:
 
 ```sh
-sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libsqlite3-dev
+sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libsqlite3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 ```
 
 The current upstream libcosmic revision declares Rust 1.93 or newer. Check `rustc --version`; if the distro package is older, do not install an unofficial toolchain over it. We will need to pin a compatible libcosmic revision or use a newer official distribution package.
