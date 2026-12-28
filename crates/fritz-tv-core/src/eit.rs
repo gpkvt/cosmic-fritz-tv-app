@@ -153,4 +153,16 @@ mod tests {
     fn rejects_non_eit_table() { assert_eq!(EitEvent::parse_section(&[0; 20]), Err(EitError::UnsupportedTable)); }
     #[test]
     fn decodes_bcd() { assert_eq!(decode_bcd(&[0x01,0x30,0x45]).unwrap(), vec![1,30,45]); }
+    #[test]
+    fn reassembles_eit_section_from_transport_packet() {
+        let section = [0x4e, 0xb0, 0x0f, 0, 1, 0xc1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0];
+        let mut packet = [0xff; 188];
+        packet[0] = 0x47; packet[1] = 0x40; packet[2] = 0x12; packet[3] = 0x10;
+        packet[4] = 0;
+        packet[5..5 + section.len()].copy_from_slice(&section);
+        let mut assembler = EitSectionAssembler::default();
+        let sections = assembler.push_ts_packet(&packet).unwrap();
+        assert_eq!(sections, vec![section.to_vec()]);
+        assert!(EitEvent::parse_section(&sections[0]).unwrap().is_empty());
+    }
 }
