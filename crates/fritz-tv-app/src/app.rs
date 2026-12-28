@@ -1350,15 +1350,68 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+fn variant_identity(name: &str) -> Option<(String, bool)> {
+    let words: Vec<String> = name.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_ascii_lowercase())
+        .collect();
+    let last = words.last()?.as_str();
+    let is_hd = matches!(last, "hd" | "uhd" | "fhd" | "4k" | "1080p" | "720p");
+    let is_sd = matches!(last, "sd" | "576p" | "480p");
+    if !is_hd && !is_sd { return None; }
+    let identity = words[..words.len() - 1].join(" ");
+    if identity.is_empty() { return None; }
+    Some((identity, is_hd))
+}
+
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
     let channels: Vec<_> = channels.collect();
     let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
-    channels.into_iter().zip(logos).map(|(channel, logo)| {
+    let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone())
-    }).collect()
-}
+        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None)
+    }).collect();
 
+    let mut consumed = vec![false; raw.len()];
+    let mut grouped = Vec::with_capacity(raw.len());
+    for index in 0..raw.len() {
+        if consumed[index] { continue; }
+        let Some((identity, is_hd)) = variant_identity(&raw[index].0) else {
+            grouped.push(raw[index].clone());
+            consumed[index] = true;
+            continue;
+        };
+        let counterpart = (index + 1..raw.len()).find(|other| {
+            if consumed[*other] { return false; }
+            variant_identity(&raw[*other].0)
+                .is_some_and(|(other_identity, other_is_hd)| other_identity == identity && other_is_hd != is_hd)
+        });
+        if let Some(other_index) = counterpart {
+            let (hd, sd) = if is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
+            let canonical_name = variant_identity(&hd.0).map(|(name, _)| {
+                name.split_whitespace().map(|word| {
+                    let mut chars = word.chars();
+                    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+                }).collect::<Vec<_>>().join(" ")
+            }).unwrap_or_else(|| hd.0.clone());
+            grouped.push((
+                canonical_name,
+                hd.1.clone(),
+                hd.2.clone(),
+                hd.3.clone().or_else(|| sd.3.clone()),
+                hd.4.clone().or_else(|| sd.4.clone()),
+                Some(hd.2.clone()),
+                Some(sd.2.clone()),
+            ));
+            consumed[index] = true;
+            consumed[other_index] = true;
+        } else {
+            grouped.push(raw[index].clone());
+            consumed[index] = true;
+        }
+    }
+    grouped
+}
 
 
 fn clear_saved_channel_imports() -> Result<(), String> {
