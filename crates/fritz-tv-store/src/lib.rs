@@ -74,6 +74,7 @@ impl Store {
                  channel_id TEXT NOT NULL,
                  notify_at INTEGER NOT NULL,
                  enabled INTEGER NOT NULL DEFAULT 1,
+                 notified_at INTEGER,
                  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                  UNIQUE(programme_id)
              );
@@ -92,6 +93,13 @@ impl Store {
             self.connection.execute(
                 "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'", []
             )?;
+        }
+        let has_notified: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('reminders') WHERE name='notified_at'",
+            [], |row| row.get(0)
+        )?;
+        if has_notified == 0 {
+            self.connection.execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
         Ok(())
     }
@@ -197,6 +205,36 @@ impl Store {
         Ok(())
     }
 
+    /// Return all imported programmes in chronological order.
+    pub fn load_programmes(&self) -> Result<Vec<Programme>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at FROM programmes ORDER BY starts_at"
+        )?;
+        let rows = statement.query_map([], programme_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    /// Return enabled reminders whose notification time has arrived.
+    pub fn due_reminders(&self, now: i64) -> Result<Vec<Programme>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT p.id, p.channel_id, p.title, p.subtitle, p.description, p.category, p.starts_at, p.ends_at FROM reminders r JOIN programmes p ON p.id=r.programme_id WHERE r.enabled=1 AND r.notified_at IS NULL AND r.notify_at<=?1 ORDER BY r.notify_at"
+        )?;
+        let rows = statement.query_map([now], programme_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    /// Mark a one-shot reminder as delivered.
+    pub fn mark_reminder_notified(&self, programme_id: &str, now: i64) -> Result<(), StoreError> {
+        self.connection.execute("UPDATE reminders SET notified_at=?2, enabled=0 WHERE programme_id=?1", params![programme_id, now])?;
+        Ok(())
+    }
+
+    pub fn has_reminder(&self, programme_id: &str) -> Result<bool, StoreError> {
+        self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reminders WHERE programme_id=?1 AND enabled=1 AND notified_at IS NULL)",
+            [programme_id], |row| row.get(0)
+        ).map_err(StoreError::from)
+    }
     pub fn remove_reminder(&self, programme_id: &str) -> Result<(), StoreError> {
         self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [programme_id])?;
         Ok(())
