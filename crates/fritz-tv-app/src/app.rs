@@ -600,6 +600,9 @@ impl cosmic::Application for TvApp {
                     }
                     if let Some(task) = self.satip_task.take() {
                         self.pending_channel = Some((self.page, index));
+                        self.selected_channel = Some(index);
+                        self.selected_channel_page = Some(self.page);
+                        self.last_video_frame_at = Some(Instant::now());
                         self.satip_stopping = true;
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         self.status = format!("Releasing tuner before opening {}…", channel.name);
@@ -897,7 +900,7 @@ impl cosmic::Application for TvApp {
                         }
                     }
                 }
-                let auto_switch = self.selected_channel.and_then(|index| {
+                let auto_switch = if self.satip_stopping { None } else { self.selected_channel.and_then(|index| {
                     let channel = self.tv_channels.get(index)?;
                     if self.selected_channel_page != Some(Page::Tv) || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
@@ -916,7 +919,7 @@ impl cosmic::Application for TvApp {
                         } else { self.signal_good_since = None; }
                     }
                     None
-                });
+                }) };
                 if let Some((index, use_hd)) = auto_switch {
                     self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
                     return self.update(Message::SelectChannelVariant(index, use_hd, true));
@@ -925,6 +928,7 @@ impl cosmic::Application for TvApp {
                 // packet loss. Restart the SAT>IP session once signal is healthy
                 // again and decoded frames have been absent for several seconds.
                 let recovery_channel = self.selected_channel.filter(|index| {
+                    if self.satip_stopping { return false; }
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
                     let Some(channel) = self.tv_channels.get(*index) else { return false; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
