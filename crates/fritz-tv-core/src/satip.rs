@@ -277,7 +277,7 @@ impl RtspSession {
             .await.map_err(|_| SatIpError::Timeout)??;
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
-            "OPTIONS {} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            "OPTIONS {} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
             self.stream_uri(), self.session_id
         );
         let response = exchange(&mut control, &req, self.target.timeout).await?;
