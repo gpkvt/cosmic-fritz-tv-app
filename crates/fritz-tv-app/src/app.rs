@@ -1070,7 +1070,7 @@ impl TvApp {
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
-        widget::column::with_capacity(15)
+        widget::column::with_capacity(20)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
