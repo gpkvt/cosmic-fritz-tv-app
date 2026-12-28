@@ -101,7 +101,6 @@ impl Player {
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
 
         let sequence = Arc::new(AtomicU64::new(0));
-        let appsink = make_video_sink(self.latest_frame.clone(), sequence);
         let description = concat!(
             "appsrc name=ts_source is-live=true format=time block=true ",
             "caps=\"video/mpegts,systemstream=(boolean)true,packetsize=(int)188\" ! ",
@@ -114,13 +113,15 @@ impl Player {
             .map_err(|error| PlaybackError::Pipeline(error.to_string()))?;
         let pipeline = element.downcast::<gst::Pipeline>()
             .map_err(|_| PlaybackError::Pipeline("transport-stream description did not create a pipeline".into()))?;
+        let video_sink = pipeline.by_name("video_sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video_sink element is missing".into()))?
+            .downcast::<gst_app::AppSink>()
+            .map_err(|_| PlaybackError::Pipeline("video_sink is not an appsink".into()))?;
+        configure_video_sink(&video_sink, self.latest_frame.clone(), sequence);
         let appsrc = pipeline.by_name("ts_source")
             .ok_or_else(|| PlaybackError::Pipeline("appsrc element is missing".into()))?
             .downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
-        // The parse-launch description owns its video sink. Replace it with the
-        // same bounded sink used by ordinary URI playback.
-        let _ = appsink;
         pipeline.set_state(gst::State::Playing)?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
@@ -190,9 +191,18 @@ fn make_video_sink(
     sequence: Arc<AtomicU64>,
 ) -> gst_app::AppSink {
     let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
+    let appsink = gst_app::AppSink::builder().caps(&caps).build();
+    configure_video_sink(&appsink, latest_frame, sequence);
+    appsink
+}
+
+fn configure_video_sink(
+    appsink: &gst_app::AppSink,
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    sequence: Arc<AtomicU64>,
+) {
     let frame_target = latest_frame;
     let frame_sequence = sequence;
-    let appsink = gst_app::AppSink::builder().caps(&caps).build();
     appsink.set_max_buffers(1);
     appsink.set_drop(true);
     appsink.set_callbacks(
@@ -226,5 +236,4 @@ fn make_video_sink(
             })
             .build(),
     );
-    appsink
 }
