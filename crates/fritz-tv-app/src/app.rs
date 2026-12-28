@@ -1922,6 +1922,39 @@ fn normalize_xmltv_declaration(text: &mut String) {
     text.replace_range(content_start..content_end, "UTF-8");
 }
 
+
+#[cfg(test)]
+mod xmltv_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_windows_1252_and_normalizes_declaration() {
+        let xml = b"<?xml version=\"1.0\" encoding=\"windows-1252\"?><tv><programme><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
+        let decoded = decode_xmltv_bytes(xml).unwrap();
+        assert!(decoded.contains("Café – Nieuws"));
+        assert!(decoded.contains("encoding=\"UTF-8\""));
+        assert!(roxmltree::Document::parse(&decoded).is_ok());
+    }
+
+    #[test]
+    fn decodes_utf16_with_bom() {
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><tv><programme><title>Grüße</title></programme></tv>";
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in xml.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let decoded = decode_xmltv_bytes(&bytes).unwrap();
+        assert!(decoded.contains("Grüße"));
+        assert!(roxmltree::Document::parse(&decoded).is_ok());
+    }
+
+    #[test]
+    fn decodes_utf8_bom() {
+        let xml = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv><programme><title>Nieuws</title></programme></tv>";
+        assert!(decode_xmltv_bytes(xml.as_bytes()).unwrap().contains("Nieuws"));
+    }
+}
+
 async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok(Vec::new()); }
