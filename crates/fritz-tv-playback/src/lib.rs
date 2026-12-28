@@ -137,8 +137,8 @@ impl Player {
         match message.view() {
             gst::MessageView::Tag(tag) => {
                 let tags = tag.tags();
-                let title = tags.get::<gst::tags::Title>().map(|value| value.get());
-                let artist = tags.get::<gst::tags::Artist>().map(|value| value.get());
+                let title = tags.get::<gst::tags::Title>().map(|value| value.get().to_owned());
+                let artist = tags.get::<gst::tags::Artist>().map(|value| value.get().to_owned());
                 if title.is_some() || artist.is_some() { Some((title, artist)) } else { None }
             }
             _ => None,
