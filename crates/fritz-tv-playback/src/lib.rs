@@ -16,6 +16,9 @@ pub struct VideoFrame {
     /// Negotiated decoded output frame rate (after deinterlacing).
     pub fps_n: u32,
     pub fps_d: u32,
+    /// Pixel aspect ratio from negotiated video caps (display width / stored width).
+    pub par_n: u32,
+    pub par_d: u32,
     pub pixels: Arc<Vec<u8>>,
 }
 
@@ -430,10 +433,13 @@ fn configure_video_sink(
                     pixels.extend_from_slice(&plane[start..end]);
                 }
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
+                let pixel_aspect = info.par();
                 if let Ok(mut latest) = frame_target.lock() {
                     *latest = Some(VideoFrame {
                         width, height, sequence: id,
                         fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
+                        par_n: pixel_aspect.numer().max(1) as u32,
+                        par_d: pixel_aspect.denom().max(1) as u32,
                         pixels: Arc::new(pixels),
                     });
                 }
