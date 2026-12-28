@@ -430,37 +430,34 @@ impl cosmic::Application for TvApp {
                 self.programme_info_until = None;
             }
             Message::ChannelStep(delta) => {
-                let page = self.selected_channel_page.unwrap_or(self.page);
-                let channels = match page {
-                    Page::Tv => &self.tv_channels,
-                    Page::Radio => &self.radio_channels,
-                    _ => {
-                        self.page = Page::Tv;
-                        &self.tv_channels
-                    }
-                };
-                if !channels.is_empty() {
+                let page = self.selected_channel_page.unwrap_or_else(|| {
+                    if self.page == Page::Radio { Page::Radio } else { Page::Tv }
+                });
+                self.page = page;
+                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
+                if channel_count > 0 {
                     let current = if self.selected_channel_page == Some(page) { self.selected_channel } else { None };
                     let next = current.map_or(0, |index| {
-                        (index as i32 + delta).rem_euclid(channels.len() as i32) as usize
+                        (index as i32 + delta).rem_euclid(channel_count as i32) as usize
                     });
                     return self.update(Message::SelectChannel(next));
                 }
             }
-            Message::ChannelFirst | Message::ChannelLast => {
-                let page = self.selected_channel_page.unwrap_or(self.page);
-                let channels = match page {
-                    Page::Tv => &self.tv_channels,
-                    Page::Radio => &self.radio_channels,
-                    _ => {
-                        self.page = Page::Tv;
-                        &self.tv_channels
-                    }
-                };
-                if !channels.is_empty() {
-                    let index = if matches!(message, Message::ChannelFirst) { 0 } else { channels.len() - 1 };
-                    return self.update(Message::SelectChannel(index));
-                }
+            Message::ChannelFirst => {
+                let page = self.selected_channel_page.unwrap_or_else(|| {
+                    if self.page == Page::Radio { Page::Radio } else { Page::Tv }
+                });
+                self.page = page;
+                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
+                if channel_count > 0 { return self.update(Message::SelectChannel(0)); }
+            }
+            Message::ChannelLast => {
+                let page = self.selected_channel_page.unwrap_or_else(|| {
+                    if self.page == Page::Radio { Page::Radio } else { Page::Tv }
+                });
+                self.page = page;
+                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
+                if channel_count > 0 { return self.update(Message::SelectChannel(channel_count - 1)); }
             }
             Message::TeletextImagePrepared(sequence, handle) => {
                 if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
