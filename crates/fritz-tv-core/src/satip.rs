@@ -113,6 +113,79 @@ pub enum SatIpError {
     Rejected(String),
 }
 
+/// SAT>IP tuner reception status decoded from an RTCP APP announcement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SatIpRtcpStatus {
+    pub version: String,
+    pub tuner_id: u32,
+    pub level: u8,
+    pub locked: bool,
+    pub quality: u8,
+    pub frequency: String,
+    pub bandwidth: String,
+    pub modulation_system: String,
+    pub modulation: String,
+    pub symbol_rate: String,
+    pub raw: String,
+}
+
+impl SatIpRtcpStatus {
+    /// Parse SES1 APP announcements from an RTCP compound datagram.
+    pub fn parse_compound(datagram: &[u8]) -> Result<Vec<Self>, SatIpError> {
+        let mut statuses = Vec::new();
+        let mut offset = 0usize;
+        while offset < datagram.len() {
+            if datagram.len() - offset < 4 {
+                return Err(SatIpError::Protocol("truncated RTCP header".into()));
+            }
+            let header = &datagram[offset..];
+            if header[0] >> 6 != 2 {
+                return Err(SatIpError::Protocol("unsupported RTCP version".into()));
+            }
+            let packet_len = (u16::from_be_bytes([header[2], header[3]]) as usize + 1) * 4;
+            if packet_len < 4 || packet_len > header.len() {
+                return Err(SatIpError::Protocol("invalid RTCP packet length".into()));
+            }
+            let packet = &header[..packet_len];
+            if packet[1] == 204 && packet.len() >= 16 && &packet[8..12] == b"SES1" {
+                let string_len = u16::from_be_bytes([packet[14], packet[15]]) as usize;
+                if 16 + string_len > packet.len() {
+                    return Err(SatIpError::Protocol("RTCP APP string length exceeds packet".into()));
+                }
+                let raw = std::str::from_utf8(&packet[16..16 + string_len])
+                    .map_err(|_| SatIpError::Protocol("RTCP APP payload is not UTF-8".into()))?
+                    .trim_matches(char::from(0)).trim().to_owned();
+                let fields: std::collections::HashMap<&str, &str> = raw.split(';')
+                    .filter_map(|part| part.split_once('=')).collect();
+                if let (Some(version), Some(tuner)) = (fields.get("ver"), fields.get("tuner")) {
+                    let values: Vec<&str> = tuner.split(',').collect();
+                    if values.len() >= 9 {
+                        let parse = |index: usize, name: &str| -> Result<u32, SatIpError> {
+                            values[index].parse::<u32>()
+                                .map_err(|_| SatIpError::Protocol(format!("invalid RTCP tuner {name}")))
+                        };
+                        statuses.push(Self {
+                            version: (*version).to_owned(),
+                            tuner_id: parse(0, "ID")?,
+                            level: parse(1, "level")?.min(255) as u8,
+                            locked: parse(2, "lock")? != 0,
+                            quality: parse(3, "quality")?.min(255) as u8,
+                            frequency: values[4].to_owned(),
+                            bandwidth: values[5].to_owned(),
+                            modulation_system: values[6].to_owned(),
+                            modulation: values[7].to_owned(),
+                            symbol_rate: values[8].to_owned(),
+                            raw,
+                        });
+                    }
+                }
+            }
+            offset += packet_len;
+        }
+        Ok(statuses)
+    }
+}
+
 pub struct RtspSession {
     control: TcpStream,
     target: SatIpTarget,
@@ -198,7 +271,7 @@ impl RtspSession {
         ensure_ok(&response)
     }
 
-    pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
+    pub async fn receive_rtcp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {\n        self.rtcp.recv_from(buffer).await\n    }\n\n    pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
         self.rtp.recv_from(buffer).await
     }
 
