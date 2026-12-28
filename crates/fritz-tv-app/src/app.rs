@@ -638,12 +638,17 @@ impl TvApp {
                 let item: Element<'_, Message> = if let Some(path) = &channel.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                     widget::button::custom(
-                        widget::container(widget::image(handle).width(64).height(48))
+                        widget::container(widget::image(handle)
+                            .width(Length::Fixed(144.0))
+                            .height(Length::Fixed(81.0)))
                             .width(Length::Fill)
+                            .height(Length::Fixed(96.0))
                             .center_x(Length::Fill)
+                            .center_y(Length::Fill)
                     )
                     .on_press(Message::SelectChannel(index))
                     .width(Length::Fill)
+                    .height(Length::Fixed(100.0))
                     .into()
                 } else {
                     widget::button::text(&channel.name)
@@ -702,7 +707,9 @@ impl TvApp {
                 .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
                 .spacing(6))
             .push(widget::row::with_capacity(2)
-                .push(widget::container(list).width(300).height(Length::Fill))
+                .push(widget::container(widget::scrollable(list))
+                    .width(Length::Fixed(360.0))
+                    .height(Length::Fill))
                 .push(preview)
                 .spacing(20)
                 .height(Length::Fill))
