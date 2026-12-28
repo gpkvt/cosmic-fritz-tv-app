@@ -40,8 +40,8 @@ pub enum Message {
     EnterFullscreen,
     ExitFullscreen,
     ImportPlaylist,
-    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
-    LibraryLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String>),
+    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String>),
+    LibraryLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>), String>),
     FrameTick,
     EpgTick,
     ToggleProgrammeInfo,
@@ -412,10 +412,10 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = channel.logo.clone();
                         let now = chrono::Utc::now().timestamp();
                         let current = self.programmes.iter()
-                            .find(|programme| programme.channel_id == channel.name && programme.contains(now))
+                            .find(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now))
                             .cloned();
                         let next = self.programmes.iter()
-                            .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+                            .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
                             .min_by_key(|programme| programme.start)
                             .cloned();
                         self.radio_now_playing = RadioNowPlaying {
@@ -606,15 +606,7 @@ impl cosmic::Application for TvApp {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
-                let incoming = self.eit_queue.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
-                if !incoming.is_empty() {
-                    if let Ok(dir) = app_data_dir() {
-                        if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
-                            for programme in &incoming { let _ = store.upsert_programme(programme); }
-                            if let Ok(all) = store.load_programmes() { self.programmes = all; }
-                        }
-                    }
-                }
+                self.persist_incoming_eit();
                 if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
@@ -678,6 +670,30 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
+    fn start_background_epg_scan(&mut self) {
+        if let Some(task) = self.epg_scan_task.take() { task.abort(); }
+        let channels: Vec<String> = self.tv_channels.iter().map(|channel| channel.url.clone()).collect();
+        if channels.is_empty() { return; }
+        let pools = self.tuner_pools.clone();
+        let queue = self.eit_queue.clone();
+        self.epg_scan_task = Some(tokio::spawn(async move {
+            run_background_epg_scan(channels, pools, queue).await;
+        }));
+    }
+
+    fn persist_incoming_eit(&mut self) {
+        let incoming = self.eit_queue.lock()
+            .map(|mut queue| std::mem::take(&mut *queue))
+            .unwrap_or_default();
+        if incoming.is_empty() { return; }
+        if let Ok(dir) = app_data_dir() {
+            if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
+                for programme in &incoming { let _ = store.upsert_programme(programme); }
+                if let Ok(all) = store.load_programmes() { self.programmes = all; }
+            }
+        }
+    }
+
     fn record_status(&mut self) {
         if self.status.starts_with("SAT>IP:") || self.status.starts_with("SAT>IP tuner ") {
             return;
@@ -695,9 +711,9 @@ impl TvApp {
         let now = chrono::Utc::now().timestamp();
         let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
         let current = channel.and_then(|channel| self.programmes.iter()
-            .find(|programme| programme.channel_id == channel.name && programme.contains(now)));
+            .find(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now)));
         let next = channel.and_then(|channel| self.programmes.iter()
-            .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+            .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
             .min_by_key(|programme| programme.start));
         let clock = |timestamp: i64, format: &str| {
             chrono::DateTime::from_timestamp(timestamp, 0)
@@ -872,10 +888,10 @@ impl TvApp {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
                 let current = self.programmes.iter()
                     .enumerate()
-                    .filter(|(_, programme)| programme.channel_id == channel.name && programme.contains(now))
+                    .filter(|(_, programme)| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now))
                     .min_by_key(|(_, programme)| programme.start);
                 let next = self.programmes.iter()
-                    .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+                    .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
                     .min_by_key(|programme| programme.start);
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
