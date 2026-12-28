@@ -172,7 +172,7 @@ impl cosmic::Application for TvApp {
             Message::FritzBoxDiscovered(result) => match result {
                 Ok(host) => {
                     self.status = format!(
-                        "Found FRITZ!Box at {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then choose Import M3U / M3U8 here. The exported playlist contains the channel stream URLs used for playback."
+                        "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then choose Import M3U / M3U8 here. The exported playlist contains the channel stream URLs used for playback."
                     );
                 }
                 Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
