@@ -312,7 +312,7 @@ impl TunerPool {
             .map_err(|_| SatIpError::Protocol("tuner pool is closed".into()))?;
         let port = self.available_ports.lock()
             .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
-            .pop().ok_or_else(|| SatIpError::Protocol("no local RTP port pair is available".into()))?;
+            .remove(0);
 
         let mut target = SatIpTarget::new(self.server, port);
         target.timeout = self.timeout;
