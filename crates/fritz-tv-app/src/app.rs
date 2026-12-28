@@ -1062,7 +1062,7 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
-                        log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
+                        log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
@@ -1080,7 +1080,7 @@ async fn run_satip_stream(
                     }
                 }
                 if let Err(error) = input.push(transport_stream) { break Err(error.to_string()); }
-                log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
+                log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
             }
             Err(SatIpError::Timeout) => {
                 if received_packets == 0 {
