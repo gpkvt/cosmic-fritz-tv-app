@@ -430,8 +430,15 @@ mod tests {
     #[test]
     fn xmltv_reimport_replaces_old_mojibake_entry_for_same_slot() {
         let store = Store::in_memory().unwrap();
-        let old = recent_programme("news:1000:CafÃ©", "news", "CafÃ©", 100, 900);
-        let corrected = recent_programme("news:1000:Café", "news", "Café", 100, 900);
+        let start = now_unix() + 100;
+        let old = Programme {
+            id: "news:1000:CafÃ©".into(), channel_id: "news".into(), title: "CafÃ©".into(),
+            subtitle: None, description: None, category: None, start, end: start + 900,
+        };
+        let corrected = Programme {
+            id: "news:1000:Café".into(), channel_id: "news".into(), title: "Café".into(),
+            subtitle: None, description: None, category: None, start, end: start + 900,
+        };
         store.upsert_programme(&old).unwrap();
         store.replace_xmltv_programme(&corrected).unwrap();
         let programmes = store.load_programmes().unwrap();
