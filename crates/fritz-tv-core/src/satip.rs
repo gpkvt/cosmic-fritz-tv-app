@@ -429,6 +429,33 @@ impl TunerPool {
             }
         }
     }
+
+    /// Acquire a tuner only when one is immediately idle. Background tasks use
+    /// this so they never queue ahead of, or interrupt, interactive playback.
+    pub async fn try_tune(&self, params: &DvbCParams) -> Result<Option<TunerLease>, SatIpError> {
+        let permit = match self.permits.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(tokio::sync::TryAcquireError::NoPermits) => return Ok(None),
+            Err(tokio::sync::TryAcquireError::Closed) => {
+                return Err(SatIpError::Protocol("tuner pool is closed".into()));
+            }
+        };
+        let port = self.available_ports.lock()
+            .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
+            .remove(0);
+        let mut target = SatIpTarget::new(self.server, port);
+        target.timeout = self.timeout;
+        match RtspSession::tune(target, params).await {
+            Ok(session) => Ok(Some(TunerLease {
+                session: Some(session), port: Some(port),
+                available_ports: self.available_ports.clone(), _permit: permit,
+            })),
+            Err(error) => {
+                if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
+                Err(error)
+            }
+        }
+    }
 }
 
 /// Owns a live RTSP session and its tuner slot. Dropping it releases local resources.
