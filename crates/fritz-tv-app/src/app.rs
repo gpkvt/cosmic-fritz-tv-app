@@ -54,6 +54,9 @@ pub enum Message {
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
     ToggleProgrammeInfo,
+    ChannelStep(i32),
+    ChannelFirst,
+    ChannelLast,
     StopPlayback,
     ToggleMute,
     VolumeDown,
@@ -146,6 +149,52 @@ pub struct TvApp {
     status: String,
     status_bar_visible: bool,
     log_entries: Vec<String>,
+}
+
+fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
+    use cosmic::iced::keyboard::{Event, Key, key::Named};
+    let Event::KeyPressed { key, modifiers, .. } = event else { return None; };
+    let control = modifiers.control();
+    let alt = modifiers.alt();
+    let shift = modifiers.shift();
+
+    if let Key::Named(named) = key {
+        return match named {
+            Named::Escape => Some(Message::ExitFullscreen),
+            Named::F11 => Some(if shift { Message::ExitFullscreen } else { Message::EnterFullscreen }),
+            Named::ArrowUp | Named::PageUp => Some(Message::ChannelStep(-1)),
+            Named::ArrowDown | Named::PageDown => Some(Message::ChannelStep(1)),
+            Named::Home => Some(Message::ChannelFirst),
+            Named::End => Some(Message::ChannelLast),
+            Named::ArrowLeft if alt => Some(Message::ChannelStep(-1)),
+            Named::ArrowRight if alt => Some(Message::ChannelStep(1)),
+            _ => None,
+        };
+    }
+
+    let Key::Character(character) = key else { return None; };
+    let key = character.to_ascii_lowercase();
+    if control {
+        return match key.as_str() {
+            "1" => Some(Message::SelectPage(Page::Tv)),
+            "2" => Some(Message::SelectPage(Page::Guide)),
+            "3" => Some(Message::SelectPage(Page::Radio)),
+            "4" => Some(Message::SelectPage(Page::Recordings)),
+            "5" => Some(Message::SelectPage(Page::Settings)),
+            "6" => Some(Message::SelectPage(Page::Log)),
+            _ => None,
+        };
+    }
+    if alt { return None; }
+    match key.as_str() {
+        "f" => Some(Message::EnterFullscreen),
+        "i" => Some(Message::ToggleProgrammeInfo),
+        "m" => Some(Message::ToggleMute),
+        "t" => Some(Message::ToggleTeletext),
+        "+" | "=" | "]" => Some(Message::VolumeUp),
+        "-" | "[" => Some(Message::VolumeDown),
+        _ => None,
+    }
 }
 
 impl cosmic::Application for TvApp {
@@ -311,17 +360,7 @@ impl cosmic::Application for TvApp {
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
             cosmic::iced::time::every(Duration::from_secs(10)).map(|_| Message::EpgTick),
             cosmic::iced::time::every(Duration::from_millis(250)).map(|_| Message::FritzBoxDiscoveryTick),
-            cosmic::iced::keyboard::listen().filter_map(|event| match event {
-                cosmic::iced::keyboard::Event::KeyPressed {
-                    key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::Escape),
-                    ..
-                } => Some(Message::ExitFullscreen),
-                cosmic::iced::keyboard::Event::KeyPressed {
-                    key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::F11),
-                    ..
-                } => Some(Message::EnterFullscreen),
-                _ => None,
-            }),
+            cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
         if self.playback_active {
             // Refresh at the negotiated decoded frame cadence. DVB 25i sources
@@ -389,6 +428,39 @@ impl cosmic::Application for TvApp {
                 // or changes channel. Only the automatic channel-change overlay
                 // uses a timeout.
                 self.programme_info_until = None;
+            }
+            Message::ChannelStep(delta) => {
+                let page = self.selected_channel_page.unwrap_or(self.page);
+                let channels = match page {
+                    Page::Tv => &self.tv_channels,
+                    Page::Radio => &self.radio_channels,
+                    _ => {
+                        self.page = Page::Tv;
+                        &self.tv_channels
+                    }
+                };
+                if !channels.is_empty() {
+                    let current = if self.selected_channel_page == Some(page) { self.selected_channel } else { None };
+                    let next = current.map_or(0, |index| {
+                        (index as i32 + delta).rem_euclid(channels.len() as i32) as usize
+                    });
+                    return self.update(Message::SelectChannel(next));
+                }
+            }
+            Message::ChannelFirst | Message::ChannelLast => {
+                let page = self.selected_channel_page.unwrap_or(self.page);
+                let channels = match page {
+                    Page::Tv => &self.tv_channels,
+                    Page::Radio => &self.radio_channels,
+                    _ => {
+                        self.page = Page::Tv;
+                        &self.tv_channels
+                    }
+                };
+                if !channels.is_empty() {
+                    let index = if matches!(message, Message::ChannelFirst) { 0 } else { channels.len() - 1 };
+                    return self.update(Message::SelectChannel(index));
+                }
             }
             Message::TeletextImagePrepared(sequence, handle) => {
                 if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
