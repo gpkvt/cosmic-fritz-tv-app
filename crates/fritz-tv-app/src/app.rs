@@ -399,7 +399,6 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                self.satip_task.take();
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -551,7 +550,6 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, source)) => {
                     if self.clear_channels_on_import {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                self.satip_task.take();
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.selected_channel = None;
@@ -754,7 +752,6 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                self.satip_task.take();
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.selected_channel_page = None;
