@@ -118,6 +118,8 @@ pub struct TvApp {
     satip_quality: Arc<Mutex<Option<u8>>>,
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
+    last_video_frame_at: Option<Instant>,
+    last_recovery_attempt: Option<Instant>,
     quality_auto: bool,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
@@ -179,6 +181,8 @@ impl cosmic::Application for TvApp {
             satip_quality: Arc::new(Mutex::new(None)),
             signal_bad_since: None,
             signal_good_since: None,
+            last_video_frame_at: None,
+            last_recovery_attempt: None,
             quality_auto: true,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
@@ -563,6 +567,8 @@ impl cosmic::Application for TvApp {
                     self.selected_channel_page = Some(self.page);
                     self.signal_bad_since = None;
                     self.signal_good_since = None;
+                    self.last_video_frame_at = Some(Instant::now());
+                    self.last_recovery_attempt = None;
                     if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                     self.programme_info_visible = true;
                     self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
@@ -855,6 +861,25 @@ impl cosmic::Application for TvApp {
                     self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
                     return self.update(Message::SelectChannelVariant(index, use_hd, true));
                 }
+                // A recovered RF lock does not necessarily revive a decoder after
+                // packet loss. Restart the SAT>IP session once signal is healthy
+                // again and decoded frames have been absent for several seconds.
+                let recovery_channel = self.selected_channel.filter(|index| {
+                    if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
+                    let Some(channel) = self.tv_channels.get(*index) else { return false; };
+                    if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
+                    let quality = self.satip_quality.lock().ok().and_then(|value| *value).unwrap_or(0);
+                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(6));
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(20));
+                    stale && quality >= 8 && cooled_down
+                });
+                if let Some(index) = recovery_channel {
+                    self.last_recovery_attempt = Some(Instant::now());
+                    self.last_video_frame_at = Some(Instant::now());
+                    self.status = "Signal recovered but video stalled; restarting the SAT>IP stream…".into();
+                    self.log_entries.push(format!("{}  Restarting stalled SAT>IP playback after signal recovery.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                    return self.update(Message::SelectChannel(index));
+                }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
@@ -890,6 +915,7 @@ impl cosmic::Application for TvApp {
                                 frame.width, frame.height, frame.pixels.as_ref().clone(),
                             ));
                             self.video_frame = Some(frame);
+                            self.last_video_frame_at = Some(Instant::now());
                             if first_frame {
                                 self.status = "Live video received and decoded.".into();
                             }
