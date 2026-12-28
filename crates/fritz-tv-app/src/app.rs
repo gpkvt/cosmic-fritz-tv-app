@@ -293,8 +293,19 @@ impl cosmic::Application for TvApp {
                 _ => None,
             }),
         ];
-        if self.playback_active && self.player.is_some() {
-            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::FrameTick));
+        if self.playback_active {
+            // Refresh at the negotiated decoded frame cadence. DVB 25i sources
+            // are normally deinterlaced by GStreamer to 50 progressive frames/s.
+            // Avoid an unrelated fixed 60 Hz polling loop.
+            let frame_interval = self.player.as_ref()
+                .and_then(Player::latest_frame)
+                .filter(|frame| frame.fps_n > 0 && frame.fps_d > 0)
+                .map(|frame| Duration::from_nanos(
+                    (1_000_000_000u64.saturating_mul(frame.fps_d as u64) / frame.fps_n as u64)
+                        .clamp(10_000_000, 100_000_000)
+                ))
+                .unwrap_or(Duration::from_millis(40));
+            subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
     }
@@ -2014,7 +2025,7 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if let Err(error) = input.push(transport_stream) { break Err(error.to_string()); }
+                if let Err(error) = input.push_rtp(transport_stream, packet.timestamp) { break Err(error.to_string()); }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
             }
             Err(SatIpError::Timeout) => {
