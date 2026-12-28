@@ -1455,7 +1455,7 @@ fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
                 (Some((identity, is_hd)), Some((other_identity, other_is_hd))) =>
                     identity == &other_identity && *is_hd != other_is_hd,
                 (Some((identity, _)), None) =>
-                    normalized_channel_identity(&raw[*other].0) == *identity,
+                    normalized_channel_identity(&raw[*other].0) == identity.as_str(),
                 (None, Some((other_identity, _))) =>
                     identity == other_identity,
                 (None, None) => false,
