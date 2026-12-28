@@ -271,6 +271,8 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
+                    if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
+                    if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                     if let Some(task) = self.satip_task.take() { task.abort(); }
                     if let Some(player) = &mut self.player {
                         let parsed_url = Url::parse(&channel.url).ok();
@@ -325,6 +327,8 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
+                if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(task) = self.satip_task.take() { task.abort(); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
