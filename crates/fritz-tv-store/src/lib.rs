@@ -303,6 +303,38 @@ mod tests {
     }
 
     #[test]
+    fn clear_channel_imports_removes_every_source_and_channel() {
+        let mut store = Store::in_memory().unwrap();
+        let playlist = Playlist::parse(
+            "#EXTM3U\n#EXTINF:-1,One\nhttps://example.com/one.ts\n"
+        ).unwrap();
+        store.import_playlist("one.m3u", &playlist).unwrap();
+        store.import_playlist("two.m3u", &playlist).unwrap();
+        assert_eq!(store.channel_count().unwrap(), 2);
+
+        store.clear_channel_imports().unwrap();
+        assert_eq!(store.channel_count().unwrap(), 0);
+        assert!(store.load_channels().unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_import_removes_other_sources_atomically() {
+        let mut store = Store::in_memory().unwrap();
+        let first = Playlist::parse(
+            "#EXTM3U\n#EXTINF:-1,Old\nhttps://example.com/old.ts\n"
+        ).unwrap();
+        let replacement = Playlist::parse(
+            "#EXTM3U\n#EXTINF:-1,New\nhttps://example.com/new.ts\n"
+        ).unwrap();
+        store.import_playlist("old.m3u", &first).unwrap();
+        store.import_playlist_with_clear("new.m3u", &replacement, true).unwrap();
+
+        let channels = store.load_channels().unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].name, "New");
+    }
+
+    #[test]
     fn reminders_are_due_once_and_persisted() {
         let store = Store::in_memory().unwrap();
         let programme = Programme {
