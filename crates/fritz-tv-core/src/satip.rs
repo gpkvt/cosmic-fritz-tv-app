@@ -22,7 +22,7 @@ pub struct SatIpTarget {
 
 impl SatIpTarget {
     pub fn new(server: SocketAddr, rtp_port: u16) -> Self {
-        Self { server, rtp_port, rtcp_port: rtp_port.saturating_add(1), timeout: Duration::from_secs(5) }
+        Self { server, rtp_port, rtcp_port: rtp_port.saturating_add(1), timeout: Duration::from_secs(2) }
     }
 }
 
