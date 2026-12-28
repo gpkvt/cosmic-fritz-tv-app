@@ -855,6 +855,22 @@ async fn run_satip_stream(
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
+                if last_rate_update.elapsed() >= Duration::from_secs(2) {
+                    let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
+                    let packets_per_second = window_packets as f64 / elapsed;
+                    let bits_per_second = (window_bytes as f64 * 8.0) / elapsed;
+                    let kilobits_per_second = bits_per_second / 1_000.0;
+                    let megabits_per_second = bits_per_second / 1_000_000.0;
+                    let average_packet_bytes = window_bytes as f64 / window_packets.max(1) as f64;
+                    if let Ok(mut slot) = progress.lock() {
+                        *slot = Some(format!(
+                            "SAT>IP: {packets_per_second:.1} UDP packets/s · {kilobits_per_second:.2} kbit/s ({megabits_per_second:.4} Mbit/s) · avg {average_packet_bytes:.0} bytes/packet · {received_packets} total · {valid_rtp_packets} valid RTP · {valid_ts_packets} MPEG-TS packets · source {source}"
+                        ));
+                    }
+                    window_packets = 0;
+                    window_bytes = 0;
+                    last_rate_update = Instant::now();
+                }
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
                         valid_rtp_packets += 1;
@@ -895,19 +911,6 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
-                if last_rate_update.elapsed() >= Duration::from_secs(2) {
-                    let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
-                    let packets_per_second = window_packets as f64 / elapsed;
-                    let megabits_per_second = (window_bytes as f64 * 8.0 / elapsed) / 1_000_000.0;
-                    if let Ok(mut slot) = progress.lock() {
-                        *slot = Some(format!(
-                            "SAT>IP: {packets_per_second:.1} RTP packets/s · {megabits_per_second:.2} Mbit/s · {received_packets} total · {valid_ts_packets} MPEG-TS packets · source {source}. {last_packet_info}"
-                        ));
-                    }
-                    window_packets = 0;
-                    window_bytes = 0;
-                    last_rate_update = Instant::now();
-                }
                 for ts_packet in transport_stream.chunks_exact(188) {
                     if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
                         for section in sections {
