@@ -166,6 +166,11 @@ impl Player {
         let pipeline = gst::Pipeline::new();
         let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
+        // GStreamer's default 700 ms demux latency is intended to smooth
+        // broadcast timing. SAT>IP arrives over a low-jitter wired/Wi-Fi LAN;
+        // keep a modest buffer for packet jitter without adding most of a
+        // second to every initial tune and channel change.
+        demux.set_property("latency", 150i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
