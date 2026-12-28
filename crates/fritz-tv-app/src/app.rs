@@ -375,97 +375,114 @@ impl TvApp {
             .into()
     }
     fn radio_page(&self) -> Element<'_, Message> {
-        let mut presets = widget::column::with_capacity(self.radio_channels.len().max(1)).spacing(6);
+        let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(6);
+        stations = stations.push(widget::text::title3("YOUR STATIONS"));
         if self.radio_channels.is_empty() {
-            presets = presets.push(widget::text::body("No radio stations yet. Discover your FRITZ!Box or import an M3U playlist."));
+            stations = stations.push(widget::text::body(
+                "No stations yet. Discover your FRITZ!Box or import an M3U/M3U8 playlist.",
+            ));
         } else {
             for (index, station) in self.radio_channels.iter().enumerate() {
-                let label = format!("{:02}  {}", index + 1, station.name);
-                let mut preset = widget::row::with_capacity(2).spacing(8);
+                let mut item = widget::row::with_capacity(2).spacing(10);
                 if let Some(path) = &station.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    preset = preset.push(widget::image(handle).width(42).height(32));
+                    item = item.push(widget::image(handle).width(36).height(36));
                 }
-                preset = preset.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
-                presets = presets.push(preset);
+                item = item.push(
+                    widget::button::text(format!("{:02}  {}", index + 1, station.name))
+                        .on_press(Message::SelectChannel(index))
+                        .width(Length::Fill),
+                );
+                stations = stations.push(item);
             }
         }
 
-        let station = self.radio_now_playing.station.as_deref().unwrap_or("COSMIC RADIO");
-        let title = self.radio_now_playing.title.as_deref().unwrap_or("Select a station");
-        let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Your radio, reimagined");
+        let station = self.radio_now_playing.station.as_deref().unwrap_or("Choose a station");
+        let title = self.radio_now_playing.title.as_deref().unwrap_or("Nothing playing");
+        let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Select a station to start listening");
         let source = self.radio_now_playing.source_label.as_deref().unwrap_or("INTERNET RADIO");
-        let station_artwork: Element<'_, Message> = self.radio_station_logo.as_ref()
+        let artwork: Element<'_, Message> = self.radio_station_logo.as_ref()
             .map(|path| {
                 let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                widget::image(handle).width(160).height(100).into()
+                widget::image(handle).width(220).height(180).into()
             })
-            .unwrap_or_else(|| widget::text::title1("◉").into());
-        let dial = widget::container(
-            widget::column::with_capacity(8)
-                .push(widget::text::caption("COSMIC RADIO  /  DIGITAL STATION DISPLAY"))
-                .push(station_artwork)
-                .push(widget::text::title1("◉  ON AIR"))
-                .push(widget::text::title2(station))
-                .push(widget::text::title3(title))
-                .push(widget::text::body(artist))
-                .push(widget::text::caption(source))
-                 .push(widget::text::caption(self.radio_now_playing.service.as_ref().and_then(|s| s.genre.as_deref()).unwrap_or("STEREO  ·  NETWORK STREAM")))
-                .push(widget::row::with_capacity(4)
-                    .push(widget::button::text("Stop").on_press(Message::StopPlayback))
-                    .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                    .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
-                    .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
-                    .spacing(8))
-                .spacing(14)
-                .align_x(Alignment::Center)
+            .unwrap_or_else(|| {
+                widget::container(widget::text::title1("♫"))
+                    .width(220)
+                    .height(180)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into()
+            });
+
+        let service = self.radio_now_playing.service.as_ref();
+        let quality = service.map(|s| {
+            let bitrate = s.bitrate_kbps.map(|v| format!("{v} kbps")).unwrap_or_else(|| "Bitrate unknown".into());
+            let format = s.audio_format.as_deref().unwrap_or("Format unknown");
+            let channels = s.stereo.map(|v| if v { "Stereo" } else { "Mono" }).unwrap_or("Audio mode unknown");
+            format!("{bitrate}  ·  {format}  ·  {channels}")
+        }).unwrap_or_else(|| "Stream details unavailable".into());
+
+        let now = self.radio_now_playing.programme.as_deref().unwrap_or("Programme information not available");
+        let next = self.radio_now_playing.next_programme.as_deref().unwrap_or("No upcoming programme information");
+        let mut programme_info = widget::column::with_capacity(5)
+            .push(widget::text::title3("ON AIR"))
+            .push(widget::text::body(now));
+        if let Some(description) = self.radio_now_playing.programme_description.as_deref() {
+            programme_info = programme_info.push(widget::text::caption(description));
+        }
+        programme_info = programme_info
+            .push(widget::text::caption(format!("UP NEXT  ·  {next}")))
+            .push(widget::text::caption(quality));
+        if let Some(genre) = service.and_then(|s| s.genre.as_deref()) {
+            programme_info = programme_info.push(widget::text::caption(format!("GENRE  ·  {genre}")));
+        }
+
+        let now_playing = widget::container(
+            widget::row::with_capacity(2)
+                .push(artwork)
+                .push(
+                    widget::column::with_capacity(8)
+                        .push(widget::text::caption(source))
+                        .push(widget::text::title2(station))
+                        .push(widget::text::title3(title))
+                        .push(widget::text::body(artist))
+                        .push(widget::row::with_capacity(3)
+                            .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                            .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                            .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
+                            .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
+                            .spacing(8))
+                        .spacing(12)
+                        .width(Length::Fill)
+                )
+                .spacing(24)
+                .align_y(Alignment::Center)
         )
-        .padding(28)
-        .width(Length::Fill)
-        .center_x(Length::Fill);
+        .padding(24)
+        .width(Length::Fill);
 
-        let metadata: Element<'_, Message> = {
-            let service = self.radio_now_playing.service.as_ref();
-            let programme = self.radio_now_playing.programme.as_deref().unwrap_or("Programme guide information unavailable");
-            let next = self.radio_now_playing.next_programme.as_deref().unwrap_or("No upcoming programme information");
-            let description = self.radio_now_playing.programme_description.as_deref().unwrap_or("");
-            let quality = service.map(|s| {
-                let bitrate = s.bitrate_kbps.map(|v| format!("{v} kbps")).unwrap_or_else(|| "Bitrate unknown".into());
-                let format = s.audio_format.as_deref().unwrap_or("Audio format unknown");
-                let stereo = s.stereo.map(|v| if v { "Stereo" } else { "Mono" }).unwrap_or("Audio mode unknown");
-                format!("{bitrate}  ·  {format}  ·  {stereo}")
-            }).unwrap_or_else(|| "Stream information unavailable".into());
-            let mut panel = widget::column::with_capacity(7)
-                .push(widget::text::title3("NOW PLAYING"))
-                .push(widget::text::body(programme))
-                .push(widget::text::body(description))
-                .push(widget::text::caption(format!("NEXT  ·  {next}")))
-                .push(widget::text::caption(quality));
-            if let Some(genre) = service.and_then(|s| s.genre.as_deref()) {
-                panel = panel.push(widget::text::caption(format!("GENRE  ·  {genre}")));
-            }
-            if let Some(description) = service.and_then(|s| s.description.as_deref()) {
-                panel = panel.push(widget::text::caption(description));
-            }
-            panel.into()
-        };
+        let details = widget::container(programme_info)
+            .padding(20)
+            .width(Length::Fill);
 
-        widget::column::with_capacity(5)
-            .push(widget::text::title1("Radio"))
-            .push(widget::row::with_capacity(2)
+        widget::column::with_capacity(4)
+            .push(widget::row::with_capacity(3)
+                .push(widget::text::title1("Radio"))
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
-                .spacing(8))
+                .spacing(10)
+                .align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
-                .push(widget::container(presets).width(260).height(Length::Fill))
+                .push(widget::container(stations).width(260).height(Length::Fill))
                 .push(widget::column::with_capacity(2)
-                    .push(dial)
-                    .push(metadata)
+                    .push(now_playing)
+                    .push(details)
                     .spacing(16)
                     .width(Length::Fill))
                 .spacing(24)
                 .height(Length::Fill))
-            .push(widget::text::body(&self.status))
+            .push(widget::text::caption(&self.status))
             .spacing(16)
             .height(Length::Fill)
             .into()
