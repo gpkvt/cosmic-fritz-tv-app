@@ -155,8 +155,8 @@ impl Player {
         // RTP is received outside GStreamer. Timestamp each live buffer on
         // arrival so decoders/deinterlacers receive valid running-time PTS.
         appsrc.set_property("do-timestamp", true);
-        appsrc.set_property("block", false);
-        appsrc.set_property("max-bytes", 8 * 1024 * 1024u64);
+        appsrc.set_property("block", true);
+        appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
         appsrc.set_property("caps", &gst::Caps::builder("video/mpegts")
             .field("systemstream", true).field("packetsize", 188i32).build());
         video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
