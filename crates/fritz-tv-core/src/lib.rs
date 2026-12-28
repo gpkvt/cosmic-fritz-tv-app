@@ -10,4 +10,4 @@ pub use eit::{EitError, EitEvent, EitSectionAssembler};
 pub use xmltv::{XmltvChannel, XmltvError, XmltvGuide};
 pub use radio::{RadioNowPlaying, RadioServiceMetadata, RadioSource};
 pub use m3u::{Channel, ChannelKind, Playlist, PlaylistError};
-pub use satip::{DvbCParams, RtpPacket, RtspSession, SatIpError, SatIpTarget, TunerLease, TunerPool};
+pub use satip::{DvbCParams, RtpPacket, RtspSession, SatIpError, SatIpRtcpStatus, SatIpTarget, TunerLease, TunerPool};
