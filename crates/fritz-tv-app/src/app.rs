@@ -1090,9 +1090,11 @@ impl TvApp {
             let duration = (p.end - p.start).max(1) as f64;
             ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
         }).unwrap_or(0.0);
-        let description = current.and_then(|p| p.subtitle.as_deref().or(p.description.as_deref()))
-            .map(|value| value.chars().take(240).collect::<String>())
-            .unwrap_or_default();
+        // Preserve the complete EPG synopsis when the channel-change
+        // information overlay is shown. Keep subtitle and description separate
+        // so neither field silently replaces the other.
+        let subtitle = current.and_then(|p| p.subtitle.as_deref()).unwrap_or_default();
+        let description = current.and_then(|p| p.description.as_deref()).unwrap_or_default();
         let next_title = next.map(|p| p.title.as_str()).unwrap_or("No further programme information");
         let next_time = next.map(|p| clock(p.start)).unwrap_or_default();
 
@@ -1114,7 +1116,10 @@ impl TvApp {
             .spacing(8)
             .width(Length::Fill);
 
-        if !description.is_empty() {
+        if !subtitle.is_empty() {
+            details = details.push(widget::text::body(subtitle));
+        }
+        if !description.is_empty() && description != subtitle {
             details = details.push(widget::text::body(description));
         }
 
