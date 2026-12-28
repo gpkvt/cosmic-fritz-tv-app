@@ -271,7 +271,7 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
-                    if let Ok(slot) = self.satip_progress.lock() { *slot = None; }
+                    if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                     if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                     if let Some(task) = self.satip_task.take() { task.abort(); }
                     if let Some(player) = &mut self.player {
@@ -361,7 +361,7 @@ impl cosmic::Application for TvApp {
                         }
                     }
                 }
-                if let Ok(mut slot) = self.satip_progress.lock() {
+                if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
                     }
