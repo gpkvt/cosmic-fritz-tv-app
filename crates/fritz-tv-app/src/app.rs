@@ -918,6 +918,13 @@ async fn run_satip_stream(
     let client_port = lease.session().rtp.local_addr().map(|address| address.port()).unwrap_or_default();
     let negotiated_transport = lease.session().negotiated_transport.as_deref()
         .unwrap_or("Transport header missing").to_owned();
+    let (server_rtp_port, server_rtcp_port) = negotiated_server_ports(&negotiated_transport)
+        .ok_or_else(|| format!("SAT>IP server returned no valid server_port pair in Transport header: {negotiated_transport}"))?;
+    let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
+    let expected_rtcp = SocketAddr::new(server.ip(), server_rtcp_port);
+    if let Ok(mut entries) = satip_log.lock() {
+        entries.push(format!("Accepting RTP only from {expected_rtp} and RTCP only from {expected_rtcp}; other session packets will be discarded."));
+    }
     if let Ok(mut slot) = progress.lock() {
         *slot = Some(format!(
             "SAT>IP tuner {} on local RTP port {client_port}; negotiated: {negotiated_transport}",
@@ -953,6 +960,9 @@ async fn run_satip_stream(
             result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
                 match result {
                     Ok((length, source)) => {
+                        if source != expected_rtcp {
+                            continue;
+                        }
                         rtcp_packets += 1;
                         match SatIpRtcpStatus::parse_compound(&rtcp_buffer[..length]) {
                             Ok(statuses) => {
@@ -990,6 +1000,9 @@ async fn run_satip_stream(
             _ = keepalive.tick() => Err(SatIpError::Timeout),
         } {
             Ok((length, source)) => {
+                if source != expected_rtp {
+                    continue;
+                }
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
@@ -1101,6 +1114,18 @@ async fn run_satip_stream(
 }
 
 
+/// Extract the server-side RTP/RTCP ports from the SETUP Transport response.
+fn negotiated_server_ports(transport: &str) -> Option<(u16, u16)> {
+    let ports = transport.split(';')
+        .map(str::trim)
+        .find_map(|parameter| parameter.strip_prefix("server_port="))?;
+    let (rtp, rtcp) = ports.split_once('-')?;
+    let rtp = rtp.parse::<u16>().ok()?;
+    let rtcp = rtcp.parse::<u16>().ok()?;
+    if rtp == 0 || rtcp == 0 || rtp == rtcp { return None; }
+    Some((rtp, rtcp))
+}
+
 fn log_satip_packet_diagnostics(
     satip_log: &Arc<Mutex<Vec<String>>>,
     received_packets: u64,
@@ -1123,6 +1148,26 @@ fn log_satip_packet_diagnostics(
 }
 
 
+
+#[cfg(test)]
+mod satip_transport_tests {
+    use super::negotiated_server_ports;
+
+    #[test]
+    fn reads_negotiated_server_port_pair() {
+        assert_eq!(
+            negotiated_server_ports("RTP/AVP;unicast;client_port=15000-15001;server_port=5002-5003;source=192.168.42.1"),
+            Some((5002, 5003))
+        );
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_server_ports() {
+        assert_eq!(negotiated_server_ports("RTP/AVP;unicast;client_port=15000-15001"), None);
+        assert_eq!(negotiated_server_ports("RTP/AVP;server_port=0-5003"), None);
+        assert_eq!(negotiated_server_ports("RTP/AVP;server_port=5002-x"), None);
+    }
+}
 
 #[cfg(test)]
 mod xmltv_import_tests {
