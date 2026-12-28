@@ -1313,7 +1313,7 @@ impl TvApp {
             .push(widget::text_input("Search channel or programme…", &self.guide_search)
                 .on_input(Message::GuideSearchChanged).width(Length::Fill))
             .push(widget::row::with_capacity(3)
-                .push(widget::button::text("Previous").on_press(Message::GuidePageChanged(self.guide_page_offset.saturating_sub(page_size))).apply_if(self.guide_page_offset == 0, |button| button))
+                .push(widget::button::text("Previous").on_press(Message::GuidePageChanged(self.guide_page_offset.saturating_sub(page_size))))
                 .push(widget::text::caption(format!("Page {}", self.guide_page_offset / page_size + 1)))
                 .push(widget::button::text("Next").on_press(Message::GuidePageChanged(self.guide_page_offset + page_size)))
                 .spacing(8))
