@@ -146,7 +146,7 @@ impl Player {
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            let media = caps.structure(0).map(|structure| structure.name()).unwrap_or("");
+            let media = caps.structure(0).map_or("", |structure| structure.name().as_str());
             let target = if media.starts_with("video/") {
                 Some(&video_queue_sink)
             } else if media.starts_with("audio/") {
