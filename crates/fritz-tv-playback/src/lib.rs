@@ -32,6 +32,24 @@ pub enum PlaybackError {
     Stream(String),
 }
 
+
+/// Raise available GStreamer hardware decoder ranks before decodebin is built.
+/// Missing factories are normal: the software decoder remains the fallback.
+fn prefer_hardware_video_decoders() {
+    let registry = gst::Registry::get();
+    for name in [
+        // GStreamer's current VA, NVIDIA and platform hardware decoder plugins.
+        "vah264dec", "vah265dec", "vampeg2dec", "vavp8dec", "vavp9dec", "vaav1dec",
+        "nvh264dec", "nvh265dec", "nvmpeg2videodec", "nvvp9dec", "nvav1dec",
+        // Older VA-API plugin factory names, where still provided.
+        "vaapih264dec", "vaapih265dec", "vaapimpeg2dec",
+    ] {
+        if let Some(feature) = registry.lookup_feature(name) {
+            feature.set_rank(gst::Rank::PRIMARY + 1);
+        }
+    }
+}
+
 /// Prefer PulseAudio compatibility: COSMIC desktops commonly route audio through
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
@@ -75,6 +93,7 @@ impl TsInput {
 impl Player {
     pub fn new() -> Result<Self, PlaybackError> {
         gst::init()?;
+        prefer_hardware_video_decoders();
 
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
@@ -126,6 +145,10 @@ impl Player {
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
+        // YADIF is substantially more stable on interlaced broadcast video than
+        // the generic automatic method; process interlaced input only.
+        deinterlace.set_property_from_str("mode", "interlaced");
+        deinterlace.set_property_from_str("method", "yadif");
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
