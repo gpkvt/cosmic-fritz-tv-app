@@ -294,7 +294,7 @@ impl cosmic::Application for TvApp {
             }),
         ];
         if self.playback_active && self.player.is_some() {
-            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FrameTick));
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
     }
