@@ -42,7 +42,7 @@ impl Playlist {
     /// Parse a playlist while resolving relative stream URLs against an optional base URL.
     pub fn parse_with_base(input: &str, base: Option<&Url>) -> Result<Self, PlaylistError> {
         let mut channels = Vec::new();
-        let mut pending: Option<(String, BTreeMap<String, String>, Option<String>, BTreeMap<String, String>)> = None;
+        let mut pending: Option<(String, BTreeMap<String, String>)> = None;
         let mut pending_group: Option<String> = None;
         let mut pending_options = BTreeMap::new();
 
@@ -55,12 +55,7 @@ impl Playlist {
 
             if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 let (meta, name) = rest.split_once(',').unwrap_or((rest, ""));
-                pending = Some((
-                    name.trim().to_owned(),
-                    parse_attributes(meta),
-                    pending_group.take(),
-                    std::mem::take(&mut pending_options),
-                ));
+                pending = Some((name.trim().to_owned(), parse_attributes(meta)));
                 continue;
             }
 
@@ -87,14 +82,11 @@ impl Playlist {
                 })?,
             };
 
-            let (name, attrs, ext_group, options) = pending.take().unwrap_or_else(|| {
-                (
-                    url.host_str().unwrap_or("Unnamed channel").to_owned(),
-                    BTreeMap::new(),
-                    pending_group.take(),
-                    std::mem::take(&mut pending_options),
-                )
+            let (name, attrs) = pending.take().unwrap_or_else(|| {
+                (url.host_str().unwrap_or("Unnamed channel").to_owned(), BTreeMap::new())
             });
+            let ext_group = pending_group.take();
+            let options = std::mem::take(&mut pending_options);
 
             let group = attrs.get("group-title").cloned().or(ext_group);
             let kind = classify(&attrs, group.as_deref(), &url);
