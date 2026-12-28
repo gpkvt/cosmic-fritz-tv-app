@@ -1795,9 +1795,9 @@ impl TvApp {
     }
 }
 
-/// Preserve broadcast detail while keeping per-frame GPU uploads bounded.
-/// Lanczos resampling avoids the aliasing and broken-looking text produced by
-/// the former nearest-neighbour 520k-pixel reduction.
+/// Render decoded broadcast frames directly into a persistent WGPU texture.
+/// The shader preserves the source raster and applies DVB pixel-aspect correction
+/// without a per-frame CPU resample or Iced image allocation.
 
 #[derive(Debug, Clone)]
 struct VideoProgram {
@@ -2073,7 +2073,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
