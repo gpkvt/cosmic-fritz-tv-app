@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=COSMIC FRITZ! TV
+Comment=Watch TV and listen to radio over SAT>IP
+Exec=cosmic-fritz-tv
+Icon=io.github.gpkvt.cosmic-fritz-tv
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;TV;
+StartupWMClass=io.github.gpkvt.cosmic-fritz-tv
