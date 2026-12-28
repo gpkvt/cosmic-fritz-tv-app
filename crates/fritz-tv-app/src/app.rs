@@ -211,40 +211,26 @@ impl cosmic::Application for TvApp {
 
     fn view(&self) -> Element<'_, Message> {
         if self.fullscreen_video {
+            // Immersive video mode: the window is switched to the compositor's
+            // native fullscreen mode in EnterFullscreen. Render only the video
+            // surface here—no app toolbar, controls, padding, or programme panel.
             let video: Element<'_, Message> = if let Some(handle) = &self.video_image {
-                widget::image(handle.clone()).width(Length::Fill).height(Length::Fill).into()
-            } else {
-                widget::text::title2("Waiting for live video…").into()
-            };
-            let fullscreen_variants: Element<'_, Message> = self.selected_channel
-                .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
-                .filter(|(_, channel)| self.selected_channel_page == Some(Page::Tv) && channel.hd_url.is_some() && channel.sd_url.is_some())
-                .map(|(index, channel)| {
-                    let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                    widget::row::with_capacity(4)
-                        .push(widget::text::caption(if self.quality_auto { if hd_selected { "AUTO · CURRENT HD" } else { "AUTO · CURRENT SD" } } else { "QUALITY" }))
-                        .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
-                        .push(widget::button::text(if !self.quality_auto && hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
-                        .push(widget::button::text(if !self.quality_auto && !hd_selected { "SD ✓" } else { "SD" }).on_press(Message::SelectChannelVariant(index, false, false)))
-                        .spacing(6)
-                        .into()
-                })
-                .unwrap_or_else(|| widget::text::caption("").into());
-            return widget::container(
-                widget::column::with_capacity(3)
-                    .push(widget::row::with_capacity(4)
-                        .push(widget::button::text("Exit fullscreen  (Esc)").on_press(Message::ExitFullscreen))
-                        .push(fullscreen_variants)
-                        .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                        .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo)))
-                    .push(widget::container(video).width(Length::Fill).height(Length::Fill))
-                    .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::text::caption("").into() })
+                widget::image(handle.clone())
+                    .width(Length::Fill)
                     .height(Length::Fill)
-            )
-            .padding(8)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+                    .into()
+            } else {
+                widget::container(widget::text::title2("Waiting for live video…"))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into()
+            };
+            return widget::container(video)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
         }
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
