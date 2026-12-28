@@ -165,6 +165,7 @@ impl cosmic::Application for TvApp {
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
             programmes: Vec::new(),
+            guide_search: String::new(),
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             playback_active: false,
             fullscreen_video: false,
