@@ -1,7 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::Playlist;
+use fritz_tv_core::{Playlist, RadioNowPlaying};
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,7 @@ pub enum Message {
     ToggleMute,
     VolumeDown,
     VolumeUp,
+    DiscoverFritzBox,
 }
 
 pub struct TvApp {
@@ -53,6 +54,7 @@ pub struct TvApp {
     video_frame: Option<VideoFrame>,
     volume: f64,
     muted: bool,
+    radio_now_playing: RadioNowPlaying,
     status: String,
 }
 
@@ -81,6 +83,7 @@ impl cosmic::Application for TvApp {
             video_frame: None,
             volume: 1.0,
             muted: false,
+            radio_now_playing: RadioNowPlaying::default(),
             status,
         };
         let title_task = app.set_window_title("COSMIC FRITZ! TV");
@@ -102,7 +105,7 @@ impl cosmic::Application for TvApp {
 
         let main = match self.page {
             Page::Tv => self.channel_page(&self.tv_channels),
-            Page::Radio => self.channel_page(&self.radio_channels),
+            Page::Radio => self.radio_page(),
             Page::Guide => placeholder_page("Programme guide", "Programme data will appear here when an EPG source is configured."),
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
         };
@@ -133,6 +136,12 @@ impl cosmic::Application for TvApp {
             Message::SelectPage(page) => {
                 self.page = page;
                 self.selected_channel = None;
+            }
+            Message::DiscoverFritzBox => {
+                self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
+                return cosmic::task::future(async {
+                    Message::PlaylistLoaded(import_fritzbox().await)
+                });
             }
             Message::ImportPlaylist => {
                 return cosmic::task::future(async {
@@ -167,6 +176,14 @@ impl cosmic::Application for TvApp {
                 if let Some(channel) = selected {
                     self.selected_channel = Some(index);
                     self.video_frame = None;
+                    if self.page == Page::Radio {
+                        self.radio_now_playing = RadioNowPlaying {
+                            station: Some(channel.name.clone()), title: Some("Waiting for programme metadata…".into()),
+                            artist: None, album: None, artwork: channel.logo.clone(), programme: None,
+                            source_label: Some(if channel.url.scheme() == "rtsp" { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
+                            dab: None,
+                        };
+                    }
                     self.status = format!("Opening {}…", channel.name);
                     if let Some(player) = &self.player {
                         if let Err(error) = player.play_uri(&channel.url) {
@@ -200,6 +217,10 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 if let Some(player) = &self.player {
+                    if let Some((title, artist)) = player.poll_metadata() {
+                        if title.is_some() { self.radio_now_playing.title = title; }
+                        if artist.is_some() { self.radio_now_playing.artist = artist; }
+                    }
                     if let Some(error) = player.poll_error() {
                         self.status = format!("Playback error: {error}");
                     } else if let Some(frame) = player.latest_frame() {
@@ -268,6 +289,80 @@ impl TvApp {
             .height(Length::Fill)
             .into()
     }
+    fn radio_page(&self) -> Element<'_, Message> {
+        let mut presets = widget::column::with_capacity(self.radio_channels.len().max(1)).spacing(6);
+        if self.radio_channels.is_empty() {
+            presets = presets.push(widget::text::body("No radio stations yet. Discover your FRITZ!Box or import an M3U playlist."));
+        } else {
+            for (index, station) in self.radio_channels.iter().enumerate() {
+                let label = format!("{:02}  {}", index + 1, station.name);
+                presets = presets.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+            }
+        }
+
+        let station = self.radio_now_playing.station.as_deref().unwrap_or("COSMIC RADIO");
+        let title = self.radio_now_playing.title.as_deref().unwrap_or("Select a station");
+        let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Your radio, reimagined");
+        let source = self.radio_now_playing.source_label.as_deref().unwrap_or("DAB+  ·  FM  ·  INTERNET");
+        let dial = widget::container(
+            widget::column::with_capacity(7)
+                .push(widget::text::caption("COSMIC RADIO  /  DIGITAL RECEIVER"))
+                .push(widget::text::title1("◉  ON AIR"))
+                .push(widget::text::title2(station))
+                .push(widget::text::title3(title))
+                .push(widget::text::body(artist))
+                .push(widget::text::caption(source))
+                .push(widget::row::with_capacity(4)
+                    .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                    .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                    .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
+                    .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
+                    .spacing(8))
+                .spacing(14)
+                .align_x(Alignment::Center)
+        )
+        .padding(28)
+        .width(Length::Fill)
+        .center_x(Length::Fill);
+
+        let metadata: Element<'_, Message> = if let Some(dab) = &self.radio_now_playing.dab {
+            let ensemble = dab.ensemble_label.as_deref().unwrap_or("DAB+ ensemble");
+            let service = dab.service_label.as_deref().unwrap_or(station);
+            let dynamic = dab.dynamic_label.as_deref().unwrap_or(title);
+            let pty = dab.programme_type.as_deref().unwrap_or("Digital radio");
+            widget::column::with_capacity(4)
+                .push(widget::text::body(format!("{ensemble}  ·  {service}")))
+                .push(widget::text::body(dynamic))
+                .push(widget::text::caption(pty))
+                .push(widget::text::caption(dab.bitrate_kbps.map(|value| format!("{value} kbps")).unwrap_or_else(|| "DAB+".into())))
+                .into()
+        } else {
+            widget::column::with_capacity(2)
+                .push(widget::text::body("Live programme information appears here when supplied by the station."))
+                .push(widget::text::caption("DAB+ Dynamic Label and slideshow metadata are represented in the radio model. A compatible DAB+ receiver is required for over-the-air reception."))
+                .into()
+        };
+
+        widget::column::with_capacity(5)
+            .push(widget::text::title1("Radio"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
+                .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
+                .spacing(8))
+            .push(widget::row::with_capacity(2)
+                .push(widget::container(presets).width(260).height(Length::Fill))
+                .push(widget::column::with_capacity(2)
+                    .push(dial)
+                    .push(metadata)
+                    .spacing(16)
+                    .width(Length::Fill))
+                .spacing(24)
+                .height(Length::Fill))
+            .push(widget::text::body(&self.status))
+            .spacing(16)
+            .height(Length::Fill)
+            .into()
+    }
 }
 
 fn nav_button(label: &'static str, target: Page) -> Element<'static, Message> {
@@ -280,6 +375,26 @@ fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Mes
         .push(widget::text::body(description))
         .spacing(16)
         .into()
+}
+
+async fn import_fritzbox() -> Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String> {
+    let result = crate::fritzbox::discover_and_fetch().await?;
+    let host = result.catalogue.base_url.as_ref().and_then(Url::host_str).unwrap_or("FRITZ!Box").to_owned();
+    let source = format!("fritzbox:{host}");
+    let data_dir = app_data_dir()?;
+    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+    store.import_playlist(&source, &result.playlist).map_err(|error| error.to_string())?;
+
+    let tv = result.playlist.tv().map(|channel| {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("TV").to_owned());
+        (channel.name.clone(), detail, channel.url.to_string())
+    }).collect();
+    let radio = result.playlist.radio().map(|channel| {
+        let detail = channel.group.clone().unwrap_or_else(|| "Radio".to_owned());
+        (channel.name.clone(), detail, channel.url.to_string())
+    }).collect();
+    Ok((tv, radio, format!("FRITZ!Box at {host}")))
 }
 
 async fn import_playlist() -> Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String> {
