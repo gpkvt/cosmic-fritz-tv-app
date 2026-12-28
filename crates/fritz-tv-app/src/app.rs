@@ -554,7 +554,7 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = channel.logo.clone();
                         let now = chrono::Utc::now().timestamp();
                         let current = self.programmes.iter()
-                            .find(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.contains(now))
+                            .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
                             .cloned();
                         let next = self.programmes.iter()
                             .filter(|programme| (programme.channel_id == channel.name || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())) && programme.start >= now)
@@ -885,6 +885,9 @@ impl TvApp {
     fn start_background_epg_scan(&mut self) {
         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
         let mut channels = Vec::<String>::new();
+        let channel_names: HashMap<String, String> = self.tv_channels.iter()
+            .map(|channel| (normalize_epg_channel_name(&channel.name), channel.name.clone()))
+            .collect();
         for channel in &self.tv_channels {
             for url in std::iter::once(channel.url.clone())
                 .chain(channel.hd_url.iter().cloned())
@@ -897,7 +900,7 @@ impl TvApp {
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
         self.epg_scan_task = Some(tokio::spawn(async move {
-            run_background_epg_scan(channels, pools, queue).await;
+            run_background_epg_scan(channels, channel_names, pools, queue).await;
         }));
     }
 
@@ -1422,6 +1425,18 @@ fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
     None
 }
 
+
+fn normalize_epg_channel_name(name: &str) -> String {
+    let base = channel_variant_suffix(name).map(|(base, _)| base).unwrap_or(name);
+    normalized_channel_identity(base)
+}
+
+fn programme_matches_channel(programme: &Programme, channel: &ChannelEntry) -> bool {
+    programme.channel_id == channel.name
+        || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())
+        || normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&channel.name)
+}
+
 fn normalized_channel_identity(name: &str) -> String {
     name.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -1670,6 +1685,7 @@ fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
 /// try_tune(), so an occupied tuner is never waited on or taken from playback.
 async fn run_background_epg_scan(
     channel_urls: Vec<String>,
+    channel_names: HashMap<String, String>,
     pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
 ) {
@@ -1685,11 +1701,11 @@ async fn run_background_epg_scan(
 
         // PAT plus DVB EIT: enough to collect schedule/now-next data without
         // streaming every elementary audio/video PID from the multiplex.
-        params.pids = "0,18".into();
+        params.pids = "0,17,18".into();
         if let Some((_, value)) = params.parameters.iter_mut().find(|(key, _)| key == "pids") {
-            *value = "0,18".into();
+            *value = "0,17,18".into();
         } else {
-            params.parameters.push(("pids".into(), "0,18".into()));
+            params.parameters.push(("pids".into(), "0,17,18".into()));
         }
         let key = (server, params.source, params.frequency_mhz, params.symbol_rate, params.modulation.clone());
         if seen.insert(key) {
@@ -1717,7 +1733,9 @@ async fn run_background_epg_scan(
             };
             let expected_rtp = SocketAddr::new(server.ip(), rtp_port);
             let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-            let mut assembler = fritz_tv_core::EitSectionAssembler::default();
+            let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
+            let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
+            let mut service_names = HashMap::<u16, String>::new();
             let mut buffer = vec![0u8; 65536];
             let mut last_keepalive = Instant::now();
 
@@ -1730,11 +1748,26 @@ async fn run_background_epg_scan(
                         if let Ok(packet) = RtpPacket::parse(&buffer[..length]) {
                             if let Ok(ts) = packet.mpeg_ts() {
                                 for ts_packet in ts.chunks_exact(188) {
-                                    if let Ok(sections) = assembler.push_ts_packet(ts_packet) {
+                                    if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
+                                        for section in sections {
+                                            if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
+                                                for service in services {
+                                                    service_names.insert(service.service_id, service.name);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
                                         for section in sections {
                                             if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                                 for event in events {
-                                                    enqueue_eit(&eit_queue, event.programme);
+                                                    let mut programme = event.programme;
+                                                    if let Some(service_name) = service_names.get(&event.service_id) {
+                                                        if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                                            programme.channel_id = channel_name.clone();
+                                                        }
+                                                    }
+                                                    enqueue_eit(&eit_queue, programme);
                                                 }
                                             }
                                         }
