@@ -1174,16 +1174,23 @@ impl TvApp {
 
         if let Some(channel) = channel {
             let now = chrono::Utc::now().timestamp();
-            let current_show = self.programme_candidates(channel)
-                .into_iter()
-                .filter_map(|index| self.programmes.get(index))
+            let candidates = self.programme_candidates(channel);
+            let current_show = candidates.iter()
+                .filter_map(|index| self.programmes.get(*index))
                 .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now));
+            let next_show = candidates.iter()
+                .filter_map(|index| self.programmes.get(*index))
+                .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
+                .min_by_key(|programme| programme.start);
 
-            let mut heading = widget::column::with_capacity(2)
+            let mut heading = widget::column::with_capacity(3)
                 .push(widget::text::title1(&channel.name))
                 .spacing(2);
             if let Some(programme) = current_show {
                 heading = heading.push(widget::text::caption(&programme.title));
+            }
+            if let Some(programme) = next_show {
+                heading = heading.push(widget::text::caption(format!("Next: {}", programme.title)));
             }
             heading.into()
         } else {
