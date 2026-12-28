@@ -2317,7 +2317,12 @@ async fn run_satip_stream(
                     None => break Err("SAT>IP channel switch channel closed".into()),
                 }
             }
-            _ = keepalive.tick() => Err(SatIpError::Timeout),
+            _ = keepalive.tick() => {
+                match lease.session().keep_alive_connection().await {
+                    Ok(()) => continue,
+                    Err(error) => break Err(format!("SAT>IP keepalive failed: {error}")),
+                }
+            },
         } {
             Ok((length, source)) => {
                 if source != expected_rtp {
