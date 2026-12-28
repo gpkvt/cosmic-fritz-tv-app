@@ -218,6 +218,23 @@ mod tests {
     }
 
     #[test]
+    fn calculates_avm_pbkdf2_challenge_response() {
+        let challenge = "2$10000$5A1711$2000$5A1722";
+        let response = challenge_response_value(challenge, "1example!").unwrap();
+        assert_eq!(
+            response,
+            "5A1722$4e9d50a1cbf1ed3b389320e9364483f270183865ad9e1c7693108e23aa7a0655"
+        );
+    }
+
+    #[test]
+    fn extracts_session_xml_fields() {
+        let xml = "<SessionInfo><SID>0123456789abcdef</SID><Challenge>2$1$aa$1$bb</Challenge></SessionInfo>";
+        assert_eq!(xml_tag(xml, "SID").as_deref(), Some("0123456789abcdef"));
+        assert_eq!(xml_tag(xml, "Challenge").as_deref(), Some("2$1$aa$1$bb"));
+    }
+
+    #[test]
     fn parses_ssdp_headers_case_insensitively() {
         let response = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.42.1:49000/igddesc.xml\r\nSERVER: FRITZ!Box\r\n\r\n";
         assert_eq!(header(response, "location").as_deref(), Some("http://192.168.42.1:49000/igddesc.xml"));
