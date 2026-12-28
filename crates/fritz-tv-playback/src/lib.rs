@@ -135,7 +135,9 @@ impl Player {
         // arrival-ordered MPEG-TS payloads directly into appsrc.
         let rtp_jitterbuffer = gst::ElementFactory::make("rtpjitterbuffer")
             .name("rtp_jitterbuffer").build()?;
-        rtp_jitterbuffer.set_property("latency", 100u32);
+        // A 500 ms reorder window absorbs short Wi-Fi scheduling bursts
+        // and packet reordering before MPEG-TS reaches the demuxer.
+        rtp_jitterbuffer.set_property("latency", 500u32);
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
@@ -144,7 +146,9 @@ impl Player {
         // broadcast timing. SAT>IP arrives over a low-jitter wired/Wi-Fi LAN;
         // keep a modest buffer for packet jitter without adding most of a
         // second to every initial tune and channel change.
-        demux.set_property("latency", 150i32);
+        // Keep enough PCR/transport-stream timing headroom for brief
+        // arrival jitter instead of treating every late burst as a stall.
+        demux.set_property("latency", 500i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
@@ -189,8 +193,13 @@ impl Player {
         // Input buffers are timestamped from RTP (90 kHz) in push_rtp().
         // Arrival-time stamping would inject UDP jitter into playback cadence.
         appsrc.set_property("do-timestamp", false);
-        appsrc.set_property("block", true);
+        // Never let downstream decoding stall the UDP receive task. Keep
+        // a bounded queue and discard the oldest queued RTP datagrams only
+        // under sustained overload; the RTP jitter buffer then detects gaps.
+        appsrc.set_property("block", false);
         appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 4096u64);
+        appsrc.set_property_from_str("leaky-type", "downstream");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
             .field("media", "video")
             .field("encoding-name", "MP2T")
