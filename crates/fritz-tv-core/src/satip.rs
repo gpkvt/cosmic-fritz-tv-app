@@ -270,6 +270,25 @@ impl RtspSession {
         ensure_ok(&response)
     }
 
+    /// Change channels inside the existing SAT>IP session with PLAY.
+    /// The SAT>IP specification explicitly supports this without a new SETUP.
+    pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT_CSEQ: AtomicU32 = AtomicU32::new(3);
+
+        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
+            .await.map_err(|_| SatIpError::Timeout)??;
+        let query = params.satip_uri(self.target.server).query().unwrap_or("").to_owned();
+        let uri = format!("{}?{query}", self.stream_uri());
+        let cseq = NEXT_CSEQ.fetch_add(1, Ordering::Relaxed);
+        let req = format!(
+            "PLAY {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            self.session_id
+        );
+        let response = exchange(&mut control, &req, self.target.timeout).await?;
+        ensure_ok(&response)
+    }
+
     pub async fn teardown(&mut self) -> Result<(), SatIpError> {
         self.cseq += 1;
         let uri = self.stream_uri();
