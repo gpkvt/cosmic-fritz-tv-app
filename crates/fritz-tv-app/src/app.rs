@@ -846,35 +846,87 @@ impl TvApp {
     }
     fn guide_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
-        let upcoming = self.programmes.iter().enumerate().filter(|(_, p)| p.end > now).take(100);
-        let mut list = widget::column::with_capacity(self.programmes.len().min(100) + 2).spacing(10);
-        if self.programmes.is_empty() {
-            list = list.push(widget::text::body("No programme data yet. Import an XMLTV .xml or .xml.gz guide to populate the schedule."));
+        let mut rows = widget::column::with_capacity(self.tv_channels.len().max(1)).spacing(8);
+        if self.tv_channels.is_empty() {
+            rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
-            for (index, programme) in upcoming {
-                let start = chrono::DateTime::from_timestamp(programme.start, 0)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %H:%M").to_string())
-                    .unwrap_or_else(|| "Time unavailable".into());
-                let end = chrono::DateTime::from_timestamp(programme.end, 0)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                    .unwrap_or_default();
-                let detail = format!("{}  ·  {}–{}", programme.channel_id, start, end);
-                let mut row = widget::row::with_capacity(2).spacing(12);
-                row = row.push(widget::column::with_capacity(3)
-                    .push(widget::text::title3(&programme.title))
-                    .push(widget::text::caption(detail))
-                    .push(widget::text::body(programme.subtitle.as_deref().or(programme.description.as_deref()).unwrap_or("")))
-                    .width(Length::Fill));
-                row = row.push(widget::button::text("Remind me").on_press(Message::SetReminder(index)));
-                list = list.push(row);
+            for (channel_index, channel) in self.tv_channels.iter().enumerate() {
+                let current = self.programmes.iter()
+                    .enumerate()
+                    .filter(|(_, programme)| programme.channel_id == channel.name && programme.contains(now))
+                    .min_by_key(|(_, programme)| programme.start);
+                let next = self.programmes.iter()
+                    .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+                    .min_by_key(|programme| programme.start);
+                let logo: Element<'_, Message> = channel.logo.as_ref()
+                    .map(|path| {
+                        let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        widget::image(handle).width(76).height(52).into()
+                    })
+                    .unwrap_or_else(|| widget::container(widget::text::title3("TV"))
+                        .width(76).height(52).center_x(Length::Fill).center_y(Length::Fill).into());
+                let (now_title, now_time, reminder): (String, String, Element<'_, Message>) =
+                    if let Some((programme_index, programme)) = current {
+                        let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                            .unwrap_or_else(|| "--:--".into());
+                        let end = chrono::DateTime::from_timestamp(programme.end, 0)
+                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                            .unwrap_or_else(|| "--:--".into());
+                        (programme.title.clone(), format!("{start}–{end}"),
+                            widget::button::text("Remind me").on_press(Message::SetReminder(programme_index)).into())
+                    } else {
+                        ("Programme information unavailable".into(), "No current listing".into(),
+                            widget::text::caption("").into())
+                    };
+                let next_text = next.map(|programme| {
+                    let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                        .unwrap_or_else(|| "--:--".into());
+                    format!("{start}  ·  {}", programme.title)
+                }).unwrap_or_else(|| "No upcoming listing".into());
+                let now_progress = current.map(|(_, programme)| {
+                    let duration = (programme.end - programme.start).max(1) as f64;
+                    ((now - programme.start) as f64 / duration).clamp(0.0, 1.0) as f32
+                }).unwrap_or(0.0);
+                let row = widget::row::with_capacity(4)
+                    .push(widget::button::custom(logo)
+                        .on_press(Message::SelectChannel(channel_index))
+                        .width(Length::Fixed(92.0)))
+                    .push(widget::column::with_capacity(2)
+                        .push(widget::button::text(&channel.name).on_press(Message::SelectChannel(channel_index)))
+                        .push(widget::text::caption(channel.detail.clone()))
+                        .width(Length::Fixed(180.0))
+                        .spacing(4))
+                    .push(widget::column::with_capacity(4)
+                        .push(widget::text::caption("NOW"))
+                        .push(widget::text::title3(now_title))
+                        .push(widget::text::caption(now_time))
+                        .push(widget::progress_bar(0.0..=1.0, now_progress))
+                        .width(Length::Fill)
+                        .spacing(3))
+                    .push(widget::column::with_capacity(2)
+                        .push(widget::text::caption("NEXT"))
+                        .push(widget::text::body(next_text))
+                        .width(Length::Fixed(280.0))
+                        .spacing(4))
+                    .push(reminder)
+                    .spacing(12)
+                    .align_y(Alignment::Center);
+                rows = rows.push(widget::container(row).padding(10).width(Length::Fill));
             }
         }
         widget::column::with_capacity(4)
             .push(widget::text::title1("Programme guide"))
-            .push(widget::text::caption("Reminders are saved locally and trigger a desktop notification five minutes before programme start."))
-            .push(widget::scrollable(list).height(Length::Fill))
+            .push(widget::text::caption(format!(
+                "{} TV channels · current and next programme · EPG data from XMLTV and received DVB EIT",
+                self.tv_channels.len()
+            )))
+            .push(widget::scrollable(rows).height(Length::Fill))
             .push(status_row(&self.status))
-            .spacing(16).height(Length::Fill).into()
+            .spacing(12)
+            .height(Length::Fill)
+            .into()
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
