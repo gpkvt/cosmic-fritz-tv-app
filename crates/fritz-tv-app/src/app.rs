@@ -9,7 +9,7 @@ use std::time::Duration;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page { Tv, Radio, Guide, Recordings }
+pub enum Page { Tv, Radio, Guide, Recordings, Settings }
 
 impl Page {
     fn title(self) -> &'static str {
@@ -18,6 +18,7 @@ impl Page {
             Self::Radio => "Radio channels",
             Self::Guide => "Programme guide",
             Self::Recordings => "Recordings",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -127,6 +128,7 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
+            .push(nav_button("Settings", Page::Settings))
             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
@@ -139,6 +141,7 @@ impl cosmic::Application for TvApp {
             Page::Radio => self.radio_page(),
             Page::Guide => self.guide_page(),
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
+            Page::Settings => self.settings_page(),
         };
 
         let content = widget::column::with_capacity(2)
@@ -178,7 +181,7 @@ impl cosmic::Application for TvApp {
             Message::FritzBoxDiscovered(result) => match result {
                 Ok(host) => {
                     self.status = format!(
-                        "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then choose Import M3U / M3U8 here. The exported playlist contains the channel stream URLs used for playback."
+                        "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then open Settings here and import the exported M3U playlist."
                     );
                 }
                 Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
@@ -476,9 +479,7 @@ impl TvApp {
         widget::column::with_capacity(6)
             .push(widget::text::title1(self.page.title()))
             .push(widget::text::body(&self.status))
-            .push(widget::row::with_capacity(6)
-                .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
-                .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
+            .push(widget::row::with_capacity(4)
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
                 .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
@@ -519,14 +520,29 @@ impl TvApp {
             }
         }
         widget::column::with_capacity(4)
-            .push(widget::row::with_capacity(2)
-                .push(widget::text::title1("Programme guide"))
-                .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
-                .spacing(12).align_y(Alignment::Center))
+            .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption("Reminders are saved locally and trigger a desktop notification five minutes before programme start."))
             .push(widget::scrollable(list).height(Length::Fill))
             .push(widget::text::caption(&self.status))
             .spacing(16).height(Length::Fill).into()
+    }
+
+    fn settings_page(&self) -> Element<'_, Message> {
+        widget::column::with_capacity(6)
+            .push(widget::text::title1("Settings"))
+            .push(widget::text::title3("TV and radio sources"))
+            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server, or import a channel playlist. Imported TV and radio stations appear in their respective channel lists."))
+            .push(widget::row::with_capacity(2)
+                .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
+                .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
+                .spacing(10))
+            .push(widget::text::title3("Programme guide"))
+            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders."))
+            .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
+            .push(widget::text::caption(&self.status))
+            .spacing(16)
+            .height(Length::Fill)
+            .into()
     }
 
     fn radio_page(&self) -> Element<'_, Message> {
@@ -628,12 +644,7 @@ impl TvApp {
             .width(Length::Fill);
 
         widget::column::with_capacity(4)
-            .push(widget::row::with_capacity(3)
-                .push(widget::text::title1("Radio"))
-                .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
-                .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
-                .spacing(10)
-                .align_y(Alignment::Center))
+            .push(widget::text::title1("Radio"))
             .push(widget::row::with_capacity(2)
                 .push(widget::container(stations).width(260).height(Length::Fill))
                 .push(widget::column::with_capacity(2)
