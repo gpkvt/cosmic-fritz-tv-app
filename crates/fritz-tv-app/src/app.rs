@@ -59,6 +59,9 @@ pub enum Message {
     TeletextHome,
     DiscoverFritzBox,
     FritzBoxAddressChanged(String),
+    FritzBoxUsernameChanged(String),
+    FritzBoxPasswordChanged(String),
+    ImportFritzBox,
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -101,6 +104,8 @@ pub struct TvApp {
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
+    fritzbox_username: String,
+    fritzbox_password: String,
     fritzbox_discovery_progress: Arc<Mutex<Option<String>>>,
     fritzbox_discovery_active: bool,
     status: String,
@@ -151,6 +156,8 @@ impl cosmic::Application for TvApp {
             satip_progress: Arc::new(Mutex::new(None)),
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
+            fritzbox_username: String::new(),
+            fritzbox_password: String::new(),
             fritzbox_discovery_progress: Arc::new(Mutex::new(None)),
             fritzbox_discovery_active: false,
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
@@ -297,6 +304,23 @@ impl cosmic::Application for TvApp {
             }
             Message::FritzBoxAddressChanged(address) => {
                 self.fritzbox_address = address;
+            }
+            Message::FritzBoxUsernameChanged(username) => {
+                self.fritzbox_username = username;
+            }
+            Message::FritzBoxPasswordChanged(password) => {
+                self.fritzbox_password = password;
+            }
+            Message::ImportFritzBox => {
+                let address = self.fritzbox_address.clone();
+                let username = self.fritzbox_username.clone();
+                let password = self.fritzbox_password.clone();
+                self.fritzbox_password.clear();
+                self.status = "Connecting to FRITZ!Box and downloading HD, SD and radio channel lists…".into();
+                self.record_status();
+                return cosmic::task::future(async move {
+                    Message::PlaylistLoaded(import_fritzbox_playlist(address, username, password).await)
+                });
             }
             Message::AddManualFritzBox => {
                 match crate::fritzbox::validate_manual_address(&self.fritzbox_address) {
@@ -1011,7 +1035,19 @@ impl TvApp {
                     .width(Length::Fill))
                 .push(widget::button::text("Add server").on_press(Message::AddManualFritzBox))
                 .spacing(10))
-            .push(widget::text::caption("Enter the FRITZ!Box LAN IPv4 address. The address is saved for future launches; channels are added by importing the FRITZ!Box M3U export."))
+            .push(widget::text::caption("Enter the FRITZ!Box LAN IPv4 address. The address is saved for future launches."))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("Username (optional)", &self.fritzbox_username)
+                    .on_input(Message::FritzBoxUsernameChanged)
+                    .width(Length::Fill))
+                .push(widget::text_input("Password (optional)", &self.fritzbox_password)
+                    .secure(true)
+                    .on_input(Message::FritzBoxPasswordChanged)
+                    .width(Length::Fill))
+                .spacing(10))
+            .push(widget::button::text("Import channels + logos from FRITZ!Box")
+                .on_press(Message::ImportFritzBox))
+            .push(widget::text::caption("Downloads the FRITZ!Box HD, SD and radio M3U lists. Credentials are used only for this request and are not saved. Logos are downloaded and cached when logo URLs are present in the lists."))
             .push(widget::text::title3("Programme guide"))
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
@@ -1189,6 +1225,26 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
         (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone())
     }).collect()
+}
+
+
+async fn import_fritzbox_playlist(
+    address: String,
+    username: String,
+    password: String,
+) -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
+    let address = crate::fritzbox::validate_manual_address(&address)?;
+    let playlist = crate::fritzbox::fetch_channel_playlist(&address, &username, &password).await?;
+    let logo_count = playlist.channels.iter().filter(|channel| channel.logo.is_some()).count();
+    let data_dir = app_data_dir()?;
+    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+    let source = format!("FRITZ!Box at {address}");
+    store.import_playlist(&source, &playlist).map_err(|error| error.to_string())?;
+    let tv = channel_entries(playlist.tv()).await;
+    let radio = channel_entries(playlist.radio()).await;
+    let source = format!("{source} · {logo_count} logo URL(s) in channel lists");
+    Ok((tv, radio, source))
 }
 
 async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
