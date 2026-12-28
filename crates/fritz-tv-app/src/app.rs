@@ -152,7 +152,7 @@ impl cosmic::Application for TvApp {
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url)| ChannelEntry { name, detail, url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
                     }
@@ -161,8 +161,8 @@ impl cosmic::Application for TvApp {
             },
             Message::PlaylistLoaded(result) => match result {
                 Ok((tv, radio, source)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url)| ChannelEntry { name, detail, url }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url)| ChannelEntry { name, detail, url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
                 Err(error) if error == "Import cancelled" => {}
@@ -318,14 +318,24 @@ impl TvApp {
         let title = self.radio_now_playing.title.as_deref().unwrap_or("Select a station");
         let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Your radio, reimagined");
         let source = self.radio_now_playing.source_label.as_deref().unwrap_or("DAB+  ·  FM  ·  INTERNET");
+        let station_artwork: Element<'_, Message> = self.selected_channel
+            .and_then(|index| self.radio_channels.get(index))
+            .and_then(|channel| channel.logo.as_ref())
+            .map(|path| {
+                let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                widget::image(handle).width(160).height(100).into()
+            })
+            .unwrap_or_else(|| widget::text::title1("◉").into());
         let dial = widget::container(
-            widget::column::with_capacity(7)
+            widget::column::with_capacity(8)
                 .push(widget::text::caption("COSMIC RADIO  /  DIGITAL RECEIVER"))
+                .push(station_artwork)
                 .push(widget::text::title1("◉  ON AIR"))
                 .push(widget::text::title2(station))
                 .push(widget::text::title3(title))
                 .push(widget::text::body(artist))
                 .push(widget::text::caption(source))
+                .push(widget::text::caption("87.5 ── 90 ── 94 ── 98 ── 102 ── 108 MHz"))
                 .push(widget::row::with_capacity(4)
                     .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                     .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
