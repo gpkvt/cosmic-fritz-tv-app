@@ -936,7 +936,7 @@ async fn run_satip_stream(
     let mut buffer = vec![0u8; 65536];
     let mut rtcp_buffer = vec![0u8; 8192];
     let mut rtcp_packets = 0u64;
-    let mut last_rtcp_status: Option<String> = None;
+    let mut last_rtcp_lock: Option<bool> = None;
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
