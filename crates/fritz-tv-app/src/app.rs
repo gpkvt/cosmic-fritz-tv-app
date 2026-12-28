@@ -1,10 +1,10 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::{DvbCParams, Playlist, RadioNowPlaying, RtpPacket, SatIpError, TunerPool};
+use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
-use std::{path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::Duration;
 use url::Url;
 
@@ -43,6 +43,10 @@ pub enum Message {
     VolumeDown,
     VolumeUp,
     DiscoverFritzBox,
+    ImportEpg,
+    EpgLoaded(Result<Vec<Programme>, String>),
+    SetReminder(usize),
+    ReminderTick,
 }
 
 pub struct TvApp {
@@ -57,6 +61,7 @@ pub struct TvApp {
     muted: bool,
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
+    programmes: Vec<Programme>,
     playback_active: bool,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -90,6 +95,7 @@ impl cosmic::Application for TvApp {
             muted: false,
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
+            programmes: Vec::new(),
             playback_active: false,
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
@@ -101,7 +107,10 @@ impl cosmic::Application for TvApp {
         let library_task = cosmic::task::future(async {
             Message::LibraryLoaded(load_saved_channels().await)
         });
-        (app, Task::batch(vec![title_task, library_task]))
+        let epg_task = cosmic::task::future(async {
+            Message::EpgLoaded(load_saved_programmes().await)
+        });
+        (app, Task::batch(vec![title_task, library_task, epg_task]))
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -117,7 +126,7 @@ impl cosmic::Application for TvApp {
         let main = match self.page {
             Page::Tv => self.channel_page(&self.tv_channels),
             Page::Radio => self.radio_page(),
-            Page::Guide => placeholder_page("Programme guide", "Programme data will appear here when an EPG source is configured."),
+            Page::Guide => self.guide_page(),
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
         };
 
@@ -135,11 +144,13 @@ impl cosmic::Application for TvApp {
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
+        let mut subscriptions = vec![
+            cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
+        ];
         if self.playback_active && self.player.is_some() {
-            cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FrameTick)
-        } else {
-            Subscription::none()
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FrameTick));
         }
+        Subscription::batch(subscriptions)
     }
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
@@ -157,6 +168,47 @@ impl cosmic::Application for TvApp {
                 return cosmic::task::future(async {
                     Message::PlaylistLoaded(import_playlist().await)
                 });
+            }
+            Message::ImportEpg => {
+                self.status = "Importing XMLTV programme guide…".into();
+                return cosmic::task::future(async { Message::EpgLoaded(import_xmltv().await) });
+            }
+            Message::EpgLoaded(result) => match result {
+                Ok(programmes) => {
+                    self.programmes = programmes;
+                    self.status = format!("Loaded {} programme entries into the guide.", self.programmes.len());
+                }
+                Err(error) if error == "EPG import cancelled" => {}
+                Err(error) => self.status = format!("EPG import failed: {error}"),
+            },
+            Message::SetReminder(index) => {
+                if let Some(programme) = self.programmes.get(index).cloned() {
+                    let notify_at = programme.start.saturating_sub(300);
+                    match app_data_dir().and_then(|dir| {
+                        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                        let store = Store::open(dir.join("tv.sqlite3")).map_err(|e| e.to_string())?;
+                        store.set_reminder(&programme.id, &programme.channel_id, notify_at).map_err(|e| e.to_string())
+                    }) {
+                        Ok(()) => self.status = format!("Reminder set for {} (5 minutes before start).", programme.title),
+                        Err(error) => self.status = format!("Could not save reminder: {error}"),
+                    }
+                }
+            }
+            Message::ReminderTick => {
+                let now = chrono::Utc::now().timestamp();
+                if let Ok(dir) = app_data_dir() {
+                    if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
+                        if let Ok(due) = store.due_reminders(now) {
+                            for programme in due {
+                                let summary = format!("{} starts in 5 minutes", programme.title);
+                                let body = format!("{} · {}", programme.channel_id, programme.description.as_deref().unwrap_or("Programme reminder"));
+                                if notify_rust::Notification::new().summary(&summary).body(&body).appname("COSMIC FRITZ! TV").show().is_ok() {
+                                    let _ = store.mark_reminder_notified(&programme.id, now);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
@@ -374,6 +426,42 @@ impl TvApp {
             .height(Length::Fill)
             .into()
     }
+    fn guide_page(&self) -> Element<'_, Message> {
+        let now = chrono::Utc::now().timestamp();
+        let upcoming = self.programmes.iter().enumerate().filter(|(_, p)| p.end > now).take(100);
+        let mut list = widget::column::with_capacity(self.programmes.len().min(100) + 2).spacing(10);
+        if self.programmes.is_empty() {
+            list = list.push(widget::text::body("No programme data yet. Import an XMLTV .xml or .xml.gz guide to populate the schedule."));
+        } else {
+            for (index, programme) in upcoming {
+                let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %H:%M").to_string())
+                    .unwrap_or_else(|| "Time unavailable".into());
+                let end = chrono::DateTime::from_timestamp(programme.end, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                    .unwrap_or_default();
+                let detail = format!("{}  ·  {}–{}", programme.channel_id, start, end);
+                let mut row = widget::row::with_capacity(2).spacing(12);
+                row = row.push(widget::column::with_capacity(3)
+                    .push(widget::text::title3(&programme.title))
+                    .push(widget::text::caption(detail))
+                    .push(widget::text::body(programme.subtitle.as_deref().or(programme.description.as_deref()).unwrap_or("")))
+                    .width(Length::Fill));
+                row = row.push(widget::button::text("Remind me").on_press(Message::SetReminder(index)));
+                list = list.push(row);
+            }
+        }
+        widget::column::with_capacity(4)
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::title1("Programme guide"))
+                .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
+                .spacing(12).align_y(Alignment::Center))
+            .push(widget::text::caption("Reminders are saved locally and trigger a desktop notification five minutes before programme start."))
+            .push(widget::container(list).height(Length::Fill))
+            .push(widget::text::caption(&self.status))
+            .spacing(16).height(Length::Fill).into()
+    }
+
     fn radio_page(&self) -> Element<'_, Message> {
         let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(6);
         stations = stations.push(widget::text::title3("YOUR STATIONS"));
@@ -578,6 +666,36 @@ async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<St
     let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
     let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
     Ok((tv, radio))
+}
+
+async fn import_xmltv() -> Result<Vec<Programme>, String> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .add_filter("XMLTV programme guides", &["xml", "xmltv"])
+        .pick_file().await else { return Err("EPG import cancelled".into()); };
+    let bytes = file.read().await;
+    let input = String::from_utf8(bytes).map_err(|e| format!("XMLTV file is not UTF-8: {e}"))?;
+    let mut guide = XmltvGuide::parse(&input).map_err(|e| e.to_string())?;
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let store = Store::open(dir.join("tv.sqlite3")).map_err(|e| e.to_string())?;
+    let channels = store.load_channels().map_err(|e| e.to_string())?;
+    let xml_names: HashMap<String, String> = guide.channels.iter()
+        .map(|channel| (channel.id.clone(), channel.display_name.clone())).collect();
+    for programme in &mut guide.programmes {
+        let display_name = xml_names.get(&programme.channel_id).map(String::as_str).unwrap_or("");
+        if let Some(channel) = channels.iter().find(|channel| {
+            channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())
+                || (!display_name.is_empty() && channel.name.eq_ignore_ascii_case(display_name))
+        }) { programme.channel_id = channel.name.clone(); }
+        store.upsert_programme(programme).map_err(|e| e.to_string())?;
+    }
+    Ok(store.load_programmes().map_err(|e| e.to_string())?)
+}
+
+async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
+    let database = app_data_dir()?.join("tv.sqlite3");
+    if !database.exists() { return Ok(Vec::new()); }
+    Store::open(database).map_err(|e| e.to_string())?.load_programmes().map_err(|e| e.to_string())
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
