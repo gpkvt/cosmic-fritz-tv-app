@@ -1,6 +1,6 @@
 use fritz_tv_core::{FritzBoxCatalogue, FritzBoxEndpoints, Playlist};
 use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
-use tokio::{net::UdpSocket, time::timeout};
+use tokio::{net::{lookup_host, UdpSocket}, time::timeout};
 use url::Url;
 
 const SSDP_ADDR: &str = "239.255.255.250:1900";
@@ -129,7 +129,15 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
     // while the SAT>IP search response is filtered by intermediate Wi-Fi gear.
     // Accept a FRITZ!Box root-device response, but never arbitrary DLNA devices.
     if found.is_empty() {
-        return Err("No FRITZ!Box SAT>IP discovery response was received.".into());
+        if let Ok(addresses) = lookup_host(("fritz.box", 80)).await {
+            if let Some(address) = addresses.into_iter().find(|address| address.is_ipv4()) {
+                let base = Url::parse(&format!("http://{}/", address.ip())).map_err(|error| error.to_string())?;
+                found.insert(base.to_string(), Some("FRITZ!Box via fritz.box DNS".into()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err("No FRITZ!Box SAT>IP server was found through SSDP or fritz.box DNS.".into());
     }
     Ok(found.into_iter().filter_map(|(base, name)| Url::parse(&base).ok().map(|url| (url, name))).collect())
 }
