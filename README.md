@@ -53,9 +53,9 @@ Useful targets include `make check`, `make test`, `make fmt`, `make fmt-check`, 
 
 DVB-C tuning is represented as SAT>IP query parameters, for example:
 
-`rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc&sr=6900&mtype=256qam&pids=all`
+`rtsp://192.168.42.1:554/?avm=1&freq=386&bw=8&msys=dvbc&mtype=256qam&sr=6900&specinv=0&pids=0,16,17,18,20`
 
-The FRITZ!Box's assigned `com.ses.streamID` is used for subsequent PLAY and TEARDOWN requests. A successful RTSP SETUP alone does not prove that the selected frequency carries a valid transport stream.
+The original channel query is preserved in RTSP SETUP, including FRITZ!Box-specific `avm=1`, `bw` and `specinv` parameters. The FRITZ!Box's assigned `com.ses.streamID` is used for subsequent PLAY and TEARDOWN requests. A successful RTSP SETUP alone does not prove that the selected frequency carries a valid transport stream.
 
 ## Planned milestones
 
