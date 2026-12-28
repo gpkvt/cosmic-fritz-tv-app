@@ -2,10 +2,11 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{Player, VideoFrame};
+use fritz_tv_playback::{Player, TsInput, VideoFrame};
 use fritz_tv_store::Store;
 use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +116,8 @@ pub struct TvApp {
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
+    satip_switch: Option<mpsc::UnboundedSender<(DvbCParams, TsInput)>>,
+    satip_server: Option<String>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -180,6 +183,8 @@ impl cosmic::Application for TvApp {
             programme_info_visible: true,
             programme_info_until: None,
             satip_task: None,
+            satip_switch: None,
+            satip_server: None,
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -392,6 +397,8 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         if let Some(task) = self.satip_task.take() { task.abort(); }
+                        self.satip_switch = None;
+                        self.satip_server = None;
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -543,6 +550,8 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, source)) => {
                     if self.clear_channels_on_import {
                         if let Some(task) = self.satip_task.take() { task.abort(); }
+                        self.satip_switch = None;
+                        self.satip_server = None;
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.selected_channel = None;
@@ -630,17 +639,59 @@ impl cosmic::Application for TvApp {
                     }
                     if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                     if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
-                    if let Some(task) = self.satip_task.take() { task.abort(); }
+                    let parsed_url = Url::parse(&channel.url).ok();
+                    let satip_params = parsed_url.as_ref()
+                        .map(DvbCParams::from_satip_url)
+                        .transpose();
+                    let server_key = parsed_url.as_ref()
+                        .filter(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
+                        .map(|url| format!("{}:{}", url.host_str().unwrap_or_default(), url.port().unwrap_or(554)));
+                    let switch_params = satip_params.as_ref().ok()
+                        .and_then(|value| value.as_ref())
+                        .and_then(|value| value.as_ref())
+                        .cloned();
+                    let reuse_session = switch_params.is_some()
+                        && server_key.is_some()
+                        && self.satip_server == server_key
+                        && self.satip_switch.is_some();
+
                     if let Some(player) = &mut self.player {
-                        let parsed_url = Url::parse(&channel.url).ok();
-                        let satip_params = parsed_url.as_ref()
-                            .map(DvbCParams::from_satip_url)
-                            .transpose();
+                        if reuse_session {
+                            // SAT>IP channel changes are PLAY requests within the
+                            // existing session. Rebuild only the local demux/decoder
+                            // graph, then hand the new appsrc to the live RTP receiver.
+                            let params = switch_params.expect("reusable SAT>IP parameters exist");
+                            match player.start_mpeg_ts() {
+                                Ok(input) => {
+                                    player.set_volume(self.volume);
+                                    player.set_muted(self.muted);
+                                    let sent = self.satip_switch.as_ref()
+                                        .is_some_and(|sender| sender.send((params, input)).is_ok());
+                                    if sent {
+                                        self.status = format!("Switching to {}…", channel.name);
+                                        self.playback_active = true;
+                                        return Task::none();
+                                    }
+                                    self.satip_switch = None;
+                                    self.satip_server = None;
+                                    if let Some(task) = self.satip_task.take() { task.abort(); }
+                                    return self.update(Message::SelectChannel(index));
+                                }
+                                Err(error) => {
+                                    self.playback_active = false;
+                                    self.status = format!("Could not restart video pipeline: {error}");
+                                    return Task::none();
+                                }
+                            }
+                        }
+
+                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        self.satip_switch = None;
+                        self.satip_server = None;
                         match satip_params {
                             Ok(Some(Some(params))) => {
-                                // Keep the channel's service PID filter. Requesting the entire
-                                // DVB multiplex for every channel needlessly multiplies
-                                // LAN traffic and can cause RTP loss and decoder corruption.
+                                // First tune allocates a session. Later channel
+                                // changes use PLAY on this session without SETUP.
                                 match player.start_mpeg_ts() {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
@@ -654,9 +705,12 @@ impl cosmic::Application for TvApp {
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         let tuner_pools = self.tuner_pools.clone();
+                                        let (switch_sender, switch_receiver) = mpsc::unbounded_channel();
+                                        self.satip_switch = Some(switch_sender);
+                                        self.satip_server = server_key;
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
+                                            let result = run_satip_stream(host, port, params, input, switch_receiver, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -730,6 +784,8 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(task) = self.satip_task.take() { task.abort(); }
+                self.satip_switch = None;
+                self.satip_server = None;
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.selected_channel_page = None;
@@ -2140,7 +2196,8 @@ async fn run_satip_stream(
     host: String,
     port: u16,
     params: DvbCParams,
-    input: fritz_tv_playback::TsInput,
+    mut input: TsInput,
+    mut switches: mpsc::UnboundedReceiver<(DvbCParams, TsInput)>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
@@ -2241,6 +2298,23 @@ async fn run_satip_stream(
                         continue;
                     }
                     Err(error) => break Err(format!("SAT>IP RTCP receive failed: {error}")),
+                }
+            }
+            switch = switches.recv() => {
+                match switch {
+                    Some((params, next_input)) => {
+                        match lease.session().play_channel(&params).await {
+                            Ok(()) => {
+                                input = next_input;
+                                if let Ok(mut entries) = satip_log.lock() {
+                                    entries.push(format!("Changed SAT>IP channel within session {} using PLAY.", lease.session().session_id()));
+                                }
+                                continue;
+                            }
+                            Err(error) => break Err(format!("SAT>IP channel change failed: {error}")),
+                        }
+                    }
+                    None => break Err("SAT>IP channel switch channel closed".into()),
                 }
             }
             _ = keepalive.tick() => Err(SatIpError::Timeout),
