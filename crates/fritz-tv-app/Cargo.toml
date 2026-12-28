@@ -10,6 +10,8 @@ name = "cosmic-fritz-tv"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+notify-rust = "4"
 fritz-tv-core = { path = "../fritz-tv-core" }
 fritz-tv-store = { path = "../fritz-tv-store" }
 fritz-tv-playback = { path = "../fritz-tv-playback" }
