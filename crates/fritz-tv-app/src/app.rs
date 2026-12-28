@@ -200,10 +200,23 @@ impl cosmic::Application for TvApp {
             } else {
                 widget::text::title2("Waiting for live video…").into()
             };
+            let fullscreen_variants: Element<'_, Message> = self.selected_channel
+                .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
+                .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
+                .map(|(index, channel)| {
+                    let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
+                    widget::row::with_capacity(2)
+                        .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true)))
+                        .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false)))
+                        .spacing(6)
+                        .into()
+                })
+                .unwrap_or_else(|| widget::text::caption("").into());
             return widget::container(
                 widget::column::with_capacity(3)
-                    .push(widget::row::with_capacity(3)
+                    .push(widget::row::with_capacity(4)
                         .push(widget::button::text("Exit fullscreen  (Esc)").on_press(Message::ExitFullscreen))
+                        .push(fullscreen_variants)
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                         .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo)))
                     .push(widget::container(video).width(Length::Fill).height(Length::Fill))
