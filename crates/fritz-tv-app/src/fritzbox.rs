@@ -134,7 +134,7 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
                 let location = header(&response, "LOCATION");
                 let server = header(&response, "SERVER");
                 if let Some(location) = location {
-                    if let Ok(url) = Url::parse(&location) {
+                    if Url::parse(&location).is_ok() {
                         let is_satip = response.to_ascii_lowercase().contains("satipserver")
                             || server.as_deref().is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
                         // SSDP LOCATION is untrusted input. Some devices or
