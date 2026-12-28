@@ -1681,25 +1681,31 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
         return Vec::new();
     }
 
-    let source_pixels = source_width as u64 * source_height as u64;
-    let scale = if source_pixels > MAX_IMAGE_PIXELS {
-        (MAX_IMAGE_PIXELS as f64 / source_pixels as f64).sqrt()
+    // DVB streams often use non-square pixels (for example 720x576
+    // carrying 16:9 or 4:3). Convert to display geometry before rendering so
+    // the UI never presents the stored raster as a stretched square-pixel image.
+    let par_n = frame.par_n.max(1) as f64;
+    let par_d = frame.par_d.max(1) as f64;
+    let display_width = ((source_width as f64 * par_n / par_d).round() as usize).max(1);
+    let display_pixels = display_width as u64 * source_height as u64;
+    let scale = if display_pixels > MAX_IMAGE_PIXELS {
+        (MAX_IMAGE_PIXELS as f64 / display_pixels as f64).sqrt()
     } else {
         1.0
     };
-    let width = ((source_width as f64 * scale).floor() as usize).max(1);
+    let width = ((display_width as f64 * scale).floor() as usize).max(1);
     let height = ((source_height as f64 * scale).floor() as usize).max(1);
 
+    let Some(source) = image::RgbaImage::from_raw(
+        source_width as u32,
+        source_height as u32,
+        frame.pixels.as_ref().clone(),
+    ) else {
+        return Vec::new();
+    };
     let pixels = if width == source_width && height == source_height {
         frame.pixels.as_ref().clone()
     } else {
-        let Some(source) = image::RgbaImage::from_raw(
-            source_width as u32,
-            source_height as u32,
-            frame.pixels.as_ref().clone(),
-        ) else {
-            return Vec::new();
-        };
         image::imageops::resize(
             &source,
             width as u32,
