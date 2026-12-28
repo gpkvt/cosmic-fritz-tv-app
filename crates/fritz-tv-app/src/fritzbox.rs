@@ -26,7 +26,9 @@ pub async fn discover_server_with_progress(progress: Arc<Mutex<Option<String>>>)
     let (base, server_name) = locations.into_iter().next()
         .ok_or_else(|| "No FRITZ!Box SAT>IP server was discovered.".to_owned())?;
     let host = base.host_str().unwrap_or("unknown").to_owned();
-    Ok(server_name.map(|name| format!("{name} ({host})")).unwrap_or(host))
+    // Return the actual IPv4 address, not a display string. Settings can use it directly.
+    let _ = server_name;
+    Ok(host)
 }
 
 async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Result<Vec<(Url, Option<String>)>, String> {
