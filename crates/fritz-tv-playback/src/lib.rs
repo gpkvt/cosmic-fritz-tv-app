@@ -32,6 +32,17 @@ pub enum PlaybackError {
     Stream(String),
 }
 
+/// Prefer PulseAudio compatibility: COSMIC desktops commonly route audio through
+/// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
+/// sink that bypasses the desktop's default output and remains silent.
+fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
+    gst::ElementFactory::make("pulsesink")
+        .name(name)
+        .build()
+        .or_else(|_| gst::ElementFactory::make("autoaudiosink").name(name).build())
+        .map_err(PlaybackError::from)
+}
+
 pub struct Player {
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
@@ -69,7 +80,7 @@ impl Player {
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
-        let audio_sink = gst::ElementFactory::make("autoaudiosink").build()?;
+        let audio_sink = make_audio_sink("audio_output")?;
         playbin.set_property("video-sink", &appsink);
         playbin.set_property("audio-sink", &audio_sink);
 
@@ -121,7 +132,7 @@ impl Player {
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
         let volume = gst::ElementFactory::make("volume").name("radio_volume").build()?;
-        let audio_sink = gst::ElementFactory::make("autoaudiosink").name("audio_sink").build()?;
+        let audio_sink = make_audio_sink("audio_sink")?;
 
         appsrc.set_property("is-live", true);
         appsrc.set_property("format", gst::Format::Time);
