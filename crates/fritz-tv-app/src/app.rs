@@ -1830,25 +1830,24 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
     let width = ((display_width as f64 * scale).floor() as usize).max(1);
     let height = ((source_height as f64 * scale).floor() as usize).max(1);
 
-    let Some(source) = image::RgbaImage::from_raw(
-        source_width as u32,
-        source_height as u32,
-        frame.pixels.as_ref().clone(),
-    ) else {
-        return None;
-    };
+    // Avoid constructing an owned RgbaImage when no scaling is required.
+    // The old path cloned every decoded frame into RgbaImage and then cloned
+    // the same pixels again for Handle::from_rgba: two full-frame copies
+    // before the GPU upload, even for ordinary 720p frames.
     let pixels = if width == source_width && height == source_height {
         frame.pixels.as_ref().clone()
     } else {
+        let Some(source) = image::RgbaImage::from_raw(
+            source_width as u32,
+            source_height as u32,
+            frame.pixels.as_ref().clone(),
+        ) else {
+            return None;
+        };
         image::imageops::resize(
             &source,
             width as u32,
             height as u32,
-            // This conversion runs on the UI update path for every decoded
-            // frame. Lanczos3 is disproportionately expensive at 25–50 fps
-            // and can starve presentation, which looks like intermittent
-            // freezes/flicker in both windowed and fullscreen playback.
-            // Triangle is a much cheaper high-quality low-pass resampler.
             image::imageops::FilterType::Triangle,
         ).into_raw()
     };
