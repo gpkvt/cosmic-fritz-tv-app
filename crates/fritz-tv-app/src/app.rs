@@ -41,7 +41,8 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
-    SelectChannelVariant(usize, bool),
+    SelectChannelVariant(usize, bool, bool),
+    SetAutoQuality,
     EnterFullscreen,
     ExitFullscreen,
     ImportPlaylist,
@@ -112,6 +113,7 @@ pub struct TvApp {
     satip_quality: Arc<Mutex<Option<u8>>>,
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
+    quality_auto: bool,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
     fritzbox_username: String,
@@ -168,6 +170,7 @@ impl cosmic::Application for TvApp {
             satip_quality: Arc::new(Mutex::new(None)),
             signal_bad_since: None,
             signal_good_since: None,
+            quality_auto: true,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
@@ -205,9 +208,10 @@ impl cosmic::Application for TvApp {
                 .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
                 .map(|(index, channel)| {
                     let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                    widget::row::with_capacity(2)
-                        .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true)))
-                        .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false)))
+                    widget::row::with_capacity(3)
+                        .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
+                        .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
+                        .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false, false)))
                         .spacing(6)
                         .into()
                 })
@@ -635,7 +639,8 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
-            Message::SelectChannelVariant(index, use_hd) => {
+            Message::SelectChannelVariant(index, use_hd, automatic) => {
+                self.quality_auto = automatic;
                 let next_url = self.tv_channels.get(index).and_then(|channel| {
                     if use_hd { channel.hd_url.clone() } else { channel.sd_url.clone() }
                 });
@@ -650,6 +655,12 @@ impl cosmic::Application for TvApp {
                         if self.selected_channel == Some(index) { return self.update(Message::SelectChannel(index)); }
                     }
                 }
+            }
+            Message::SetAutoQuality => {
+                self.quality_auto = true;
+                self.signal_bad_since = None;
+                self.signal_good_since = None;
+                self.status = "Automatic picture quality enabled.".into();
             }
             Message::StopPlayback => {
                 self.signal_bad_since = None;
@@ -772,7 +783,7 @@ impl cosmic::Application for TvApp {
                 }
                 let auto_switch = self.selected_channel.and_then(|index| {
                     let channel = self.tv_channels.get(index)?;
-                    if !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
+                    if !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
                     let is_hd = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                     if is_hd {
@@ -792,7 +803,7 @@ impl cosmic::Application for TvApp {
                 });
                 if let Some((index, use_hd)) = auto_switch {
                     self.status = format!("Signal quality threshold reached; switching to {}…", if use_hd { "HD" } else { "SD" });
-                    return self.update(Message::SelectChannelVariant(index, use_hd));
+                    return self.update(Message::SelectChannelVariant(index, use_hd, true));
                 }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
@@ -1037,10 +1048,11 @@ impl TvApp {
             .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
             .map(|(index, channel)| {
                 let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
-                widget::row::with_capacity(3)
+                widget::row::with_capacity(4)
                     .push(widget::text::caption("QUALITY"))
-                    .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true)))
-                    .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false)))
+                    .push(widget::button::text(if self.quality_auto { "Auto ✓" } else { "Auto" }).on_press(Message::SetAutoQuality))
+                    .push(widget::button::text(if hd_selected { "HD ✓" } else { "HD" }).on_press(Message::SelectChannelVariant(index, true, false)))
+                    .push(widget::button::text(if hd_selected { "SD" } else { "SD ✓" }).on_press(Message::SelectChannelVariant(index, false, false)))
                     .spacing(6)
                     .into()
             })
