@@ -1,0 +1,14 @@
+[package]
+name = "fritz-tv-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native COSMIC TV and radio application"
+
+[[bin]]
+name = "cosmic-fritz-tv"
+path = "src/main.rs"
+
+[dependencies]
+fritz-tv-core = { path = "../fritz-tv-core" }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", features = ["winit", "wayland", "tokio", "wgpu"] }
