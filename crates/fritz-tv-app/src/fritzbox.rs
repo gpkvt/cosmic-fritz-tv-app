@@ -39,7 +39,8 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
             match Playlist::parse_with_base(&body, Some(&playlist_base)) {
                 Ok(playlist) => {
                     success_count += 1;
-                    for channel in playlist.channels {
+                    for mut channel in playlist.channels {
+                        channel.kind = if index == 2 { fritz_tv_core::ChannelKind::Radio } else { fritz_tv_core::ChannelKind::Tv };
                         if imported_urls.insert(channel.url.to_string(), ()).is_none() {
                             channels.push(channel);
                         }
@@ -106,7 +107,7 @@ async fn discover_satip_locations() -> Result<Vec<(Url, Option<String>)>, String
                 let location = header(&response, "LOCATION");
                 let server = header(&response, "SERVER");
                 if let Some(location) = location {
-                    if let Ok(url) = Url::parse(location) {
+                    if let Ok(url) = Url::parse(&location) {
                         let is_satip = response.to_ascii_lowercase().contains("satipserver")
                             || server.as_deref().is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
                         if is_satip {
