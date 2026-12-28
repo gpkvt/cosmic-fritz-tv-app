@@ -1,10 +1,10 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::{Playlist, RadioNowPlaying};
+use fritz_tv_core::{DvbCParams, Playlist, RadioNowPlaying, RtpPacket, SatIpError, TunerPool};
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
-use std::path::{Path, PathBuf};
+use std::{path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::Duration;
 use url::Url;
 
@@ -58,6 +58,8 @@ pub struct TvApp {
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
     playback_active: bool,
+    satip_task: Option<tokio::task::JoinHandle<()>>,
+    satip_error: Arc<Mutex<Option<String>>>,
     status: String,
 }
 
@@ -89,6 +91,8 @@ impl cosmic::Application for TvApp {
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
             playback_active: false,
+            satip_task: None,
+            satip_error: Arc::new(Mutex::new(None)),
             status,
         };
         let title_task = app.set_window_title("COSMIC FRITZ! TV");
@@ -193,12 +197,48 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
+                    if let Some(task) = self.satip_task.take() { task.abort(); }
                     if let Some(player) = &mut self.player {
-                        match player.play_uri(&channel.url) {
-                            Ok(()) => self.playback_active = true,
+                        let parsed_url = Url::parse(&channel.url).ok();
+                        let satip_params = parsed_url.as_ref()
+                            .map(DvbCParams::from_satip_url)
+                            .transpose();
+                        match satip_params {
+                            Ok(Some(Some(params))) => {
+                                match player.start_mpeg_ts() {
+                                    Ok(input) => {
+                                        player.set_volume(self.volume);
+                                        player.set_muted(self.muted);
+                                        let url = parsed_url.expect("parsed SAT>IP URL exists");
+                                        let host = url.host_str().unwrap_or_default().to_owned();
+                                        let port = url.port().unwrap_or(554);
+                                        let error_slot = self.satip_error.clone();
+                                        self.satip_task = Some(tokio::spawn(async move {
+                                            let result = run_satip_stream(host, port, params, input).await;
+                                            if let Err(error) = result {
+                                                if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
+                                            }
+                                        }));
+                                        self.playback_active = true;
+                                    }
+                                    Err(error) => {
+                                        self.playback_active = false;
+                                        self.status = format!("Could not start SAT>IP playback: {error}");
+                                    }
+                                }
+                            }
+                            Ok(Some(None)) | Ok(None) => {
+                                match player.play_uri(&channel.url) {
+                                    Ok(()) => self.playback_active = true,
+                                    Err(error) => {
+                                        self.playback_active = false;
+                                        self.status = format!("Could not play {}: {error}", channel.name);
+                                    }
+                                }
+                            }
                             Err(error) => {
                                 self.playback_active = false;
-                                self.status = format!("Could not play {}: {error}", channel.name);
+                                self.status = format!("Invalid SAT>IP tuning URL: {error}");
                             }
                         }
                     } else {
@@ -208,6 +248,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                if let Some(task) = self.satip_task.take() { task.abort(); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.playback_active = false;
@@ -230,6 +271,12 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::FrameTick => {
+                if let Ok(mut slot) = self.satip_error.lock() {
+                    if let Some(error) = slot.take() {
+                        self.status = format!("SAT>IP playback stopped: {error}");
+                        self.playback_active = false;
+                    }
+                }
                 if let Some(player) = &self.player {
                     if let Some((title, artist)) = player.poll_metadata() {
                         if let Some(artist) = artist {
@@ -510,4 +557,34 @@ fn app_data_dir() -> Result<PathBuf, String> {
     }
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     Ok(PathBuf::from(home).join(".local/share/cosmic-fritz-tv"))
+}
+
+
+async fn run_satip_stream(
+    host: String,
+    port: u16,
+    params: DvbCParams,
+    input: fritz_tv_playback::TsInput,
+) -> Result<(), String> {
+    let mut addresses = tokio::net::lookup_host((host.as_str(), port))
+        .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
+    let server: SocketAddr = addresses.find(|address| address.is_ipv4())
+        .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
+    let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
+    let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
+    let mut buffer = vec![0u8; 65536];
+    loop {
+        match lease.session().receive_rtp_timeout(&mut buffer).await {
+            Ok((length, _source)) => {
+                let packet = RtpPacket::parse(&buffer[..length]).map_err(|error| error.to_string())?;
+                let transport_stream = packet.mpeg_ts().map_err(|error| error.to_string())?;
+                input.push(transport_stream).map_err(|error| error.to_string())?;
+            }
+            Err(SatIpError::Timeout) => {
+                lease.session_mut().keep_alive().await
+                    .map_err(|error| format!("SAT>IP keepalive failed: {error}"))?;
+            }
+            Err(error) => return Err(format!("SAT>IP receive failed: {error}")),
+        }
+    }
 }
