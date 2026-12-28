@@ -246,8 +246,8 @@ impl TvApp {
         let preview = widget::container(preview_content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .center_x()
-            .center_y();
+            .center_x(Length::Fill)
+            .center_y(Length::Fill);
 
         widget::column::with_capacity(6)
             .push(widget::text::title1(self.page.title()))
