@@ -1592,42 +1592,23 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
         return Vec::new();
     }
 
-    let mut columns = 1usize;
-    let mut rows = 1usize;
-    loop {
-        let tile_width = width.div_ceil(columns);
-        let tile_height = height.div_ceil(rows);
-        if (tile_width as u64).saturating_mul(tile_height as u64) <= MAX_TILE_PIXELS {
-            break;
-        }
-        if tile_width >= tile_height {
-            columns += 1;
-        } else {
-            rows += 1;
-        }
-    }
-
+    // Use full-width horizontal bands only. A 2x2 tile grid can look like
+    // separate video panes when the image widgets receive independent layout
+    // constraints. Full-width bands preserve one continuous picture.
+    let rows = ((width as u64 * height as u64).div_ceil(MAX_TILE_PIXELS)) as usize;
     let mut tiles = Vec::with_capacity(rows);
     for row in 0..rows {
         let y_start = row * height / rows;
         let y_end = (row + 1) * height / rows;
-        let mut tile_row = Vec::with_capacity(columns);
-        for column in 0..columns {
-            let x_start = column * width / columns;
-            let x_end = (column + 1) * width / columns;
-            let tile_width = x_end - x_start;
-            let tile_height = y_end - y_start;
-            let mut pixels = Vec::with_capacity(tile_width * tile_height * 4);
-            for y in y_start..y_end {
-                let start = (y * width + x_start) * 4;
-                let end = (y * width + x_end) * 4;
-                pixels.extend_from_slice(&frame.pixels[start..end]);
-            }
-            tile_row.push(cosmic::iced::widget::image::Handle::from_rgba(
-                tile_width as u32, tile_height as u32, pixels,
-            ));
+        let mut pixels = Vec::with_capacity(width * (y_end - y_start) * 4);
+        for y in y_start..y_end {
+            let start = y * width * 4;
+            let end = start + width * 4;
+            pixels.extend_from_slice(&frame.pixels[start..end]);
         }
-        tiles.push(tile_row);
+        tiles.push(vec![cosmic::iced::widget::image::Handle::from_rgba(
+            width as u32, (y_end - y_start) as u32, pixels,
+        )]);
     }
     tiles
 }
@@ -1635,15 +1616,13 @@ fn video_image_tiles(frame: &VideoFrame) -> VideoImageTiles {
 fn video_image_view(tiles: &[Vec<cosmic::iced::widget::image::Handle>]) -> Element<'_, Message> {
     let mut image_rows = widget::column::with_capacity(tiles.len()).spacing(0);
     for tile_row in tiles {
-        let mut row = widget::row::with_capacity(tile_row.len()).spacing(0);
-        for tile in tile_row {
-            row = row.push(
+        if let Some(tile) = tile_row.first() {
+            image_rows = image_rows.push(
                 widget::image(tile.clone())
                     .width(Length::Fill)
                     .height(Length::Fill)
             );
         }
-        image_rows = image_rows.push(row.height(Length::Fill));
     }
     image_rows.width(Length::Fill).height(Length::Fill).into()
 }
