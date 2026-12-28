@@ -306,6 +306,14 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
+                    if let Ok(url) = Url::parse(&channel.url) {
+                        if url.scheme().eq_ignore_ascii_case("rtsp") {
+                            self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
+                            if self.log_entries.len() > 500 {
+                                self.log_entries.drain(..self.log_entries.len() - 500);
+                            }
+                        }
+                    }
                     if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                     if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                     if let Some(task) = self.satip_task.take() { task.abort(); }
