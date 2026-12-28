@@ -33,6 +33,9 @@ pub struct DvbCParams {
     pub symbol_rate: u32,
     pub modulation: String,
     pub pids: String,
+    /// Preserve the original SAT>IP query so vendor-specific parameters
+    /// (notably FRITZ!Box's avm=1, bw and specinv) survive RTSP SETUP.
+    pub parameters: Vec<(String, String)>,
 }
 
 impl DvbCParams {
@@ -42,8 +45,12 @@ impl DvbCParams {
         if url.scheme() != "rtsp" {
             return Ok(None);
         }
-        let fields: std::collections::HashMap<String, String> =
-            url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
+        let parameters: Vec<(String, String)> = url.query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        let fields: std::collections::HashMap<String, String> = parameters.iter()
+            .cloned()
+            .collect();
         if !fields.get("msys").is_some_and(|value| value.eq_ignore_ascii_case("dvbc")) {
             return Ok(None);
         }
@@ -70,18 +77,26 @@ impl DvbCParams {
             symbol_rate,
             modulation: fields.get("mtype").cloned().unwrap_or_else(|| "256qam".into()),
             pids: fields.get("pids").cloned().unwrap_or_else(|| "all".into()),
+            parameters,
         }))
     }
 
     pub fn satip_uri(&self, server: SocketAddr) -> Url {
         let mut url = Url::parse(&format!("rtsp://{server}/")).expect("socket address makes a valid RTSP URL");
-        url.query_pairs_mut()
-            .append_pair("src", &self.source.to_string())
-            .append_pair("freq", &self.frequency_mhz.to_string())
-            .append_pair("msys", "dvbc")
-            .append_pair("mtype", &self.modulation)
-            .append_pair("sr", &self.symbol_rate.to_string())
-            .append_pair("pids", &self.pids);
+        if self.parameters.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("src", &self.source.to_string())
+                .append_pair("freq", &self.frequency_mhz.to_string())
+                .append_pair("msys", "dvbc")
+                .append_pair("mtype", &self.modulation)
+                .append_pair("sr", &self.symbol_rate.to_string())
+                .append_pair("pids", &self.pids);
+        } else {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in &self.parameters {
+                query.append_pair(key, value);
+            }
+        }
         url
     }
 }
@@ -380,7 +395,7 @@ mod tests {
     fn builds_dvbc_satip_uri() {
         let params = DvbCParams {
             source: 1, frequency_mhz: 240, symbol_rate: 6900,
-            modulation: "256qam".into(), pids: "all".into(),
+            modulation: "256qam".into(), pids: "all".into(), parameters: Vec::new(),
         };
         let uri = params.satip_uri("192.168.42.1:554".parse().unwrap());
         assert_eq!(uri.query_pairs().find(|(k, _)| k == "msys").unwrap().1, "dvbc");
@@ -394,6 +409,18 @@ mod tests {
         assert_eq!(params.frequency_mhz, 240);
         assert_eq!(params.symbol_rate, 6900);
         assert_eq!(params.modulation, "256qam");
+    }
+
+    #[test]
+    fn preserves_fritzbox_vendor_tuning_parameters() {
+        let url = Url::parse("rtsp://192.168.42.1:554/?avm=1&freq=386&bw=8&msys=dvbc&mtype=256qam&sr=6900&specinv=0&pids=0,16,17,18,20,5100").unwrap();
+        let params = DvbCParams::from_satip_url(&url).unwrap().unwrap();
+        let setup_uri = params.satip_uri("192.168.42.1:554".parse().unwrap());
+        let pairs: std::collections::HashMap<_, _> = setup_uri.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("avm").map(String::as_str), Some("1"));
+        assert_eq!(pairs.get("bw").map(String::as_str), Some("8"));
+        assert_eq!(pairs.get("specinv").map(String::as_str), Some("0"));
+        assert_eq!(pairs.get("pids").map(String::as_str), Some("0,16,17,18,20,5100"));
     }
 
     #[test]
