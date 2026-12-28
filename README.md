@@ -34,17 +34,17 @@ sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfont
 
 The current upstream libcosmic revision declares Rust 1.93 or newer. Check `rustc --version`; if the distro package is older, do not install an unofficial toolchain over it. We will need to pin a compatible libcosmic revision or use a newer official distribution package.
 
-Run the backend tests:
+The repository includes a Makefile for common development tasks. Install native dependencies from the system repositories, then build and launch:
 
 ```sh
-cargo test -p fritz-tv-core -p fritz-tv-store
+make deps
+make
+make run
 ```
 
-Build and launch the COSMIC shell:
+Useful targets include `make check`, `make test`, `make fmt`, `make fmt-check`, `make clippy`, and `make clean`. Install the release binary, desktop entry and icon into the user-local `~/.local` hierarchy with `make install`; use `make uninstall` to remove them. Override `PREFIX`, `BINDIR` or `DATADIR` when needed.
 
-```sh
-cargo run -p fritz-tv-app
-```
+`make` builds the optimized application. `make test` runs tests across the entire workspace.
 
 ## SAT>IP
 
