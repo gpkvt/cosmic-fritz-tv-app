@@ -45,6 +45,8 @@ pub enum Message {
     VolumeDown,
     VolumeUp,
     DiscoverFritzBox,
+    FritzBoxAddressChanged(String),
+    AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     ImportEpg,
     EpgLoaded(Result<Vec<Programme>, String>),
@@ -75,6 +77,7 @@ pub struct TvApp {
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
+    fritzbox_address: String,
     status: String,
     log_entries: Vec<String>,
 }
@@ -113,6 +116,7 @@ impl cosmic::Application for TvApp {
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
             satip_log: Arc::new(Mutex::new(Vec::new())),
+            fritzbox_address: load_fritzbox_address(),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status,
         };
@@ -194,6 +198,21 @@ impl cosmic::Application for TvApp {
             Message::ClearLog => self.log_entries.clear(),
             Message::SelectPage(page) => {
                 self.page = page;
+            }
+            Message::FritzBoxAddressChanged(address) => {
+                self.fritzbox_address = address;
+            }
+            Message::AddManualFritzBox => {
+                match crate::fritzbox::validate_manual_address(&self.fritzbox_address) {
+                    Ok(address) => match save_fritzbox_address(&address) {
+                        Ok(()) => {
+                            self.fritzbox_address = address.clone();
+                            self.status = format!("Saved FRITZ!Box SAT>IP server at {address}. Import its exported M3U channel list to add channels.");
+                        }
+                        Err(error) => self.status = format!("Could not save FRITZ!Box address: {error}"),
+                    },
+                    Err(error) => self.status = error,
+                }
             }
             Message::DiscoverFritzBox => {
                 self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
@@ -621,14 +640,22 @@ impl TvApp {
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
-        widget::column::with_capacity(6)
+        widget::column::with_capacity(9)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("TV and radio sources"))
-            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server, or import a channel playlist. Imported TV and radio stations appear in their respective channel lists."))
+            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically, or enter its address manually. Import the exported M3U channel list to add channels."))
             .push(widget::row::with_capacity(2)
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
                 .spacing(10))
+            .push(widget::text::title3("Manual FRITZ!Box address"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("192.168.178.1", &self.fritzbox_address)
+                    .on_input(Message::FritzBoxAddressChanged)
+                    .width(Length::Fill))
+                .push(widget::button::text("Add server").on_press(Message::AddManualFritzBox))
+                .spacing(10))
+            .push(widget::text::caption("Enter the FRITZ!Box LAN IPv4 address. The address is saved for future launches; channels are added by importing the FRITZ!Box M3U export."))
             .push(widget::text::title3("Programme guide"))
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
@@ -890,6 +917,19 @@ async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok(Vec::new()); }
     Store::open(database).map_err(|e| e.to_string())?.load_programmes().map_err(|e| e.to_string())
+}
+
+fn load_fritzbox_address() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("fritzbox-address")).ok())
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_default()
+}
+
+fn save_fritzbox_address(address: &str) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("fritzbox-address"), address).map_err(|error| error.to_string())
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
