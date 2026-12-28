@@ -42,6 +42,7 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
     LibraryLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String>),
     FrameTick,
+    ToggleProgrammeInfo,
     StopPlayback,
     ToggleMute,
     VolumeDown,
@@ -88,6 +89,8 @@ pub struct TvApp {
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     playback_active: bool,
     fullscreen_video: bool,
+    programme_info_visible: bool,
+    programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
@@ -132,6 +135,8 @@ impl cosmic::Application for TvApp {
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             playback_active: false,
             fullscreen_video: false,
+            programme_info_visible: true,
+            programme_info_until: None,
             satip_task: None,
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
@@ -163,11 +168,13 @@ impl cosmic::Application for TvApp {
                 widget::text::title2("Waiting for live video…").into()
             };
             return widget::container(
-                widget::column::with_capacity(2)
-                    .push(widget::row::with_capacity(2)
+                widget::column::with_capacity(3)
+                    .push(widget::row::with_capacity(3)
                         .push(widget::button::text("Exit fullscreen  (Esc)").on_press(Message::ExitFullscreen))
-                        .push(cosmic::iced::widget::Space::new().width(Length::Fill)))
+                        .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                        .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo)))
                     .push(widget::container(video).width(Length::Fill).height(Length::Fill))
+                    .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::horizontal_space().into() })
                     .height(Length::Fill)
             )
             .padding(8)
@@ -258,6 +265,12 @@ impl cosmic::Application for TvApp {
                 self.fullscreen_video = false;
                 return cosmic::iced::window::change_mode(cosmic::iced::window::Mode::Windowed)
                     .map(|_| cosmic::Action::App(Message::Noop));
+            }
+            Message::ToggleProgrammeInfo => {
+                self.programme_info_visible = !self.programme_info_visible;
+                self.programme_info_until = if self.programme_info_visible {
+                    Some(Instant::now() + Duration::from_secs(12))
+                } else { None };
             }
             Message::ClearLog => self.log_entries.clear(),
             Message::SelectPage(page) => {
@@ -370,6 +383,8 @@ impl cosmic::Application for TvApp {
                 };
                 if let Some(channel) = selected {
                     self.selected_channel = Some(index);
+                    self.programme_info_visible = true;
+                    self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
                     self.video_frame = None;
                     self.teletext_frame = None;
                     self.teletext_visible = false;
@@ -554,6 +569,10 @@ impl cosmic::Application for TvApp {
                 self.status = "Teletext page 100.".into();
             }
             Message::FrameTick => {
+                if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
+                    self.programme_info_visible = false;
+                    self.programme_info_until = None;
+                }
                 let diagnostic_entries = self.satip_log.lock()
                     .map(|mut queue| std::mem::take(&mut *queue))
                     .unwrap_or_default();
@@ -653,6 +672,60 @@ impl TvApp {
         }
     }
 
+    fn programme_info_overlay(&self) -> Element<'_, Message> {
+        let now = chrono::Utc::now().timestamp();
+        let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+        let current = channel.and_then(|channel| self.programmes.iter()
+            .find(|programme| programme.channel_id == channel.name && programme.contains(now)));
+        let next = channel.and_then(|channel| self.programmes.iter()
+            .filter(|programme| programme.channel_id == channel.name && programme.start >= now)
+            .min_by_key(|programme| programme.start));
+        let clock = |timestamp: i64, format: &str| {
+            chrono::DateTime::from_timestamp(timestamp, 0)
+                .map(|dt| dt.with_timezone(&chrono::Local).format(format).to_string())
+                .unwrap_or_else(|| "--:--".into())
+        };
+        let channel_name = channel.map(|entry| entry.name.as_str()).unwrap_or("No channel selected");
+        let logo: Element<'_, Message> = channel.and_then(|entry| entry.logo.as_ref())
+            .map(|path| {
+                let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                widget::image(handle).width(64).height(64).into()
+            }).unwrap_or_else(|| widget::container(widget::text::title2("TV"))
+                .width(64).height(64).center_x(Length::Fill).center_y(Length::Fill).into());
+        let current_title = current.map(|p| p.title.as_str()).unwrap_or("Programme information unavailable");
+        let current_time = current.map(|p| format!("{} – {}", clock(p.start, "%H:%M"), clock(p.end, "%H:%M")))
+            .unwrap_or_else(|| "Import an XMLTV guide or wait for DVB EIT data".into());
+        let progress = current.map(|p| {
+            let duration = (p.end - p.start).max(1) as f64;
+            ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
+        }).unwrap_or(0.0);
+        let description = current.and_then(|p| p.subtitle.as_deref().or(p.description.as_deref())).unwrap_or("");
+        let next_text = next.map(|p| format!("{}  ·  {}", clock(p.start, "%H:%M"), p.title))
+            .unwrap_or_else(|| "No further programme information".into());
+        widget::container(
+            widget::row::with_capacity(3)
+                .push(logo)
+                .push(widget::column::with_capacity(5)
+                    .push(widget::text::caption(format!("NOW ON  ·  {channel_name}")))
+                    .push(widget::text::title2(current_title))
+                    .push(widget::text::caption(current_time))
+                    .push(widget::progress_bar(0.0..=1.0, progress))
+                    .push(widget::text::body(description))
+                    .width(Length::Fill)
+                    .spacing(4))
+                .push(widget::container(widget::column::with_capacity(2)
+                    .push(widget::text::caption("UP NEXT"))
+                    .push(widget::text::body(next_text))
+                    .width(Length::Fixed(280.0)))
+                    .center_y(Length::Fill))
+                .spacing(18)
+                .align_y(Alignment::Center)
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .into()
+    }
+
     fn log_page(&self) -> Element<'_, Message> {
         let mut entries = widget::column::with_capacity(self.log_entries.len().max(1)).spacing(8);
         if self.log_entries.is_empty() {
@@ -727,17 +800,25 @@ impl TvApp {
                 .into()
         };
 
-        let preview = widget::container(preview_content)
+        let preview = widget::container(
+            widget::column::with_capacity(2)
+                .push(widget::container(preview_content)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill))
+                .push(if self.programme_info_visible { self.programme_info_overlay() } else { widget::horizontal_space().into() })
+                .height(Length::Fill)
+        )
             .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill);
+            .height(Length::Fill);
 
-        widget::column::with_capacity(7)
+        widget::column::with_capacity(8)
             .push(widget::text::title1(self.page.title()))
             .push(status_row(&self.status))
             .push(widget::row::with_capacity(4)
-                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
                 .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
                 .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
