@@ -705,12 +705,15 @@ impl cosmic::Application for TvApp {
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         let tuner_pools = self.tuner_pools.clone();
+                                        let channel_names: HashMap<String, String> = self.tv_channels.iter()
+                                            .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
+                                            .collect();
                                         let (switch_sender, switch_receiver) = mpsc::unbounded_channel();
                                         self.satip_switch = Some(switch_sender);
                                         self.satip_server = server_key;
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, switch_receiver, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
+                                            let result = run_satip_stream(host, port, params, input, switch_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1049,9 +1052,12 @@ impl TvApp {
     fn rebuild_programme_index(&mut self) {
         let mut index: HashMap<String, Vec<usize>> = HashMap::new();
         for (programme_index, programme) in self.programmes.iter().enumerate() {
+            // Keep exact identifiers, but also index the canonical channel
+            // identity so HD/SD suffixes do not hide the current programme.
             let raw = programme.channel_id.to_ascii_lowercase();
             let normalized = normalized_channel_identity(&programme.channel_id);
-            for key in [raw, normalized] {
+            let canonical = normalize_epg_channel_name(&programme.channel_id);
+            for key in [raw, normalized, canonical] {
                 if !key.is_empty() {
                     let entries = index.entry(key).or_default();
                     if entries.last().copied() != Some(programme_index) {
@@ -1067,7 +1073,8 @@ impl TvApp {
         let mut candidates = Vec::new();
         let name = channel.name.to_ascii_lowercase();
         let normalized_name = normalized_channel_identity(&channel.name);
-        for key in [name, normalized_name] {
+        let canonical_name = normalize_epg_channel_name(&channel.name);
+        for key in [name, normalized_name, canonical_name] {
             if let Some(indices) = self.programme_index.get(&key) {
                 candidates.extend(indices.iter().copied());
             }
@@ -1075,7 +1082,8 @@ impl TvApp {
         if let Some(tvg_id) = channel.tvg_id.as_deref() {
             let raw = tvg_id.to_ascii_lowercase();
             let normalized = normalized_channel_identity(tvg_id);
-            for key in [raw, normalized] {
+            let canonical = normalize_epg_channel_name(tvg_id);
+            for key in [raw, normalized, canonical] {
                 if let Some(indices) = self.programme_index.get(&key) {
                     candidates.extend(indices.iter().copied());
                 }
@@ -1239,16 +1247,11 @@ impl TvApp {
         if self.programme_info_visible {
             // The full-size layer only positions the panel at the bottom;
             // Stack sizes itself from the video base layer, not this overlay.
-            let overlay: Element<'_, Message> = widget::container(
-                widget::column::with_capacity(2)
-                    .push(cosmic::iced::widget::Space::new().height(Length::Fill))
-                    .push(self.programme_info_overlay())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+            let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::End)
+                .into();
             preview_stack = preview_stack.push(overlay);
         }
         let preview: Element<'_, Message> = preview_stack.into();
@@ -2198,6 +2201,7 @@ async fn run_satip_stream(
     params: DvbCParams,
     mut input: TsInput,
     mut switches: mpsc::UnboundedReceiver<(DvbCParams, TsInput)>,
+    channel_names: HashMap<String, String>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
@@ -2251,7 +2255,9 @@ async fn run_satip_stream(
     let mut rtcp_buffer = vec![0u8; 8192];
     let mut rtcp_packets = 0u64;
     let mut last_rtcp_lock: Option<bool> = None;
+    let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
+    let mut service_names = HashMap::<u16, String>::new();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
     let receive_result = loop {
@@ -2400,13 +2406,28 @@ async fn run_satip_stream(
                     }
                 };
                 for ts_packet in transport_stream.chunks_exact(188) {
+                    if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
+                        for section in sections {
+                            if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
+                                for service in services {
+                                    service_names.insert(service.service_id, service.name);
+                                }
+                            }
+                        }
+                    }
                     if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
                         for section in sections {
                             if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                 if let Ok(mut queue) = eit_queue.lock() {
                                     for event in events {
-                                        if queue.len() < 10_000 && !queue.iter().any(|entry| entry.id == event.programme.id) {
-                                            queue.push(event.programme);
+                                        let mut programme = event.programme;
+                                        if let Some(service_name) = service_names.get(&event.service_id) {
+                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                                programme.channel_id = channel_name.clone();
+                                            }
+                                        }
+                                        if queue.len() < 10_000 && !queue.iter().any(|entry| entry.id == programme.id) {
+                                            queue.push(programme);
                                         }
                                     }
                                 }
