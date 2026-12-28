@@ -136,6 +136,7 @@ pub struct TvApp {
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_quality: Arc<Mutex<Option<u8>>>,
+    satip_rtp_activity: Arc<Mutex<Option<Instant>>>,
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
@@ -252,6 +253,7 @@ impl cosmic::Application for TvApp {
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
             satip_quality: Arc::new(Mutex::new(None)),
+            satip_rtp_activity: Arc::new(Mutex::new(None)),
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
@@ -806,6 +808,8 @@ impl cosmic::Application for TvApp {
                                         let error_slot = self.satip_error.clone();
                                         let progress = self.satip_progress.clone();
                                         let signal_quality = self.satip_quality.clone();
+                                        let rtp_activity = self.satip_rtp_activity.clone();
+                                        if let Ok(mut activity) = rtp_activity.lock() { *activity = None; }
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         let tuner_pools = self.tuner_pools.clone();
@@ -816,7 +820,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality, rtp_activity).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1026,9 +1030,16 @@ impl cosmic::Application for TvApp {
                     // Allow a full tune/decoder startup window before recovery.
                     // FRITZ!Box channel changes can take several seconds to produce
                     // the first decoded frame even while RTP and RF lock are healthy.
-                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(15));
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(20));
-                    stale && quality >= 8 && cooled_down
+                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(25));
+                    // A healthy RTP stream must not be torn down just because the
+                    // decoder has not delivered a frame yet. Recover the RTSP
+                    // session only when both decoded video and incoming TS packets
+                    // have stopped progressing.
+                    let rtp_stalled = self.satip_rtp_activity.lock().ok()
+                        .and_then(|activity| *activity)
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(8));
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
+                    stale && rtp_stalled && quality >= 8 && cooled_down
                 });
                 if let Some(index) = recovery_channel {
                     self.last_recovery_attempt = Some(Instant::now());
@@ -2891,6 +2902,7 @@ async fn run_satip_stream(
     satip_log: Arc<Mutex<Vec<String>>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     signal_quality: Arc<Mutex<Option<u8>>>,
+    rtp_activity: Arc<Mutex<Option<Instant>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -3066,6 +3078,9 @@ async fn run_satip_stream(
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
+                        if let Ok(mut activity) = rtp_activity.lock() {
+                            *activity = Some(Instant::now());
+                        }
                         data
                     }
                     Err(error) => {
