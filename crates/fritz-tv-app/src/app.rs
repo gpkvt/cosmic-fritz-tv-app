@@ -27,6 +27,7 @@ struct ChannelEntry {
     name: String,
     detail: String,
     url: String,
+    logo: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -34,8 +35,8 @@ pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
     ImportPlaylist,
-    PlaylistLoaded(Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String>),
-    LibraryLoaded(Result<(Vec<(String, String, String)>, Vec<(String, String, String)>), String>),
+    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
+    LibraryLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String>),
     FrameTick,
     StopPlayback,
     ToggleMute,
@@ -150,7 +151,7 @@ impl cosmic::Application for TvApp {
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url)| ChannelEntry { name, detail, url }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url)| ChannelEntry { name, detail, url }).collect();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
@@ -179,7 +180,7 @@ impl cosmic::Application for TvApp {
                     if self.page == Page::Radio {
                         self.radio_now_playing = RadioNowPlaying {
                             station: Some(channel.name.clone()), title: Some("Waiting for programme metadata…".into()),
-                            artist: None, album: None, artwork: channel.logo.clone(), programme: None,
+                            artist: None, album: None, artwork: None, programme: None,
                             source_label: Some(if channel.url.scheme() == "rtsp" { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
                             dab: None,
                         };
@@ -244,7 +245,13 @@ impl TvApp {
         } else {
             for (index, channel) in channels.iter().enumerate() {
                 let label = format!("{}  ·  {}", channel.name, channel.detail);
-                list = list.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+                let mut item = widget::row::with_capacity(2).spacing(10);
+                if let Some(path) = &channel.logo {
+                    let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                    item = item.push(widget::image(handle).width(56).height(36));
+                }
+                item = item.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+                list = list.push(item);
             }
         }
 
@@ -273,7 +280,8 @@ impl TvApp {
         widget::column::with_capacity(6)
             .push(widget::text::title1(self.page.title()))
             .push(widget::text::body(&self.status))
-            .push(widget::row::with_capacity(5)
+            .push(widget::row::with_capacity(6)
+                .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
@@ -296,7 +304,13 @@ impl TvApp {
         } else {
             for (index, station) in self.radio_channels.iter().enumerate() {
                 let label = format!("{:02}  {}", index + 1, station.name);
-                presets = presets.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+                let mut preset = widget::row::with_capacity(2).spacing(8);
+                if let Some(path) = &station.logo {
+                    let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                    preset = preset.push(widget::image(handle).width(42).height(32));
+                }
+                preset = preset.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+                presets = presets.push(preset);
             }
         }
 
@@ -377,7 +391,38 @@ fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Mes
         .into()
 }
 
-async fn import_fritzbox() -> Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String> {
+async fn cached_logo(url: Option<&Url>) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let url = url?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
+    let response = client.get(url.clone()).send().await.ok()?;
+    if !response.status().is_success() { return None; }
+    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)?.to_str().ok()?.to_ascii_lowercase();
+    let extension = if content_type.contains("png") { "png" }
+        else if content_type.contains("webp") { "webp" }
+        else if content_type.contains("jpeg") || content_type.contains("jpg") { "jpg" }
+        else { return None; };
+    let bytes = response.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 { return None; }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.as_str().hash(&mut hasher);
+    let directory = app_data_dir().ok()?.join("logos");
+    std::fs::create_dir_all(&directory).ok()?;
+    let path = directory.join(format!("{:016x}.{extension}", hasher.finish()));
+    if !path.exists() { std::fs::write(&path, &bytes).ok()?; }
+    Some(path.to_string_lossy().into_owned())
+}
+
+async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<(String, String, String, Option<String>)> {
+    let channels: Vec<_> = channels.collect();
+    let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
+    channels.into_iter().zip(logos).map(|(channel, logo)| {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+        (channel.name.clone(), detail, channel.url.to_string(), logo)
+    }).collect()
+}
+
+async fn import_fritzbox() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String> {
     let result = crate::fritzbox::discover_and_fetch().await?;
     let host = result.catalogue.base_url.as_ref().and_then(Url::host_str).unwrap_or("FRITZ!Box").to_owned();
     let source = format!("fritzbox:{host}");
@@ -385,19 +430,12 @@ async fn import_fritzbox() -> Result<(Vec<(String, String, String)>, Vec<(String
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
     let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
     store.import_playlist(&source, &result.playlist).map_err(|error| error.to_string())?;
-
-    let tv = result.playlist.tv().map(|channel| {
-        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("TV").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string())
-    }).collect();
-    let radio = result.playlist.radio().map(|channel| {
-        let detail = channel.group.clone().unwrap_or_else(|| "Radio".to_owned());
-        (channel.name.clone(), detail, channel.url.to_string())
-    }).collect();
+    let tv = channel_entries(result.playlist.tv()).await;
+    let radio = channel_entries(result.playlist.radio()).await;
     Ok((tv, radio, format!("FRITZ!Box at {host}")))
 }
 
-async fn import_playlist() -> Result<(Vec<(String, String, String)>, Vec<(String, String, String)>, String), String> {
+async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter("M3U playlists", &["m3u", "m3u8"])
         .pick_file()
@@ -415,39 +453,20 @@ async fn import_playlist() -> Result<(Vec<(String, String, String)>, Vec<(String
 
     let data_dir = app_data_dir()?;
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
-    let database = data_dir.join("tv.sqlite3");
-    let mut store = Store::open(database).map_err(|error| error.to_string())?;
+    let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
     store.import_playlist(&source, &playlist).map_err(|error| error.to_string())?;
-
-    let tv = playlist.tv().map(|channel| {
-        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string())
-    }).collect();
-    let radio = playlist.radio().map(|channel| {
-        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string())
-    }).collect();
-
+    let tv = channel_entries(playlist.tv()).await;
+    let radio = channel_entries(playlist.radio()).await;
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
 }
 
-async fn load_saved_channels() -> Result<(Vec<(String, String, String)>, Vec<(String, String, String)>), String> {
+async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String> {
     let database = app_data_dir()?.join("tv.sqlite3");
-    if !database.exists() {
-        return Ok((Vec::new(), Vec::new()));
-    }
+    if !database.exists() { return Ok((Vec::new(), Vec::new())); }
     let store = Store::open(database).map_err(|error| error.to_string())?;
     let channels = store.load_channels().map_err(|error| error.to_string())?;
-    let mut tv = Vec::new();
-    let mut radio = Vec::new();
-    for channel in channels {
-        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        let entry = (channel.name, detail, channel.url.to_string());
-        match channel.kind {
-            fritz_tv_core::ChannelKind::Tv => tv.push(entry),
-            fritz_tv_core::ChannelKind::Radio => radio.push(entry),
-        }
-    }
+    let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
+    let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
     Ok((tv, radio))
 }
 
