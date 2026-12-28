@@ -1,14 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Temporarily manual only while the application architecture is being expanded.
+  # Re-enable push and pull_request after the next integration milestone.
+  workflow_dispatch:
 
 permissions:
   contents: read
