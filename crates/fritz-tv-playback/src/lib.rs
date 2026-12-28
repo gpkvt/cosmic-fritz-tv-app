@@ -127,6 +127,24 @@ impl Player {
         self.latest_frame.lock().ok()?.clone()
     }
 
+    /// Read a pending GStreamer tag update (including ICY stream metadata).
+    pub fn poll_metadata(&self) -> Option<(Option<String>, Option<String>)> {
+        let bus = self.playbin.bus()?;
+        let message = bus.timed_pop_filtered(
+            gst::ClockTime::ZERO,
+            &[gst::MessageType::Tag],
+        )?;
+        match message.view() {
+            gst::MessageView::Tag(tag) => {
+                let tags = tag.tags();
+                let title = tags.get::<gst::tags::Title>().map(|value| value.get());
+                let artist = tags.get::<gst::tags::Artist>().map(|value| value.get());
+                if title.is_some() || artist.is_some() { Some((title, artist)) } else { None }
+            }
+            _ => None,
+        }
+    }
+
     pub fn poll_error(&self) -> Option<String> {
         let bus = self.playbin.bus()?;
         let message = bus.timed_pop_filtered(
