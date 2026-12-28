@@ -1321,6 +1321,7 @@ async fn run_background_epg_scan(
     if transponders.is_empty() { return; }
 
     loop {
+        let mut tuner_busy = false;
         for (server, params) in &transponders {
             let pool = match shared_tuner_pool(&pools, *server) {
                 Ok(pool) => pool,
@@ -1328,7 +1329,8 @@ async fn run_background_epg_scan(
             };
             let mut lease = match pool.try_tune(params).await {
                 Ok(Some(lease)) => lease,
-                Ok(None) | Err(_) => continue,
+                Ok(None) => { tuner_busy = true; continue; }
+                Err(_) => continue,
             };
             let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
             let Some((rtp_port, _)) = negotiated_server_ports(transport) else {
@@ -1336,7 +1338,7 @@ async fn run_background_epg_scan(
                 continue;
             };
             let expected_rtp = SocketAddr::new(server.ip(), rtp_port);
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
             let mut assembler = fritz_tv_core::EitSectionAssembler::default();
             let mut buffer = vec![0u8; 65536];
 
@@ -1372,7 +1374,9 @@ async fn run_background_epg_scan(
         }
         // Repeat the full multiplex sweep regularly; XMLTV remains available
         // as a complementary source for longer-range programme schedules.
-        tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+        // Retry quickly when every tuner was occupied; otherwise leave a
+        // quiet interval between complete multiplex sweeps.
+        tokio::time::sleep(if tuner_busy { Duration::from_secs(30) } else { Duration::from_secs(15 * 60) }).await;
     }
 }
 
