@@ -85,8 +85,8 @@ impl TsInput {
                     .map_err(|_| PlaybackError::Stream("RTP timestamp clock poisoned".into()))?;
                 *clock.get_or_insert(timestamp)
             };
-            let ticks = timestamp.wrapping_sub(origin) as u64;
-            Some(gst::ClockTime::from_nseconds(ticks.saturating_mul(gst::ClockTime::SECOND.nseconds()) / 90_000))
+            let ticks = rtp_ticks_from_origin(origin, timestamp);
+            Some(gst::ClockTime::from_nseconds(ticks.saturating_mul(1_000_000_000) / 90_000))
         } else {
             None
         };
@@ -431,4 +431,26 @@ fn configure_video_sink(
             })
             .build(),
     );
+}
+
+
+/// Convert a 32-bit RTP 90 kHz timestamp to elapsed ticks from stream start.
+/// wrapping_sub handles the normal RTP timestamp rollover at roughly 13 hours.
+fn rtp_ticks_from_origin(origin: u32, timestamp: u32) -> u64 {
+    timestamp.wrapping_sub(origin) as u64
+}
+
+#[cfg(test)]
+mod rtp_timing_tests {
+    use super::rtp_ticks_from_origin;
+
+    #[test]
+    fn converts_rtp_timestamp_delta_without_using_arrival_time() {
+        assert_eq!(rtp_ticks_from_origin(90_000, 180_000), 90_000);
+    }
+
+    #[test]
+    fn handles_rtp_timestamp_wraparound() {
+        assert_eq!(rtp_ticks_from_origin(u32::MAX - 89_999, 0), 90_000);
+    }
 }
