@@ -267,7 +267,7 @@ impl cosmic::Application for TvApp {
                 self.fullscreen_video = true;
                 if let Some(id) = self.core.main_window_id() {
                     return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Fullscreen)
-                        .map(|_| cosmic::Action::App(Message::Noop));
+                        .map(|_: ()| cosmic::Action::App(Message::Noop));
                 }
                 return Task::none();
             }
@@ -275,7 +275,7 @@ impl cosmic::Application for TvApp {
                 self.fullscreen_video = false;
                 if let Some(id) = self.core.main_window_id() {
                     return cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
-                        .map(|_| cosmic::Action::App(Message::Noop));
+                        .map(|_: ()| cosmic::Action::App(Message::Noop));
                 }
                 return Task::none();
             }
