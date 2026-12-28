@@ -65,6 +65,10 @@ pub enum Message {
     TeletextPreviousPage,
     TeletextNextPage,
     TeletextHome,
+    TeletextPreviousSubpage,
+    TeletextNextSubpage,
+    TeletextAllSubpages,
+    SetTeletextEnabled(bool),
     DiscoverFritzBox,
     FritzBoxAddressChanged(String),
     FritzBoxUsernameChanged(String),
@@ -101,6 +105,7 @@ pub struct TvApp {
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageTiles>,
     teletext_visible: bool,
+    teletext_enabled: bool,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -168,6 +173,7 @@ impl cosmic::Application for TvApp {
             teletext_frame: None,
             teletext_image: None,
             teletext_visible: false,
+            teletext_enabled: load_teletext_enabled(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -789,7 +795,17 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
+            Message::SetTeletextEnabled(enabled) => {
+                self.teletext_enabled = enabled;
+                if !enabled { self.teletext_visible = false; }
+                if let Err(error) = save_teletext_enabled(enabled) {
+                    self.status = format!("Could not save Teletext preference: {error}");
+                } else {
+                    self.status = if enabled { "Teletext controls enabled.".into() } else { "Teletext controls hidden.".into() };
+                }
+            }
             Message::ToggleTeletext => {
+                if !self.teletext_enabled { return Task::none(); }
                 let is_satip = self.selected_channel
                     .and_then(|index| self.tv_channels.get(index))
                     .and_then(|channel| Url::parse(&channel.url).ok())
@@ -798,6 +814,13 @@ impl cosmic::Application for TvApp {
                     self.status = "DVB Teletext is available on SAT>IP DVB-C channels.".into();
                 } else {
                     self.teletext_visible = !self.teletext_visible;
+                    if self.teletext_visible {
+                        if let Some(player) = &self.player {
+                            player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
+                            let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
+                            player.set_teletext_subpage(subpage);
+                        }
+                    }
                     self.status = if self.teletext_visible {
                         "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
                     } else {
@@ -846,6 +869,25 @@ impl cosmic::Application for TvApp {
                 self.teletext_page = "100".into();
                 if let Some(player) = &self.player { player.set_teletext_page(100); }
                 self.status = "Teletext page 100.".into();
+            }
+            Message::TeletextPreviousSubpage => {
+                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(0);
+                let subpage = current.saturating_sub(1).max(0);
+                self.teletext_subpage = format!("{subpage:04}");
+                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
+                self.status = format!("Teletext subpage {subpage:04}.");
+            }
+            Message::TeletextNextSubpage => {
+                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
+                let subpage = current.saturating_add(1).clamp(0, 9999);
+                self.teletext_subpage = format!("{subpage:04}");
+                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
+                self.status = format!("Teletext subpage {subpage:04}.");
+            }
+            Message::TeletextAllSubpages => {
+                self.teletext_subpage.clear();
+                if let Some(player) = &self.player { player.set_teletext_subpage(-1); }
+                self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -1254,16 +1296,26 @@ impl TvApp {
             .center_y(Length::Fill)
             .into();
 
-        let teletext_controls: Element<'_, Message> = if self.teletext_visible {
-            widget::row::with_capacity(8)
+        let teletext_controls: Element<'_, Message> = if !self.teletext_enabled {
+            widget::text::caption("").into()
+        } else if self.teletext_visible {
+            widget::row::with_capacity(12)
                 .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
-                .push(widget::button::text("Home 100").on_press(Message::TeletextHome))
-                .push(widget::button::text("◀").on_press(Message::TeletextPreviousPage))
-                .push(widget::button::text("▶").on_press(Message::TeletextNextPage))
-                .push(widget::text_input("Page", &self.teletext_page).on_input(Message::TeletextPageChanged).width(Length::Fixed(76.0)))
-                .push(widget::button::text("Go").on_press(self.teletext_page.parse::<u16>().ok().filter(|page| (100..=899).contains(page)).map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
-                .push(widget::text_input("Subpage", &self.teletext_subpage).on_input(Message::TeletextSubpageChanged).width(Length::Fixed(92.0)))
+                .push(widget::button::text("100").on_press(Message::TeletextHome))
+                .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
+                .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
+                .push(widget::text_input("Page 100–899", &self.teletext_page)
+                    .on_input(Message::TeletextPageChanged).width(Length::Fixed(100.0)))
+                .push(widget::button::text("Go").on_press(
+                    self.teletext_page.trim().parse::<u16>().ok()
+                        .filter(|page| (100..=899).contains(page))
+                        .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
+                .push(widget::text_input("Subpage 0000–9999", &self.teletext_subpage)
+                    .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(130.0)))
                 .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
+                .push(widget::button::text("Subpage −").on_press(Message::TeletextPreviousSubpage))
+                .push(widget::button::text("Subpage +").on_press(Message::TeletextNextSubpage))
+                .push(widget::button::text("All").on_press(Message::TeletextAllSubpages))
                 .spacing(6)
                 .into()
         } else {
@@ -1424,6 +1476,11 @@ impl TvApp {
         widget::column::with_capacity(20)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("Interface"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.teletext_enabled).on_toggle(Message::SetTeletextEnabled))
+                .push(widget::text::body("Show Teletext controls and navigation options"))
+                .spacing(8)
+                .align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.status_bar_visible).on_toggle(Message::SetStatusBarVisible))
                 .push(widget::text::body("Show status bar at the bottom of the window"))
@@ -2034,6 +2091,20 @@ async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok(Vec::new()); }
     Store::open(database).map_err(|e| e.to_string())?.load_programmes().map_err(|e| e.to_string())
+}
+
+fn load_teletext_enabled() -> bool {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("teletext-enabled")).ok())
+        .map(|value| value.trim() != "false")
+        .unwrap_or(true)
+}
+
+fn save_teletext_enabled(enabled: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("teletext-enabled"), if enabled { "true" } else { "false" })
+        .map_err(|error| error.to_string())
 }
 
 fn load_status_bar_visible() -> bool {
