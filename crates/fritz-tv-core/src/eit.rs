@@ -18,13 +18,17 @@ pub enum EitError {
 }
 
 /// Reassembles DVB EIT sections from 188-byte MPEG-TS packets on PID 0x0012.
-#[derive(Debug, Default, Clone)]
-pub struct EitSectionAssembler { buffer: Vec<u8> }
+#[derive(Debug, Clone)]
+pub struct EitSectionAssembler { buffer: Vec<u8>, pid: u16 }
+impl Default for EitSectionAssembler {
+    fn default() -> Self { Self { buffer: Vec::new(), pid: 0x0012 } }
+}
 impl EitSectionAssembler {
+    pub fn for_pid(pid: u16) -> Self { Self { buffer: Vec::new(), pid } }
     pub fn push_ts_packet(&mut self, packet: &[u8]) -> Result<Vec<Vec<u8>>, EitError> {
         if packet.len() != 188 || packet[0] != 0x47 { return Err(EitError::InvalidSection); }
         let pid = (((packet[1] & 0x1f) as u16) << 8) | packet[2] as u16;
-        if pid != 0x0012 { return Ok(Vec::new()); }
+        if pid != self.pid { return Ok(Vec::new()); }
         let control = (packet[3] >> 4) & 3;
         if control == 0 { return Err(EitError::InvalidSection); }
         if control == 2 { return Ok(Vec::new()); }
@@ -56,6 +60,61 @@ impl EitSectionAssembler {
             sections.push(self.buffer.drain(..total).collect());
         }
         Ok(sections)
+    }
+}
+
+
+/// DVB service identity decoded from an SDT (Service Description Table).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DvbService {
+    pub service_id: u16,
+    pub name: String,
+}
+
+impl DvbService {
+    /// Parse DVB SDT actual/other sections (table IDs 0x42 and 0x46).
+    pub fn parse_sdt_section(data: &[u8]) -> Result<Vec<Self>, EitError> {
+        if data.len() < 15 { return Err(EitError::InvalidSection); }
+        if data[0] != 0x42 && data[0] != 0x46 { return Err(EitError::UnsupportedTable); }
+        let section_len = (((data[1] & 0x0f) as usize) << 8) | data[2] as usize;
+        let total = 3usize.checked_add(section_len).ok_or(EitError::InvalidSection)?;
+        if total > data.len() || total < 15 { return Err(EitError::InvalidSection); }
+        let mut pos = 11usize;
+        let end = total - 4;
+        let mut services = Vec::new();
+        while pos < end {
+            if pos + 5 > end { return Err(EitError::InvalidSection); }
+            let service_id = u16::from_be_bytes([data[pos], data[pos + 1]]);
+            let descriptor_len = (((data[pos + 3] & 0x0f) as usize) << 8) | data[pos + 4] as usize;
+            pos += 5;
+            let descriptor_end = pos.checked_add(descriptor_len).ok_or(EitError::InvalidSection)?;
+            if descriptor_end > end { return Err(EitError::InvalidSection); }
+            let mut descriptor_pos = pos;
+            let mut name = String::new();
+            while descriptor_pos < descriptor_end {
+                if descriptor_pos + 2 > descriptor_end { return Err(EitError::InvalidSection); }
+                let tag = data[descriptor_pos];
+                let len = data[descriptor_pos + 1] as usize;
+                descriptor_pos += 2;
+                let next = descriptor_pos.checked_add(len).ok_or(EitError::InvalidSection)?;
+                if next > descriptor_end { return Err(EitError::InvalidSection); }
+                let descriptor = &data[descriptor_pos..next];
+                if tag == 0x48 && descriptor.len() >= 3 {
+                    let provider_len = descriptor[1] as usize;
+                    let name_len_pos = 2usize.checked_add(provider_len).ok_or(EitError::InvalidSection)?;
+                    if name_len_pos < descriptor.len() {
+                        let name_len = descriptor[name_len_pos] as usize;
+                        if name_len_pos + 1 + name_len <= descriptor.len() {
+                            name = decode_text(&descriptor[name_len_pos + 1..name_len_pos + 1 + name_len]);
+                        }
+                    }
+                }
+                descriptor_pos = next;
+            }
+            if !name.is_empty() { services.push(Self { service_id, name }); }
+            pos = descriptor_end;
+        }
+        Ok(services)
     }
 }
 
@@ -149,6 +208,20 @@ fn descriptors(data: &[u8]) -> Result<(String, Option<String>, Option<String>), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_sdt_service_name() {
+        // SDT service descriptor: service type 1, empty provider, name "News HD".
+        let section = [
+            0x42, 0xb0, 0x1b, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xff,
+            0x00, 0x2a, 0xff, 0x0e,
+            0x48, 0x0c, 0x01, 0x00, 0x07, b'N', b'e', b'w', b's', b' ', b'H', b'D',
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        let services = DvbService::parse_sdt_section(&section).unwrap();
+        assert_eq!(services, vec![DvbService { service_id: 42, name: "News HD".into() }]);
+    }
+
     #[test]
     fn rejects_non_eit_table() { assert_eq!(EitEvent::parse_section(&[0; 20]), Err(EitError::UnsupportedTable)); }
     #[test]
