@@ -56,6 +56,8 @@ pub struct TvApp {
     volume: f64,
     muted: bool,
     radio_now_playing: RadioNowPlaying,
+    radio_station_logo: Option<String>,
+    playback_active: bool,
     status: String,
 }
 
@@ -85,6 +87,8 @@ impl cosmic::Application for TvApp {
             volume: 1.0,
             muted: false,
             radio_now_playing: RadioNowPlaying::default(),
+            radio_station_logo: None,
+            playback_active: false,
             status,
         };
         let title_task = app.set_window_title("COSMIC FRITZ! TV");
@@ -125,7 +129,7 @@ impl cosmic::Application for TvApp {
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
-        if self.selected_channel.is_some() && self.player.is_some() {
+        if self.playback_active && self.player.is_some() {
             cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FrameTick)
         } else {
             Subscription::none()
@@ -178,19 +182,27 @@ impl cosmic::Application for TvApp {
                     self.selected_channel = Some(index);
                     self.video_frame = None;
                     if self.page == Page::Radio {
+                        self.radio_station_logo = channel.logo.clone();
                         self.radio_now_playing = RadioNowPlaying {
                             station: Some(channel.name.clone()), title: Some("Waiting for programme metadata…".into()),
                             artist: None, album: None, artwork: None, programme: None,
-                            source_label: Some(if channel.url.scheme() == "rtsp" { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
+                            source_label: Some(if Url::parse(&channel.url).map(|url| url.scheme() == "rtsp").unwrap_or(false) { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
                             dab: None,
                         };
+                    } else {
+                        self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
                     if let Some(player) = &self.player {
-                        if let Err(error) = player.play_uri(&channel.url) {
-                            self.status = format!("Could not play {}: {error}", channel.name);
+                        match player.play_uri(&channel.url) {
+                            Ok(()) => self.playback_active = true,
+                            Err(error) => {
+                                self.playback_active = false;
+                                self.status = format!("Could not play {}: {error}", channel.name);
+                            }
                         }
                     } else {
+                        self.playback_active = false;
                         self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play streams.".into();
                     }
                 }
@@ -198,6 +210,7 @@ impl cosmic::Application for TvApp {
             Message::StopPlayback => {
                 if let Some(player) = &self.player { let _ = player.stop(); }
                 self.selected_channel = None;
+                self.playback_active = false;
                 self.video_frame = None;
                 self.status = "Playback stopped.".into();
             }
@@ -331,9 +344,7 @@ impl TvApp {
         let title = self.radio_now_playing.title.as_deref().unwrap_or("Select a station");
         let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Your radio, reimagined");
         let source = self.radio_now_playing.source_label.as_deref().unwrap_or("DAB+  ·  FM  ·  INTERNET");
-        let station_artwork: Element<'_, Message> = self.selected_channel
-            .and_then(|index| self.radio_channels.get(index))
-            .and_then(|channel| channel.logo.as_ref())
+        let station_artwork: Element<'_, Message> = self.radio_station_logo.as_ref()
             .map(|path| {
                 let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                 widget::image(handle).width(160).height(100).into()
