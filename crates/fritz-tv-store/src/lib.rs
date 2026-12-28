@@ -222,6 +222,20 @@ mod tests {
     }
 
     #[test]
+    fn imports_and_reloads_playlist_channels() {
+        let mut store = Store::in_memory().unwrap();
+        let playlist = Playlist::parse(
+            "#EXTM3U\n#EXTINF:-1 tvg-id=\"news\" group-title=\"News\",News HD\n#EXTVLCOPT:http-user-agent=TVApp\nhttps://example.com/news.ts\n"
+        ).unwrap();
+        store.import_playlist("fixture.m3u", &playlist).unwrap();
+        let channels = store.load_channels().unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].name, "News HD");
+        assert_eq!(channels[0].tvg_id.as_deref(), Some("news"));
+        assert_eq!(channels[0].options.get("http-user-agent").map(String::as_str), Some("TVApp"));
+    }
+
+    #[test]
     fn stores_and_reads_current_programme() {
         let store = Store::in_memory().unwrap();
         let programme = Programme {
