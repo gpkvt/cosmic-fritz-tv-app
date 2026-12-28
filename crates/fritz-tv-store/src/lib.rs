@@ -196,10 +196,13 @@ impl Store {
         Ok(count.max(0) as u64)
     }
 
-    /// Store only programmes that have not ended more than 24 hours ago.
+    /// Store programmes within the rolling EPG window: 24 hours of history
+    /// through 24 hours ahead. A programme already in progress is retained.
     pub fn upsert_programme(&self, programme: &Programme) -> Result<(), StoreError> {
-        let cutoff = now_unix().saturating_sub(24 * 60 * 60);
-        if programme.end <= cutoff {
+        let now = now_unix();
+        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let future_cutoff = now.saturating_add(24 * 60 * 60);
+        if programme.end <= past_cutoff || programme.start > future_cutoff {
             return Ok(());
         }
         self.connection.execute(
@@ -223,8 +226,10 @@ impl Store {
     /// This also removes stale mojibake rows left by earlier imports where the
     /// old title was part of the generated programme ID.
     pub fn replace_xmltv_programme(&self, programme: &Programme) -> Result<(), StoreError> {
-        let cutoff = now_unix().saturating_sub(24 * 60 * 60);
-        if programme.end <= cutoff {
+        let now = now_unix();
+        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let future_cutoff = now.saturating_add(24 * 60 * 60);
+        if programme.end <= past_cutoff || programme.start > future_cutoff {
             return Ok(());
         }
         self.connection.execute(
@@ -270,15 +275,14 @@ impl Store {
         Ok(())
     }
 
-    /// Return all imported programmes in chronological order.
-    /// Keep the rolling EPG window and cap the database at 2,500 entries.
-    /// The cutoff is based on programme end time so a programme that started
-    /// earlier but is still running remains available.
+    /// Keep programmes from the previous 24 hours through the next 24 hours,
+    /// with a hard cap of 2,500 entries. Running programmes remain available.
     pub fn prune_programmes(&self, now: i64) -> Result<(), StoreError> {
-        let cutoff = now.saturating_sub(24 * 60 * 60);
+        let past_cutoff = now.saturating_sub(24 * 60 * 60);
+        let future_cutoff = now.saturating_add(24 * 60 * 60);
         self.connection.execute(
-            "DELETE FROM programmes WHERE ends_at <= ?1",
-            [cutoff],
+            "DELETE FROM programmes WHERE ends_at <= ?1 OR starts_at > ?2",
+            params![past_cutoff, future_cutoff],
         )?;
         self.connection.execute(
             "DELETE FROM programmes
@@ -456,6 +460,34 @@ mod tests {
             start: now - 90_000, end: now - 86_401,
         };
         store.upsert_programme(&old).unwrap();
+        assert!(store.load_programmes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_programmes_starting_more_than_one_day_in_the_future() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let future = Programme {
+            id: "too-far-ahead".into(), channel_id: "news".into(), title: "Too far ahead".into(),
+            subtitle: None, description: None, category: None,
+            start: now + 86_401, end: now + 90_001,
+        };
+        store.upsert_programme(&future).unwrap();
+        store.replace_xmltv_programme(&future).unwrap();
+        assert!(store.load_programmes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_removes_previously_stored_programmes_more_than_one_day_ahead() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let start = now + 86_401;
+        store.connection.execute(
+            "INSERT INTO programmes (id, channel_id, title, starts_at, ends_at)
+             VALUES ('too-far-ahead', 'news', 'Too far ahead', ?1, ?2)",
+            params![start, start + 3_600],
+        ).unwrap();
+        store.prune_programmes(now).unwrap();
         assert!(store.load_programmes().unwrap().is_empty());
     }
 
