@@ -821,19 +821,64 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
+    let mut valid_rtp_packets = 0u64;
+    let mut valid_ts_packets = 0u64;
+    let mut invalid_rtp_packets = 0u64;
+    let mut invalid_ts_packets = 0u64;
+    let mut last_packet_info = String::from("no packet received");
     let mut buffer = vec![0u8; 65536];
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let receive_result = loop {
         match lease.session().receive_rtp_timeout(&mut buffer).await {
-            Ok((length, _source)) => {
+            Ok((length, source)) => {
                 received_packets += 1;
+                let packet = match RtpPacket::parse(&buffer[..length]) {
+                    Ok(packet) => {
+                        valid_rtp_packets += 1;
+                        packet
+                    }
+                    Err(error) => {
+                        invalid_rtp_packets += 1;
+                        last_packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
+                        if received_packets == 1 || received_packets % 100 == 0 {
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(format!(
+                                    "SAT>IP: {received_packets} UDP packets; {valid_rtp_packets} valid RTP; {invalid_rtp_packets} invalid. {last_packet_info}"
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                };
+                let transport_stream = match packet.mpeg_ts() {
+                    Ok(data) => {
+                        valid_ts_packets += (data.len() / 188) as u64;
+                        last_packet_info = format!(
+                            "RTP PT={} seq={} payload={} bytes",
+                            packet.payload_type, packet.sequence_number, packet.payload.len()
+                        );
+                        data
+                    }
+                    Err(error) => {
+                        invalid_ts_packets += 1;
+                        last_packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
+                        if received_packets == 1 || received_packets % 100 == 0 {
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(format!(
+                                    "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} TS packets; {invalid_ts_packets} invalid TS. {last_packet_info}"
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                };
                 if received_packets == 1 || received_packets % 100 == 0 {
                     if let Ok(mut slot) = progress.lock() {
-                        *slot = Some(format!("Receiving SAT>IP stream: {received_packets} RTP packets"));
+                        *slot = Some(format!(
+                            "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} MPEG-TS packets. {last_packet_info}"
+                        ));
                     }
                 }
-                let Ok(packet) = RtpPacket::parse(&buffer[..length]) else { continue };
-                let Ok(transport_stream) = packet.mpeg_ts() else { continue };
                 for ts_packet in transport_stream.chunks_exact(188) {
                     if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
                         for section in sections {
