@@ -75,6 +75,7 @@ pub enum Message {
     FritzBoxDiscoveryTick,
     ImportEpg,
     GuideSearchChanged(String),
+    GuidePageChanged(usize),
     EpgLoaded(Result<Vec<Programme>, String>),
     SetReminder(usize),
     ReminderTick,
@@ -105,6 +106,7 @@ pub struct TvApp {
     radio_station_logo: Option<String>,
     programmes: Vec<Programme>,
     guide_search: String,
+    guide_page_offset: usize,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     playback_active: bool,
     fullscreen_video: bool,
@@ -168,6 +170,7 @@ impl cosmic::Application for TvApp {
             radio_station_logo: None,
             programmes: Vec::new(),
             guide_search: String::new(),
+            guide_page_offset: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             playback_active: false,
             fullscreen_video: false,
@@ -304,14 +307,16 @@ impl cosmic::Application for TvApp {
             // Refresh at the negotiated decoded frame cadence. DVB 25i sources
             // are normally deinterlaced by GStreamer to 50 progressive frames/s.
             // Avoid an unrelated fixed 60 Hz polling loop.
-            let frame_interval = self.player.as_ref()
+            let frame_interval = if self.page == Page::Guide {
+                Duration::from_secs(1)
+            } else { self.player.as_ref()
                 .and_then(Player::latest_frame)
                 .filter(|frame| frame.fps_n > 0 && frame.fps_d > 0)
                 .map(|frame| Duration::from_nanos(
                     (1_000_000_000u64.saturating_mul(frame.fps_d as u64) / frame.fps_n as u64)
                         .clamp(10_000_000, 100_000_000)
                 ))
-                .unwrap_or(Duration::from_millis(40));
+                .unwrap_or(Duration::from_millis(40)) };
             subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
@@ -471,6 +476,10 @@ impl cosmic::Application for TvApp {
             }
             Message::GuideSearchChanged(query) => {
                 self.guide_search = query;
+                self.guide_page_offset = 0;
+            }
+            Message::GuidePageChanged(offset) => {
+                self.guide_page_offset = offset;
             }
             Message::ImportEpg => {
                 self.status = "Importing XMLTV programme guide…".into();
@@ -1196,7 +1205,9 @@ impl TvApp {
                 .or_default()
                 .push(index);
         }
-        let mut rows = widget::column::with_capacity(self.tv_channels.len().max(1)).spacing(8);
+        let mut rows = widget::column::with_capacity(40).spacing(8);
+        let page_size = 40usize;
+        let mut matching_channels = Vec::new();
         if self.tv_channels.is_empty() {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
@@ -1229,6 +1240,10 @@ impl TvApp {
                     next.map(|p| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
                     channel.tvg_id.as_deref().unwrap_or_default()).to_lowercase();
                 if !query.is_empty() && !searchable.contains(&query) { continue; }
+                matching_channels.push(channel_index);
+                let visible_start = self.guide_page_offset;
+                let visible_end = visible_start.saturating_add(page_size);
+                if matching_channels.len() <= visible_start || matching_channels.len() > visible_end { continue; }
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
@@ -1290,11 +1305,18 @@ impl TvApp {
         widget::column::with_capacity(4)
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption(format!(
-                "{} TV channels · current and next programme · XMLTV plus continuous DVB EIT scans on idle SAT>IP tuners",
-                self.tv_channels.len()
+                "{} TV channels · showing {}–{} · XMLTV plus background DVB EIT",
+                self.tv_channels.len(),
+                if matching_channels.is_empty() { 0 } else { self.guide_page_offset + 1 },
+                matching_channels.len().min(self.guide_page_offset + page_size)
             )))
             .push(widget::text_input("Search channel or programme…", &self.guide_search)
                 .on_input(Message::GuideSearchChanged).width(Length::Fill))
+            .push(widget::row::with_capacity(3)
+                .push(widget::button::text("Previous").on_press(Message::GuidePageChanged(self.guide_page_offset.saturating_sub(page_size))).apply_if(self.guide_page_offset == 0, |button| button))
+                .push(widget::text::caption(format!("Page {}", self.guide_page_offset / page_size + 1)))
+                .push(widget::button::text("Next").on_press(Message::GuidePageChanged(self.guide_page_offset + page_size)))
+                .spacing(8))
             .push(widget::scrollable(rows).height(Length::Fill))
             .push(status_row(&self.status))
             .spacing(12)
