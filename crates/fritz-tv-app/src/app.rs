@@ -202,8 +202,11 @@ impl cosmic::Application for TvApp {
                     if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
                         if let Ok(due) = store.due_reminders(now) {
                             for programme in due {
-                                let summary = format!("{} starts in 5 minutes", programme.title);
-                                let body = format!("{} · {}", programme.channel_id, programme.description.as_deref().unwrap_or("Programme reminder"));
+                                let summary = format!("Programme starting soon: {}", programme.title);
+                                let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                                    .unwrap_or_else(|| "soon".into());
+                                let body = format!("{} · starts at {} · {}", programme.channel_id, start, programme.description.as_deref().unwrap_or("Programme reminder"));
                                 if notify_rust::Notification::new().summary(&summary).body(&body).appname("COSMIC FRITZ! TV").show().is_ok() {
                                     let _ = store.mark_reminder_notified(&programme.id, now);
                                 }
