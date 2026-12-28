@@ -13,6 +13,9 @@ pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub sequence: u64,
+    /// Negotiated decoded output frame rate (after deinterlacing).
+    pub fps_n: u32,
+    pub fps_d: u32,
     pub pixels: Arc<Vec<u8>>,
 }
 
@@ -56,16 +59,41 @@ pub struct Player {
 #[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
+    rtp_clock: Arc<Mutex<Option<u32>>>,
 }
 
 impl TsInput {
     pub fn push(&self, transport_stream: &[u8]) -> Result<(), PlaybackError> {
+        self.push_timed(transport_stream, None)
+    }
+
+    /// Push an MPEG-TS RTP payload using the broadcaster's 90 kHz RTP clock.
+    /// This avoids replacing media timing with jittery local UDP arrival times.
+    pub fn push_rtp(&self, transport_stream: &[u8], rtp_timestamp: u32) -> Result<(), PlaybackError> {
+        self.push_timed(transport_stream, Some(rtp_timestamp))
+    }
+
+    fn push_timed(&self, transport_stream: &[u8], rtp_timestamp: Option<u32>) -> Result<(), PlaybackError> {
         if transport_stream.is_empty() || transport_stream.len() % 188 != 0
             || transport_stream.chunks_exact(188).any(|packet| packet[0] != 0x47)
         {
             return Err(PlaybackError::Stream("input must contain complete 188-byte MPEG-TS packets".into()));
         }
-        let buffer = gst::Buffer::from_mut_slice(transport_stream.to_vec());
+        let pts = if let Some(timestamp) = rtp_timestamp {
+            let origin = {
+                let mut clock = self.rtp_clock.lock()
+                    .map_err(|_| PlaybackError::Stream("RTP timestamp clock poisoned".into()))?;
+                *clock.get_or_insert(timestamp)
+            };
+            let ticks = timestamp.wrapping_sub(origin) as u64;
+            Some(gst::ClockTime::from_nseconds(ticks.saturating_mul(gst::ClockTime::SECOND.nseconds()) / 90_000))
+        } else {
+            None
+        };
+        let mut buffer = gst::Buffer::from_mut_slice(transport_stream.to_vec());
+        if let Some(pts) = pts {
+            buffer.get_mut().ok_or_else(|| PlaybackError::Stream("could not make appsrc buffer writable".into()))?.set_pts(pts);
+        }
         self.appsrc.push_buffer(buffer)
             .map(|_| ())
             .map_err(|error| PlaybackError::Stream(error.to_string()))
@@ -154,7 +182,9 @@ impl Player {
         appsrc.set_property("format", gst::Format::Time);
         // RTP is received outside GStreamer. Timestamp each live buffer on
         // arrival so decoders/deinterlacers receive valid running-time PTS.
-        appsrc.set_property("do-timestamp", true);
+        // Input buffers are timestamped from RTP (90 kHz) in push_rtp().
+        // Arrival-time stamping would inject UDP jitter into playback cadence.
+        appsrc.set_property("do-timestamp", false);
         appsrc.set_property("block", true);
         appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
         appsrc.set_property("caps", &gst::Caps::builder("video/mpegts")
@@ -251,7 +281,7 @@ impl Player {
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
-        Ok(TsInput { appsrc })
+        Ok(TsInput { appsrc, rtp_clock: Arc::new(Mutex::new(None)) })
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
@@ -391,7 +421,11 @@ fn configure_video_sink(
                 }
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Ok(mut latest) = frame_target.lock() {
-                    *latest = Some(VideoFrame { width, height, sequence: id, pixels: Arc::new(pixels) });
+                    *latest = Some(VideoFrame {
+                        width, height, sequence: id,
+                        fps_n: info.fps().numer(), fps_d: info.fps().denom(),
+                        pixels: Arc::new(pixels),
+                    });
                 }
                 Ok(gst::FlowSuccess::Ok)
             })
