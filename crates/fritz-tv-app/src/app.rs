@@ -205,7 +205,7 @@ impl cosmic::Application for TvApp {
             };
             let fullscreen_variants: Element<'_, Message> = self.selected_channel
                 .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
-                .filter(|(_, channel)| channel.hd_url.is_some() && channel.sd_url.is_some())
+                .filter(|(_, channel)| self.page == Page::Tv && channel.hd_url.is_some() && channel.sd_url.is_some())
                 .map(|(index, channel)| {
                     let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                     widget::row::with_capacity(3)
@@ -783,7 +783,7 @@ impl cosmic::Application for TvApp {
                 }
                 let auto_switch = self.selected_channel.and_then(|index| {
                     let channel = self.tv_channels.get(index)?;
-                    if !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
+                    if self.page != Page::Tv || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
                     let is_hd = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                     if is_hd {
