@@ -6,6 +6,7 @@ use fritz_tv_playback::{Player, TsInput, VideoFrame};
 use fritz_tv_store::Store;
 use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub enum Message {
     CopyStatus,
     CopyLog,
     Noop,
+    SatIpStopped(usize),
     ClearLog,
 }
 
@@ -115,6 +117,7 @@ pub struct TvApp {
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
+    satip_stop: Option<oneshot::Sender<()>>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -180,6 +183,7 @@ impl cosmic::Application for TvApp {
             programme_info_visible: true,
             programme_info_until: None,
             satip_task: None,
+            satip_stop: None,
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -333,6 +337,7 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
+            Message::SatIpStopped(index) => return self.update(Message::SelectChannel(index)),
             Message::EnterFullscreen => {
                 self.fullscreen_video = true;
                 if let Some(id) = self.core.main_window_id() {
@@ -391,7 +396,8 @@ impl cosmic::Application for TvApp {
             Message::ClearChannelImports => {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
-                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                self.satip_task.take();
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -542,7 +548,8 @@ impl cosmic::Application for TvApp {
             Message::PlaylistLoaded(result) => match result {
                 Ok((tv, radio, source)) => {
                     if self.clear_channels_on_import {
-                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                self.satip_task.take();
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.selected_channel = None;
@@ -634,12 +641,21 @@ impl cosmic::Application for TvApp {
                     let satip_params = parsed_url.as_ref()
                         .map(DvbCParams::from_satip_url)
                         .transpose();
+                    if let Some(task) = self.satip_task.take() {
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                        self.status = format!("Releasing previous tuner before opening {}…", channel.name);
+                        return cosmic::task::future(async move {
+                            let _ = task.await;
+                            Message::SatIpStopped(index)
+                        });
+                    }
                     if let Some(player) = &mut self.player {
                         // A fresh SETUP/PLAY pair is deliberately used for every
                         // service change. Reusing an RTSP session while replacing
                         // the MPEG-TS decoder graph caused intermittent stale-stream
                         // frames and failed channel changes on the FRITZ!Box.
-                        if let Some(task) = self.satip_task.take() { task.abort(); }
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                self.satip_task.take();
                         match satip_params {
                             Ok(Some(Some(params))) => {
                                 // First tune allocates a session. Later channel
@@ -661,8 +677,10 @@ impl cosmic::Application for TvApp {
                                             .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
                                             .collect();
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
+                                        let (stop_sender, stop_receiver) = oneshot::channel();
+                                        self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -735,7 +753,8 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
-                if let Some(task) = self.satip_task.take() { task.abort(); }
+                if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                self.satip_task.take();
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.selected_channel_page = None;
@@ -2149,6 +2168,7 @@ async fn run_satip_stream(
     port: u16,
     params: DvbCParams,
     input: TsInput,
+    mut stop: oneshot::Receiver<()>,
     channel_names: HashMap<String, String>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
@@ -2211,6 +2231,12 @@ async fn run_satip_stream(
     let receive_result = loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
+            stopped = &mut stop => {
+                if stopped.is_ok() {
+                    break Ok(());
+                }
+                Err(SatIpError::Timeout)
+            }
             result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
                 match result {
                     Ok((length, source)) => {
