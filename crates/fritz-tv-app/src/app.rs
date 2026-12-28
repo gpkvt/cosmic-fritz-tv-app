@@ -1085,6 +1085,59 @@ impl TvApp {
         let next_title = next.map(|p| p.title.as_str()).unwrap_or("No further programme information");
         let next_time = next.map(|p| clock(p.start)).unwrap_or_default();
 
+        // Show the complete schedule available for this channel before the
+        // current-programme details. Keep the list independently scrollable
+        // so a long EPG never pushes the live picture out of the window.
+        let mut schedule_items: Vec<&Programme> = candidates.iter()
+            .filter_map(|index| self.programmes.get(*index))
+            .filter(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)))
+            .collect();
+        schedule_items.sort_by_key(|programme| (programme.start, programme.end, programme.id.as_str()));
+
+        let schedule_count = schedule_items.len();
+        let mut schedule = widget::column::with_capacity(schedule_count.max(1))
+            .spacing(4)
+            .width(Length::Fill);
+        if schedule_items.is_empty() {
+            schedule = schedule.push(widget::text::caption(
+                "No programme schedule available for this channel yet."
+            ));
+        } else {
+            for programme in schedule_items {
+                let is_current = programme.contains(now);
+                let time_range = format!("{} – {}", clock(programme.start), clock(programme.end));
+                let row = widget::row::with_capacity(3)
+                    .push(widget::text::caption(if is_current { "NOW" } else { "" })
+                        .width(Length::Fixed(38.0)))
+                    .push(widget::text::caption(time_range)
+                        .width(Length::Fixed(112.0)))
+                    .push(widget::text::body(&programme.title).width(Length::Fill))
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                schedule = schedule.push(widget::container(row)
+                    .padding([5, 8])
+                    .width(Length::Fill)
+                    .style(move |_| {
+                        let background = if is_current {
+                            cosmic::iced::Color::from_rgba(0.20, 0.34, 0.48, 0.72)
+                        } else {
+                            cosmic::iced::Color::from_rgba(0.20, 0.24, 0.34, 0.28)
+                        };
+                        widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(background))
+                    }));
+            }
+        }
+        let schedule_section = widget::column::with_capacity(2)
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::caption("FULL PROGRAMME GUIDE"))
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .push(widget::text::caption(format!("{} programmes", schedule_count)))
+                .align_y(Alignment::Center))
+            .push(widget::scrollable(schedule).height(Length::Fixed(210.0)))
+            .spacing(6)
+            .width(Length::Fill);
+
         let live_header = widget::row::with_capacity(3)
             .push(widget::text::caption("NOW PLAYING"))
             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
@@ -1092,7 +1145,8 @@ impl TvApp {
             .align_y(Alignment::Center)
             .spacing(8);
 
-        let mut details = widget::column::with_capacity(6)
+        let mut details = widget::column::with_capacity(8)
+            .push(schedule_section)
             .push(live_header)
             .push(widget::text::title2(current_title))
             .push(widget::row::with_capacity(2)
