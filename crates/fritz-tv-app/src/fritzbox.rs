@@ -19,9 +19,7 @@ pub fn validate_manual_address(value: &str) -> Result<String, String> {
     Ok(address.to_string())
 }
 
-/// Discover the FRITZ!Box SAT>IP endpoint without guessing private HTTP
-/// playlist URLs. AVM documents downloading tv.m3u from the web interface;
-/// that file is then imported through the regular M3U importer.
+/// Discover the FRITZ!Box SAT>IP endpoint using SSDP and the fritz.box DNS fallback.
 pub async fn discover_server_with_progress(progress: Arc<Mutex<Option<String>>>) -> Result<String, String> {
     set_progress(&progress, "Opening a UDP socket for SSDP discovery…");
     let locations = discover_satip_locations(progress.clone()).await?;
@@ -146,6 +144,14 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         let base_url = Url::parse(&url).map_err(|error| error.to_string())?;
         match Playlist::parse_with_base(&body, Some(&base_url)) {
             Ok(mut playlist) => {
+                let kind = if name == "radio.m3u" {
+                    fritz_tv_core::ChannelKind::Radio
+                } else {
+                    fritz_tv_core::ChannelKind::Tv
+                };
+                for channel in &mut playlist.channels {
+                    channel.kind = kind;
+                }
                 successes.push(format!("{name} ({} channels)", playlist.channels.len()));
                 combined.channels.append(&mut playlist.channels);
             }
