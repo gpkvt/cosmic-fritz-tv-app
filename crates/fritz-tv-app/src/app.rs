@@ -61,6 +61,7 @@ pub enum Message {
     FritzBoxAddressChanged(String),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
+    FritzBoxDiscoveryTick,
     ImportEpg,
     EpgLoaded(Result<Vec<Programme>, String>),
     SetReminder(usize),
@@ -100,6 +101,8 @@ pub struct TvApp {
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
+    fritzbox_discovery_progress: Arc<Mutex<Option<String>>>,
+    fritzbox_discovery_active: bool,
     status: String,
     log_entries: Vec<String>,
 }
@@ -148,6 +151,8 @@ impl cosmic::Application for TvApp {
             satip_progress: Arc::new(Mutex::new(None)),
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
+            fritzbox_discovery_progress: Arc::new(Mutex::new(None)),
+            fritzbox_discovery_active: false,
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status,
         };
@@ -232,6 +237,7 @@ impl cosmic::Application for TvApp {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
             cosmic::iced::time::every(Duration::from_secs(10)).map(|_| Message::EpgTick),
+            cosmic::iced::time::every(Duration::from_millis(250)).map(|_| Message::FritzBoxDiscoveryTick),
             cosmic::iced::keyboard::listen().filter_map(|event| match event {
                 cosmic::iced::keyboard::Event::KeyPressed {
                     key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::Escape),
@@ -305,19 +311,39 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::DiscoverFritzBox => {
+                self.fritzbox_discovery_active = true;
+                if let Ok(mut progress) = self.fritzbox_discovery_progress.lock() {
+                    *progress = Some("Preparing SSDP multicast discovery…".into());
+                }
                 self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
                 self.record_status();
-                return cosmic::task::future(async {
-                    Message::FritzBoxDiscovered(crate::fritzbox::discover_server().await)
+                let progress = self.fritzbox_discovery_progress.clone();
+                return cosmic::task::future(async move {
+                    Message::FritzBoxDiscovered(crate::fritzbox::discover_server_with_progress(progress).await)
                 });
             }
-            Message::FritzBoxDiscovered(result) => match result {
-                Ok(host) => {
-                    self.status = format!(
-                        "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then open Settings here and import the exported M3U playlist."
-                    );
+            Message::FritzBoxDiscoveryTick => {
+                if self.fritzbox_discovery_active {
+                    if let Ok(progress) = self.fritzbox_discovery_progress.lock() {
+                        if let Some(message) = progress.as_ref() {
+                            self.status = message.clone();
+                        }
+                    }
                 }
-                Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
+            }
+            Message::FritzBoxDiscovered(result) => {
+                self.fritzbox_discovery_active = false;
+                if let Ok(mut progress) = self.fritzbox_discovery_progress.lock() {
+                    *progress = None;
+                }
+                match result {
+                    Ok(host) => {
+                        self.status = format!(
+                            "Found {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then open Settings here and import the exported M3U playlist."
+                        );
+                    }
+                    Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
+                }
             },
             Message::ImportPlaylist => {
                 return cosmic::task::future(async {
@@ -973,6 +999,11 @@ impl TvApp {
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
                 .spacing(10))
+            .push(widget::text::caption(if self.fritzbox_discovery_active {
+                "Discovery running · sending SSDP queries and collecting replies…"
+            } else {
+                "Discovery checks the local network using SSDP, then tries fritz.box DNS if no SAT>IP response is found."
+            }))
             .push(widget::text::title3("Manual FRITZ!Box address"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("192.168.178.1", &self.fritzbox_address)
