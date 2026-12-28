@@ -43,6 +43,7 @@ pub enum Message {
     VolumeDown,
     VolumeUp,
     DiscoverFritzBox,
+    FritzBoxDiscovered(Result<String, String>),
     ImportEpg,
     EpgLoaded(Result<Vec<Programme>, String>),
     SetReminder(usize),
@@ -165,9 +166,17 @@ impl cosmic::Application for TvApp {
             Message::DiscoverFritzBox => {
                 self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
                 return cosmic::task::future(async {
-                    Message::PlaylistLoaded(import_fritzbox().await)
+                    Message::FritzBoxDiscovered(crate::fritzbox::discover_server().await)
                 });
             }
+            Message::FritzBoxDiscovered(result) => match result {
+                Ok(host) => {
+                    self.status = format!(
+                        "Found FRITZ!Box at {host}. In its web interface open DVB-C → Live TV → Channel List → TV channels → Download Channel List, then choose Import M3U / M3U8 here. The exported playlist contains the channel stream URLs used for playback."
+                    );
+                }
+                Err(error) => self.status = format!("FRITZ!Box discovery failed: {error}"),
+            },
             Message::ImportPlaylist => {
                 return cosmic::task::future(async {
                     Message::PlaylistLoaded(import_playlist().await)
@@ -657,19 +666,6 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
         (channel.name.clone(), detail, channel.url.to_string(), logo)
     }).collect()
-}
-
-async fn import_fritzbox() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String> {
-    let result = crate::fritzbox::discover_and_fetch().await?;
-    let host = result.catalogue.base_url.as_ref().and_then(Url::host_str).unwrap_or("FRITZ!Box").to_owned();
-    let source = format!("fritzbox:{host}");
-    let data_dir = app_data_dir()?;
-    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
-    let mut store = Store::open(data_dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-    store.import_playlist(&source, &result.playlist).map_err(|error| error.to_string())?;
-    let tv = channel_entries(result.playlist.tv()).await;
-    let radio = channel_entries(result.playlist.radio()).await;
-    Ok((tv, radio, format!("FRITZ!Box at {host}")))
 }
 
 async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String> {
