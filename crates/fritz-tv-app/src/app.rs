@@ -1182,22 +1182,52 @@ impl TvApp {
     fn guide_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
         let query = self.guide_search.trim().to_lowercase();
+        // Index programme entries once. The previous view scanned the complete
+        // EPG several times for every channel, making large XMLTV databases
+        // quadratic during every UI redraw.
+        let mut programmes_by_channel: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, programme) in self.programmes.iter().enumerate() {
+            programmes_by_channel
+                .entry(normalized_channel_identity(&programme.channel_id))
+                .or_default()
+                .push(index);
+            programmes_by_channel
+                .entry(programme.channel_id.to_ascii_lowercase())
+                .or_default()
+                .push(index);
+        }
         let mut rows = widget::column::with_capacity(self.tv_channels.len().max(1)).spacing(8);
         if self.tv_channels.is_empty() {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
-                let current = self.programmes.iter()
-                    .enumerate()
-                    .filter(|(_, programme)| programme_matches_channel(programme, channel) && programme.contains(now))
-                    .min_by_key(|(_, programme)| programme.start);
-                let next = self.programmes.iter()
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
-                    .min_by_key(|programme| programme.start);
+                let mut candidate_indices = programmes_by_channel
+                    .get(&normalized_channel_identity(&channel.name))
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(tvg_id) = channel.tvg_id.as_deref() {
+                    if let Some(indices) = programmes_by_channel.get(&tvg_id.to_ascii_lowercase()) {
+                        candidate_indices.extend(indices.iter().copied());
+                    }
+                }
+                candidate_indices.sort_unstable();
+                candidate_indices.dedup();
+                let current = candidate_indices.iter().filter_map(|index| {
+                    let programme = &self.programmes[*index];
+                    (programme_matches_channel(programme, channel) && programme.contains(now))
+                        .then_some((*index, programme))
+                }).min_by_key(|(_, programme)| programme.start);
+                let next = candidate_indices.iter().filter_map(|index| {
+                    let programme = &self.programmes[*index];
+                    (programme_matches_channel(programme, channel) && programme.start >= now)
+                        .then_some(programme)
+                }).min_by_key(|programme| programme.start);
+                // Search the channel and its current/next listings. Avoid joining
+                // every historical/future title into a new string on each redraw.
                 let searchable = format!("{} {} {} {} {}", channel.name, channel.detail,
                     current.map(|(_, p)| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
                     next.map(|p| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
-                    self.programmes.iter().filter(|p| programme_matches_channel(p, channel)).map(|p| p.title.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
+                    channel.tvg_id.as_deref().unwrap_or_default()).to_lowercase();
                 if !query.is_empty() && !searchable.contains(&query) { continue; }
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
