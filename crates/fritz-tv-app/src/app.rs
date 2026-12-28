@@ -1091,36 +1091,63 @@ impl TvApp {
             ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
         }).unwrap_or(0.0);
         let description = current.and_then(|p| p.subtitle.as_deref().or(p.description.as_deref()))
-            .map(|value| value.chars().take(180).collect::<String>())
+            .map(|value| value.chars().take(240).collect::<String>())
             .unwrap_or_default();
-        let next_text = next.map(|p| format!("{}  ·  {}", clock(p.start), p.title))
-            .unwrap_or_else(|| "No further programme information".into());
+        let next_title = next.map(|p| p.title.as_str()).unwrap_or("No further programme information");
+        let next_time = next.map(|p| clock(p.start)).unwrap_or_default();
 
-        let mut details = widget::column::with_capacity(7)
-            .push(widget::text::caption(format!("NOW ON  ·  {channel_name}")))
-            .push(widget::text::title3(current_title))
-            .push(widget::text::caption(current_time))
+        let live_header = widget::row::with_capacity(3)
+            .push(widget::text::caption("NOW PLAYING"))
+            .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+            .push(widget::text::caption(channel_name))
+            .align_y(Alignment::Center)
+            .spacing(8);
+
+        let mut details = widget::column::with_capacity(6)
+            .push(live_header)
+            .push(widget::text::title2(current_title))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::caption(current_time))
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .align_y(Alignment::Center))
             .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
-            .spacing(4)
+            .spacing(8)
             .width(Length::Fill);
+
         if !description.is_empty() {
             details = details.push(widget::text::body(description));
         }
-        details = details
-            .push(widget::text::caption("UP NEXT"))
-            .push(widget::text::body(next_text));
 
-        // COSMIC-inspired frosted surface: translucent dark glass with a
-        // soft edge so the moving picture remains visible beneath the guide.
-        // libcosmic currently exposes compositor blur for whole windows, not
-        // individual widgets, so keep this panel self-contained and translucent.
+        let next_card = widget::container(
+            widget::row::with_capacity(3)
+                .push(widget::text::caption("UP NEXT"))
+                .push(widget::column::with_capacity(2)
+                    .push(widget::text::body(next_title))
+                    .push(widget::text::caption(next_time))
+                    .spacing(2)
+                    .width(Length::Fill))
+                .spacing(16)
+                .align_y(Alignment::Center)
+        )
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(|_| {
+            widget::container::Style::default().background(
+                cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.20, 0.24, 0.34, 0.42)
+                )
+            )
+        });
+
+        details = details.push(next_card);
+
         widget::container(details)
-            .padding(16)
+            .padding([18, 22])
             .width(Length::Fill)
             .style(|_| {
                 widget::container::Style::default().background(
                     cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.055, 0.065, 0.085, 0.78)
+                        cosmic::iced::Color::from_rgba(0.045, 0.055, 0.085, 0.86)
                     )
                 )
             })
