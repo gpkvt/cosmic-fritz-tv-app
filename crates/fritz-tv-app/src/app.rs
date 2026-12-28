@@ -191,8 +191,11 @@ impl cosmic::Application for TvApp {
                         self.radio_now_playing = RadioNowPlaying {
                             station: Some(channel.name.clone()), title: Some("Waiting for programme metadata…".into()),
                             artist: None, album: None, artwork: None, programme: None,
+                            programme_description: None, next_programme: None, next_programme_start: None,
                             source_label: Some(if Url::parse(&channel.url).map(|url| url.scheme() == "rtsp").unwrap_or(false) { "FRITZ!Box DVB-C".into() } else { "Internet radio".into() }),
-                            dab: None,
+                            service: Some(fritz_tv_core::RadioServiceMetadata {
+                                station: Some(channel.name.clone()), ..Default::default()
+                            }),
                         };
                     } else {
                         self.radio_station_logo = None;
@@ -391,7 +394,7 @@ impl TvApp {
         let station = self.radio_now_playing.station.as_deref().unwrap_or("COSMIC RADIO");
         let title = self.radio_now_playing.title.as_deref().unwrap_or("Select a station");
         let artist = self.radio_now_playing.artist.as_deref().unwrap_or("Your radio, reimagined");
-        let source = self.radio_now_playing.source_label.as_deref().unwrap_or("DAB+  ·  FM  ·  INTERNET");
+        let source = self.radio_now_playing.source_label.as_deref().unwrap_or("INTERNET RADIO");
         let station_artwork: Element<'_, Message> = self.radio_station_logo.as_ref()
             .map(|path| {
                 let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
@@ -400,14 +403,14 @@ impl TvApp {
             .unwrap_or_else(|| widget::text::title1("◉").into());
         let dial = widget::container(
             widget::column::with_capacity(8)
-                .push(widget::text::caption("COSMIC RADIO  /  DIGITAL RECEIVER"))
+                .push(widget::text::caption("COSMIC RADIO  /  DIGITAL STATION DISPLAY"))
                 .push(station_artwork)
                 .push(widget::text::title1("◉  ON AIR"))
                 .push(widget::text::title2(station))
                 .push(widget::text::title3(title))
                 .push(widget::text::body(artist))
                 .push(widget::text::caption(source))
-                .push(widget::text::caption("87.5 ── 90 ── 94 ── 98 ── 102 ── 108 MHz"))
+                 .push(widget::text::caption(self.radio_now_playing.service.as_ref().and_then(|s| s.genre.as_deref()).unwrap_or("STEREO  ·  NETWORK STREAM")))
                 .push(widget::row::with_capacity(4)
                     .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                     .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
@@ -421,28 +424,30 @@ impl TvApp {
         .width(Length::Fill)
         .center_x(Length::Fill);
 
-        let metadata: Element<'_, Message> = if let Some(dab) = &self.radio_now_playing.dab {
-            let ensemble = dab.ensemble_label.as_deref().unwrap_or("DAB+ ensemble");
-            let service = dab.service_label.as_deref().unwrap_or(station);
-            let dynamic = dab.dynamic_label.as_deref().unwrap_or(title);
-            let pty = dab.programme_type.as_deref().unwrap_or("Digital radio");
-            let mut details = widget::column::with_capacity(5 + dab.dynamic_label_plus.len())
-                .push(widget::text::body(format!("{ensemble}  ·  {service}")))
-                .push(widget::text::body(dynamic))
-                .push(widget::text::caption(pty))
-                .push(widget::text::caption(dab.bitrate_kbps.map(|value| format!("{value} kbps")).unwrap_or_else(|| "DAB+".into())));
-            for item in &dab.dynamic_label_plus {
-                details = details.push(widget::text::caption(format!("{}: {}", item.content_type, item.text)));
+        let metadata: Element<'_, Message> = {
+            let service = self.radio_now_playing.service.as_ref();
+            let programme = self.radio_now_playing.programme.as_deref().unwrap_or("Programme guide information unavailable");
+            let next = self.radio_now_playing.next_programme.as_deref().unwrap_or("No upcoming programme information");
+            let description = self.radio_now_playing.programme_description.as_deref().unwrap_or("");
+            let quality = service.map(|s| {
+                let bitrate = s.bitrate_kbps.map(|v| format!("{v} kbps")).unwrap_or_else(|| "Bitrate unknown".into());
+                let format = s.audio_format.as_deref().unwrap_or("Audio format unknown");
+                let stereo = s.stereo.map(|v| if v { "Stereo" } else { "Mono" }).unwrap_or("Audio mode unknown");
+                format!("{bitrate}  ·  {format}  ·  {stereo}")
+            }).unwrap_or_else(|| "Stream information unavailable".into());
+            let mut panel = widget::column::with_capacity(7)
+                .push(widget::text::title3("NOW PLAYING"))
+                .push(widget::text::body(programme))
+                .push(widget::text::body(description))
+                .push(widget::text::caption(format!("NEXT  ·  {next}")))
+                .push(widget::text::caption(quality));
+            if let Some(genre) = service.and_then(|s| s.genre.as_deref()) {
+                panel = panel.push(widget::text::caption(format!("GENRE  ·  {genre}")));
             }
-            if let Some(slideshow) = &dab.slideshow {
-                details = details.push(widget::text::caption(format!("Slideshow: {}", slideshow.host_str().unwrap_or("available"))));
+            if let Some(description) = service.and_then(|s| s.description.as_deref()) {
+                panel = panel.push(widget::text::caption(description));
             }
-            details.into()
-        } else {
-            widget::column::with_capacity(2)
-                .push(widget::text::body("Live programme information appears here when supplied by the station."))
-                .push(widget::text::caption("DAB+ Dynamic Label and slideshow metadata are represented in the radio model. A compatible DAB+ receiver is required for over-the-air reception."))
-                .into()
+            panel.into()
         };
 
         widget::column::with_capacity(5)
