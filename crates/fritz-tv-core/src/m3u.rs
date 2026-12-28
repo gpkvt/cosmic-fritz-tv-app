@@ -17,6 +17,8 @@ pub struct Channel {
     pub logo: Option<Url>,
     pub tvg_id: Option<String>,
     pub attributes: BTreeMap<String, String>,
+    /// Per-entry options from directives such as #EXTVLCOPT.
+    pub options: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -34,8 +36,15 @@ pub enum PlaylistError {
 
 impl Playlist {
     pub fn parse(input: &str) -> Result<Self, PlaylistError> {
+        Self::parse_with_base(input, None)
+    }
+
+    /// Parse a playlist while resolving relative stream URLs against an optional base URL.
+    pub fn parse_with_base(input: &str, base: Option<&Url>) -> Result<Self, PlaylistError> {
         let mut channels = Vec::new();
-        let mut pending: Option<(String, BTreeMap<String, String>)> = None;
+        let mut pending: Option<(String, BTreeMap<String, String>, Option<String>, BTreeMap<String, String>)> = None;
+        let mut pending_group: Option<String> = None;
+        let mut pending_options = BTreeMap::new();
 
         for (index, raw) in input.lines().enumerate() {
             let line_no = index + 1;
@@ -46,25 +55,48 @@ impl Playlist {
 
             if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 let (meta, name) = rest.split_once(',').unwrap_or((rest, ""));
-                pending = Some((name.trim().to_owned(), parse_attributes(meta)));
+                pending = Some((
+                    name.trim().to_owned(),
+                    parse_attributes(meta),
+                    pending_group.take(),
+                    std::mem::take(&mut pending_options),
+                ));
+                continue;
+            }
+
+            if let Some(group) = line.strip_prefix("#EXTGRP:") {
+                pending_group = Some(group.trim().to_owned());
+                continue;
+            }
+
+            if let Some(option) = line.strip_prefix("#EXTVLCOPT:") {
+                if let Some((key, value)) = option.split_once('=') {
+                    pending_options.insert(key.trim().to_owned(), value.trim().to_owned());
+                }
                 continue;
             }
 
             if line.starts_with('#') {
-                // Other standard M3U directives are metadata, not stream URLs.
                 continue;
             }
 
-            let url = Url::parse(line).map_err(|_| PlaylistError::InvalidUrl {
-                line: line_no,
-                value: line.to_owned(),
-            })?;
+            let url = match Url::parse(line) {
+                Ok(url) => url,
+                Err(_) => base.and_then(|base| base.join(line).ok()).ok_or_else(|| {
+                    PlaylistError::InvalidUrl { line: line_no, value: line.to_owned() }
+                })?,
+            };
 
-            let (name, attrs) = pending.take().unwrap_or_else(|| {
-                (url.host_str().unwrap_or("Unnamed channel").to_owned(), BTreeMap::new())
+            let (name, attrs, ext_group, options) = pending.take().unwrap_or_else(|| {
+                (
+                    url.host_str().unwrap_or("Unnamed channel").to_owned(),
+                    BTreeMap::new(),
+                    pending_group.take(),
+                    std::mem::take(&mut pending_options),
+                )
             });
 
-            let group = attrs.get("group-title").cloned();
+            let group = attrs.get("group-title").cloned().or(ext_group);
             let kind = classify(&attrs, group.as_deref(), &url);
             let logo = attrs.get("tvg-logo").and_then(|v| Url::parse(v).ok());
             let tvg_id = attrs.get("tvg-id").cloned();
@@ -77,6 +109,7 @@ impl Playlist {
                 logo,
                 tvg_id,
                 attributes: attrs,
+                options,
             });
         }
 
@@ -118,7 +151,6 @@ fn parse_attributes(meta: &str) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     let mut chars = meta.chars().peekable();
 
-    // Skip EXTINF duration; parse key="value" pairs without splitting quoted spaces.
     while let Some(ch) = chars.next() {
         if ch.is_whitespace() || ch == '-' || ch.is_ascii_digit() || ch == '.' {
             continue;
@@ -145,7 +177,7 @@ fn parse_attributes(meta: &str) -> BTreeMap<String, String> {
         let value = if chars.peek() == Some(&'"') {
             chars.next();
             let mut value = String::new();
-            while let Some(next) = chars.next() {
+            for next in chars.by_ref() {
                 if next == '"' { break; }
                 value.push(next);
             }
@@ -171,7 +203,7 @@ mod tests {
     fn parses_extended_m3u_metadata_and_satip_url() {
         let input = r#"#EXTM3U
 #EXTINF:-1 tvg-id="news.nl" tvg-logo="https://example.com/logo.png" group-title="News",Example News HD
-rtsp://192.168.42.1:554/?src=1&freq=240&msys= dvbc
+rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc
 #EXTINF:-1 group-title="Radio",Example Radio
 https://example.com/live.mp3
 "#;
@@ -181,6 +213,16 @@ https://example.com/live.mp3
         assert_eq!(list.channels[0].tvg_id.as_deref(), Some("news.nl"));
         assert_eq!(list.channels[0].kind, ChannelKind::Tv);
         assert_eq!(list.channels[1].kind, ChannelKind::Radio);
+    }
+
+    #[test]
+    fn resolves_relative_urls_and_preserves_vlc_options() {
+        let base = Url::parse("https://example.com/playlists/main.m3u").unwrap();
+        let input = "#EXTM3U\n#EXTINF:-1,Local Channel\n#EXTGRP:Local\n#EXTVLCOPT:http-user-agent=TestAgent\n../streams/local.ts\n";
+        let list = Playlist::parse_with_base(input, Some(&base)).unwrap();
+        assert_eq!(list.channels[0].url.as_str(), "https://example.com/streams/local.ts");
+        assert_eq!(list.channels[0].group.as_deref(), Some("Local"));
+        assert_eq!(list.channels[0].options.get("http-user-agent").map(String::as_str), Some("TestAgent"));
     }
 
     #[test]
