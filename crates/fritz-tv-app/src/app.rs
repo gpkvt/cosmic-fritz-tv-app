@@ -87,6 +87,7 @@ pub struct TvApp {
     core: cosmic::Core,
     page: Page,
     selected_channel: Option<usize>,
+    selected_channel_page: Option<Page>,
     tv_channels: Vec<ChannelEntry>,
     radio_channels: Vec<ChannelEntry>,
     player: Option<Player>,
@@ -144,6 +145,7 @@ impl cosmic::Application for TvApp {
             core,
             page: Page::Tv,
             selected_channel: None,
+            selected_channel_page: None,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
             player,
@@ -205,7 +207,7 @@ impl cosmic::Application for TvApp {
             };
             let fullscreen_variants: Element<'_, Message> = self.selected_channel
                 .and_then(|index| self.tv_channels.get(index).map(|channel| (index, channel)))
-                .filter(|(_, channel)| self.page == Page::Tv && channel.hd_url.is_some() && channel.sd_url.is_some())
+                .filter(|(_, channel)| self.selected_channel_page == Some(Page::Tv) && channel.hd_url.is_some() && channel.sd_url.is_some())
                 .map(|(index, channel)| {
                     let hd_selected = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                     widget::row::with_capacity(4)
@@ -373,6 +375,8 @@ impl cosmic::Application for TvApp {
                         self.tv_channels.clear();
                         self.radio_channels.clear();
                         self.selected_channel = None;
+                self.selected_channel_page = None;
+                        self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
                         self.teletext_frame = None;
@@ -512,6 +516,7 @@ impl cosmic::Application for TvApp {
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.selected_channel = None;
+                        self.selected_channel_page = None;
                         self.playback_active = false;
                         self.video_frame = None;
                         self.teletext_frame = None;
@@ -535,6 +540,7 @@ impl cosmic::Application for TvApp {
                 };
                 if let Some(channel) = selected {
                     self.selected_channel = Some(index);
+                    self.selected_channel_page = Some(self.page);
                     self.signal_bad_since = None;
                     self.signal_good_since = None;
                     if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
@@ -802,7 +808,7 @@ impl cosmic::Application for TvApp {
                 }
                 let auto_switch = self.selected_channel.and_then(|index| {
                     let channel = self.tv_channels.get(index)?;
-                    if self.page != Page::Tv || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
+                    if self.selected_channel_page != Some(Page::Tv) || !self.quality_auto || !self.playback_active || channel.hd_url.is_none() || channel.sd_url.is_none() { return None; }
                     let quality = self.satip_quality.lock().ok().and_then(|value| *value)?;
                     let is_hd = channel.url == channel.hd_url.as_deref().unwrap_or_default();
                     if is_hd {
