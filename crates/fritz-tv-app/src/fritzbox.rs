@@ -117,7 +117,7 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
 pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
     let address = validate_manual_address(address)?;
     let base = format!("http://{address}");
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|error| error.to_string())?;
     let sid = if !username.trim().is_empty() || !password.is_empty() {
         Some(login(&client, &base, username.trim(), password).await?)
