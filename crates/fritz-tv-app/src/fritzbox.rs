@@ -1,5 +1,5 @@
 use fritz_tv_core::{FritzBoxCatalogue, FritzBoxEndpoints, Playlist};
-use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{net::{lookup_host, UdpSocket}, time::timeout};
 use url::Url;
 
