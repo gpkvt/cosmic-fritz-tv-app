@@ -30,6 +30,7 @@ struct ChannelEntry {
     detail: String,
     url: String,
     logo: Option<String>,
+    tvg_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,9 +40,10 @@ pub enum Message {
     EnterFullscreen,
     ExitFullscreen,
     ImportPlaylist,
-    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
+    PlaylistLoaded(Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String>),
     LibraryLoaded(Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String>),
     FrameTick,
+    EpgTick,
     ToggleProgrammeInfo,
     StopPlayback,
     ToggleMute,
@@ -92,6 +94,8 @@ pub struct TvApp {
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
+    epg_scan_task: Option<tokio::task::JoinHandle<()>>,
+    tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
@@ -138,6 +142,8 @@ impl cosmic::Application for TvApp {
             programme_info_visible: true,
             programme_info_until: None,
             satip_task: None,
+            epg_scan_task: None,
+            tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
             satip_log: Arc::new(Mutex::new(Vec::new())),
@@ -225,6 +231,7 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
+            cosmic::iced::time::every(Duration::from_secs(10)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(|event| match event {
                 cosmic::iced::keyboard::Event::KeyPressed {
                     key: cosmic::iced::keyboard::Key::Named(cosmic::iced::keyboard::key::Named::Escape),
@@ -343,6 +350,9 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::EpgTick => {
+                self.persist_incoming_eit();
+            }
             Message::ReminderTick => {
                 let now = chrono::Utc::now().timestamp();
                 if let Ok(dir) = app_data_dir() {
@@ -364,8 +374,9 @@ impl cosmic::Application for TvApp {
             }
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.start_background_epg_scan();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
                     }
@@ -374,8 +385,9 @@ impl cosmic::Application for TvApp {
             },
             Message::PlaylistLoaded(result) => match result {
                 Ok((tv, radio, source)) => {
-                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
-                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo)| ChannelEntry { name, detail, url, logo }).collect();
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id)| ChannelEntry { name, detail, url, logo, tvg_id }).collect();
+                    self.start_background_epg_scan();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
                 Err(error) if error == "Import cancelled" => {}
@@ -454,9 +466,10 @@ impl cosmic::Application for TvApp {
                                         let progress = self.satip_progress.clone();
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
+                                        let tuner_pools = self.tuner_pools.clone();
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log).await;
+                                            let result = run_satip_stream(host, port, params, input, eit_queue, progress, satip_log, tuner_pools).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1120,16 +1133,16 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<(String, String, String, Option<String>)> {
+async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<(String, String, String, Option<String>, Option<String>)> {
     let channels: Vec<_> = channels.collect();
     let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
     channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        (channel.name.clone(), detail, channel.url.to_string(), logo)
+        (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone())
     }).collect()
 }
 
-async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>, String), String> {
+async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>, String), String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter("M3U playlists", &["m3u", "m3u8"])
         .pick_file()
@@ -1154,7 +1167,7 @@ async fn import_playlist() -> Result<(Vec<(String, String, String, Option<String
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
 }
 
-async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<String>)>, Vec<(String, String, String, Option<String>)>), String> {
+async fn load_saved_channels() -> Result<(Vec<(String, String, String, Option<String>, Option<String>)>, Vec<(String, String, String, Option<String>, Option<String>)>), String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok((Vec::new(), Vec::new())); }
     let store = Store::open(database).map_err(|error| error.to_string())?;
@@ -1245,12 +1258,13 @@ async fn run_satip_stream(
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
+    tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
     let server: SocketAddr = addresses.find(|address| address.is_ipv4())
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
-    let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
+    let pool = shared_tuner_pool(&tuner_pools, server)?;
     let mut lease = pool.tune(&params).await.map_err(|error| format!("SAT>IP tune failed: {error}"))?;
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
