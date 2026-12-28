@@ -938,6 +938,8 @@ async fn run_satip_stream(
     let mut rtcp_packets = 0u64;
     let mut last_rtcp_status: Option<String> = None;
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
+    let mut keepalive = tokio::time::interval(Duration::from_secs(25));
+    keepalive.tick().await;
     let receive_result = loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
@@ -978,6 +980,7 @@ async fn run_satip_stream(
                     Err(error) => break Err(format!("SAT>IP RTCP receive failed: {error}")),
                 }
             }
+            _ = keepalive.tick() => Err(SatIpError::Timeout),
         } {
             Ok((length, source)) => {
                 received_packets += 1;
