@@ -1388,12 +1388,9 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         });
         if let Some(other_index) = counterpart {
             let (hd, sd) = if is_hd { (&raw[index], &raw[other_index]) } else { (&raw[other_index], &raw[index]) };
-            let canonical_name = variant_identity(&hd.0).map(|(name, _)| {
-                name.split_whitespace().map(|word| {
-                    let mut chars = word.chars();
-                    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-                }).collect::<Vec<_>>().join(" ")
-            }).unwrap_or_else(|| hd.0.clone());
+            let canonical_name = hd.0.split_whitespace()
+                .take_while(|word| !matches!(word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()).to_ascii_lowercase().as_str(), "hd" | "uhd" | "fhd" | "4k" | "1080p" | "720p"))
+                .collect::<Vec<_>>().join(" ");
             grouped.push((
                 canonical_name,
                 hd.1.clone(),
