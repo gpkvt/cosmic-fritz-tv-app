@@ -4,7 +4,7 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, VideoFrame};
 use fritz_tv_store::Store;
-use std::{collections::HashMap, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -933,6 +933,12 @@ async fn run_satip_stream(
     let mut invalid_rtp_packets = 0u64;
     let mut invalid_ts_packets = 0u64;
     let mut last_packet_info = String::from("no packet received");
+    let mut packet_sizes = BTreeMap::<usize, u64>::new();
+    let mut payload_types = BTreeMap::<u8, u64>::new();
+    let mut invalid_rtp_reasons = BTreeMap::<String, u64>::new();
+    let mut invalid_ts_reasons = BTreeMap::<String, u64>::new();
+    let mut packet_samples = Vec::<String>::new();
+    let mut packet_diagnostics_logged = false;
     let mut buffer = vec![0u8; 65536];
     let mut rtcp_buffer = vec![0u8; 8192];
     let mut rtcp_packets = 0u64;
@@ -986,6 +992,12 @@ async fn run_satip_stream(
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
+                *packet_sizes.entry(length).or_default() += 1;
+                if packet_samples.len() < 3 {
+                    let sample = buffer[..length.min(16)].iter()
+                        .map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+                    packet_samples.push(format!("{source} ({length} bytes): {sample}"));
+                }
                 if last_rate_update.elapsed() >= Duration::from_secs(2) {
                     let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
                     let packets_per_second = window_packets as f64 / elapsed;
@@ -1009,6 +1021,7 @@ async fn run_satip_stream(
                     }
                     Err(error) => {
                         invalid_rtp_packets += 1;
+                        *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
                         last_packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
@@ -1017,9 +1030,11 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
+                        log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
+                *payload_types.entry(packet.payload_type).or_default() += 1;
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
@@ -1031,6 +1046,7 @@ async fn run_satip_stream(
                     }
                     Err(error) => {
                         invalid_ts_packets += 1;
+                        *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
                         last_packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
@@ -1039,6 +1055,7 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
+                        log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
@@ -1056,6 +1073,7 @@ async fn run_satip_stream(
                     }
                 }
                 if let Err(error) = input.push(transport_stream) { break Err(error.to_string()); }
+                log_satip_packet_diagnostics(&satip_log, received_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
             }
             Err(SatIpError::Timeout) => {
                 if received_packets == 0 {
@@ -1074,6 +1092,28 @@ async fn run_satip_stream(
     receive_result?;
     teardown.map_err(|error| format!("SAT>IP teardown failed: {error}"))
 }
+
+
+fn log_satip_packet_diagnostics(
+    satip_log: &Arc<Mutex<Vec<String>>>,
+    received_packets: u64,
+    packet_sizes: &BTreeMap<usize, u64>,
+    payload_types: &BTreeMap<u8, u64>,
+    invalid_rtp: &BTreeMap<String, u64>,
+    invalid_ts: &BTreeMap<String, u64>,
+    samples: &[String],
+    logged: &mut bool,
+) {
+    if *logged || received_packets < 100 { return; }
+    if let Ok(mut entries) = satip_log.lock() {
+        entries.push(format!(
+            "SAT>IP first 100-packet diagnostics:\nDatagram sizes: {packet_sizes:?}\nRTP payload types: {payload_types:?}\nInvalid RTP reasons: {invalid_rtp:?}\nRejected MPEG-TS reasons: {invalid_ts:?}\nPacket header samples:\n{}",
+            samples.join("\n")
+        ));
+    }
+    *logged = true;
+}
+
 
 
 #[cfg(test)]
