@@ -60,7 +60,10 @@ deps:
 	sudo apt-get update
 	sudo apt-get install -y cargo rustc build-essential cmake pkg-config libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libsqlite3-dev libdbus-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 
-install: release
+install:
+	@clear 2>/dev/null || printf '\033c'
+	git pull --ff-only
+	$(MAKE) release
 	install -Dm755 target/release/$(BIN_NAME) "$(BINDIR)/$(BIN_NAME)"
 	install -Dm644 $(DESKTOP_FILE) "$(DATADIR)/applications/$(APP_ID).desktop"
 	install -Dm644 $(ICON_FILE) "$(DATADIR)/icons/hicolor/scalable/apps/$(APP_ID).svg"
