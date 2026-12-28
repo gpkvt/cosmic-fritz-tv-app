@@ -10,12 +10,13 @@ A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U
 - **M3U/M3U8 import** through the desktop file chooser.
 - **Generic playlist parsing** for `#EXTM3U`, `#EXTINF`, quoted attributes, `#EXTGRP`, `#EXTVLCOPT`, absolute and relative stream URLs.
 - **Persistent channel library** in SQLite under `$XDG_DATA_HOME/cosmic-fritz-tv/tv.sqlite3` (normally `~/.local/share/cosmic-fritz-tv/tv.sqlite3`).
-- **EPG domain model** with now/next lookup and programme search.
-- **Reminder persistence schema** and APIs.
+- **XMLTV guide import** with timezone-aware start/stop parsing, channel-ID/name matching, persistent programme listings and chronological guide display.
+- **Live DVB EIT ingestion** from SAT>IP MPEG-TS PID 0x0012, including section reassembly and short-event/category descriptor parsing. EIT service IDs are retained as channel identifiers when no playlist mapping is available.
+- **Persistent programme reminders** scheduled five minutes before start, with a 30-second scheduler and desktop notifications through the session notification service.
 - **SAT>IP live playback path**: DVB-C URLs are parsed, a tuner is allocated, RTSP SETUP/PLAY uses the FRITZ!Box-assigned stream ID, RTP payloads are validated and MPEG-TS is pushed into a GStreamer appsrc/tsdemux pipeline. RTSP keepalive runs during receive timeouts; switching stations aborts the previous receiver task.
 - **Internet-radio display** with numbered station presets, a clean COSMIC-native digital-radio layout, GStreamer ICY/tag metadata (artist/title/album/artwork) and EPG-style now/next programme, genre, description, stream quality and slideshow fields. No DAB+ receiver or RF decoding is planned.
 
-The CI workflow is temporarily manual-only while features are being integrated; run it from GitHub Actions when a milestone is ready. The current UI imports and persists generic playlists, restores the channel library on startup, and connects ordinary stream URLs to GStreamer playbin. DVB-C SAT>IP playlist entries use the dedicated RTSP/RTP receiver and a GStreamer MPEG-TS appsrc/tsdemux pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. Basic playback controls provide stop, mute and volume adjustment. This is the first integrated playback implementation; it has not yet been compiled or verified against live transport streams. DVB EIT/XMLTV ingestion, reminder notifications and multiview remain future work. Radio mode is an internet-radio player and display only. It presents station/stream metadata and EPG programme information in the style of a modern DAB+ tabletop radio; it does not receive or decode DAB+.
+The CI workflow is temporarily manual-only while features are being integrated; run it from GitHub Actions when a milestone is ready. The current UI imports and persists generic playlists, restores the channel library on startup, and connects ordinary stream URLs to GStreamer playbin. DVB-C SAT>IP playlist entries use the dedicated RTSP/RTP receiver and a GStreamer MPEG-TS appsrc/tsdemux pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. Basic playback controls provide stop, mute and volume adjustment. This is the first integrated playback implementation; it has not yet been compiled or verified against live transport streams. XMLTV import, SAT>IP EIT section ingestion and desktop reminders are now implemented. EIT data is indexed by DVB service ID until a playlist exposes a matching service identifier; richer service-name mapping and multiview remain future work. Radio mode is an internet-radio player and display only. It presents station/stream metadata and EPG programme information in the style of a modern DAB+ tabletop radio; it does not receive or decode DAB+.
 
 ## Workspace
 
@@ -58,6 +59,6 @@ The FRITZ!Box's assigned `com.ses.streamID` is used for subsequent PLAY and TEAR
 
 1. Verify integrated SAT>IP live playback against the FRITZ!Box 6690 and harden tuner lifecycle/reconnect.
 2. Discover the FRITZ!Box channel-logo resource paths; current imports cache logos only when the playlist exposes logo URLs.
-3. Add DVB EIT and XMLTV EPG ingestion, programme search and native reminder notifications.
+3. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
 4. Populate radio now/next fields from XMLTV/EPG data and station-provided stream metadata.
 5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
