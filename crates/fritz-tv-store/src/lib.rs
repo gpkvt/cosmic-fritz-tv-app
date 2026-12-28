@@ -196,7 +196,12 @@ impl Store {
         Ok(count.max(0) as u64)
     }
 
+    /// Store only programmes that have not ended more than 24 hours ago.
     pub fn upsert_programme(&self, programme: &Programme) -> Result<(), StoreError> {
+        let cutoff = now_unix().saturating_sub(24 * 60 * 60);
+        if programme.end <= cutoff {
+            return Ok(());
+        }
         self.connection.execute(
             "INSERT INTO programmes
              (id, channel_id, title, subtitle, description, category, starts_at, ends_at)
@@ -218,6 +223,10 @@ impl Store {
     /// This also removes stale mojibake rows left by earlier imports where the
     /// old title was part of the generated programme ID.
     pub fn replace_xmltv_programme(&self, programme: &Programme) -> Result<(), StoreError> {
+        let cutoff = now_unix().saturating_sub(24 * 60 * 60);
+        if programme.end <= cutoff {
+            return Ok(());
+        }
         self.connection.execute(
             "UPDATE OR IGNORE reminders SET programme_id=?1
              WHERE programme_id IN (
@@ -262,7 +271,34 @@ impl Store {
     }
 
     /// Return all imported programmes in chronological order.
+    /// Keep the rolling EPG window and cap the database at 2,500 entries.
+    /// The cutoff is based on programme end time so a programme that started
+    /// earlier but is still running remains available.
+    pub fn prune_programmes(&self, now: i64) -> Result<(), StoreError> {
+        let cutoff = now.saturating_sub(24 * 60 * 60);
+        self.connection.execute(
+            "DELETE FROM programmes WHERE ends_at <= ?1",
+            [cutoff],
+        )?;
+        self.connection.execute(
+            "DELETE FROM programmes
+             WHERE id NOT IN (
+                 SELECT id FROM programmes
+                 ORDER BY starts_at DESC, id
+                 LIMIT 2500
+             )",
+            [],
+        )?;
+        self.connection.execute(
+            "DELETE FROM reminders
+             WHERE programme_id NOT IN (SELECT id FROM programmes)",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn load_programmes(&self) -> Result<Vec<Programme>, StoreError> {
+        self.prune_programmes(now_unix())?;
         let mut statement = self.connection.prepare(
             "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at FROM programmes ORDER BY starts_at"
         )?;
@@ -297,6 +333,13 @@ impl Store {
     }
 }
 
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs().min(i64::MAX as u64) as i64)
+        .unwrap_or(0)
+}
+
 fn programme_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Programme> {
     Ok(Programme {
         id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?,
@@ -308,6 +351,15 @@ fn programme_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Programme> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recent_programme(id: &str, channel: &str, title: &str, start_offset: i64, duration: i64) -> Programme {
+        let start = now_unix() + start_offset;
+        Programme {
+            id: id.into(), channel_id: channel.into(), title: title.into(),
+            subtitle: None, description: None, category: None,
+            start, end: start + duration,
+        }
+    }
 
     #[test]
     fn initializes_empty_database() {
@@ -364,10 +416,7 @@ mod tests {
     #[test]
     fn reminders_are_due_once_and_persisted() {
         let store = Store::in_memory().unwrap();
-        let programme = Programme {
-            id: "reminder-1".into(), channel_id: "news".into(), title: "Evening News".into(),
-            subtitle: None, description: None, category: None, start: 600, end: 660,
-        };
+        let programme = recent_programme("reminder-1", "news", "Evening News", 600, 60);
         store.upsert_programme(&programme).unwrap();
         store.set_reminder("reminder-1", "news", 300).unwrap();
         assert_eq!(store.due_reminders(299).unwrap().len(), 0);
@@ -381,14 +430,8 @@ mod tests {
     #[test]
     fn xmltv_reimport_replaces_old_mojibake_entry_for_same_slot() {
         let store = Store::in_memory().unwrap();
-        let old = Programme {
-            id: "news:100:1000:CafÃ©".into(), channel_id: "news".into(), title: "CafÃ©".into(),
-            subtitle: None, description: None, category: None, start: 100, end: 1000,
-        };
-        let corrected = Programme {
-            id: "news:100:1000:Café".into(), channel_id: "news".into(), title: "Café".into(),
-            subtitle: None, description: None, category: None, start: 100, end: 1000,
-        };
+        let old = recent_programme("news:1000:CafÃ©", "news", "CafÃ©", 100, 900);
+        let corrected = recent_programme("news:1000:Café", "news", "Café", 100, 900);
         store.upsert_programme(&old).unwrap();
         store.replace_xmltv_programme(&corrected).unwrap();
         let programmes = store.load_programmes().unwrap();
@@ -397,14 +440,54 @@ mod tests {
     }
 
     #[test]
+    fn rejects_programmes_ending_more_than_one_day_ago() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let old = Programme {
+            id: "old".into(), channel_id: "news".into(), title: "Old".into(),
+            subtitle: None, description: None, category: None,
+            start: now - 90_000, end: now - 86_401,
+        };
+        store.upsert_programme(&old).unwrap();
+        assert!(store.load_programmes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keeps_running_programmes_even_if_they_started_over_one_day_ago() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let running = Programme {
+            id: "running".into(), channel_id: "news".into(), title: "Still running".into(),
+            subtitle: None, description: None, category: None,
+            start: now - 90_000, end: now + 60,
+        };
+        store.upsert_programme(&running).unwrap();
+        assert_eq!(store.load_programmes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn programme_store_is_capped_at_2500_entries() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        for index in 0..2_501 {
+            let start = now + index;
+            let programme = Programme {
+                id: format!("p{index}"), channel_id: "news".into(), title: format!("Programme {index}"),
+                subtitle: None, description: None, category: None,
+                start, end: start + 3_600,
+            };
+            store.upsert_programme(&programme).unwrap();
+        }
+        store.prune_programmes(now).unwrap();
+        assert_eq!(store.load_programmes().unwrap().len(), 2_500);
+    }
+
+    #[test]
     fn stores_and_reads_current_programme() {
         let store = Store::in_memory().unwrap();
-        let programme = Programme {
-            id: "p1".into(), channel_id: "c1".into(), title: "News".into(),
-            subtitle: None, description: None, category: None, start: 10, end: 20,
-        };
+        let programme = recent_programme("p1", "c1", "News", 10, 10);
         store.upsert_programme(&programme).unwrap();
-        assert_eq!(store.programme_now("c1", 15).unwrap().unwrap().title, "News");
-        assert!(store.programme_now("c1", 20).unwrap().is_none());
+        assert_eq!(store.programme_now("c1", programme.start + 5).unwrap().unwrap().title, "News");
+        assert!(store.programme_now("c1", programme.end).unwrap().is_none());
     }
 }
