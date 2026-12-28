@@ -119,14 +119,29 @@ impl cosmic::Application for TvApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let sidebar = widget::column::with_capacity(5)
-            .push(widget::text::title3("COSMIC FRITZ! TV"))
-            .push(nav_button("TV", Page::Tv))
-            .push(nav_button("Radio", Page::Radio))
-            .push(nav_button("Guide", Page::Guide))
+        // Limusic-inspired shell: a quiet navigation rail, clean workspace,
+        // and TV/Radio mode switch in the upper-right toolbar.
+        let sidebar = widget::column::with_capacity(4)
+            .push(widget::text::title3("FRITZ! TV"))
+            .push(nav_button("Live TV", Page::Tv))
+            .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
+            .spacing(10)
+            .width(196);
+
+        let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
+        let toolbar = widget::row::with_capacity(2)
+            .push(widget::text::title2(match self.page {
+                Page::Tv => "Live TV",
+                Page::Radio => "Radio",
+                Page::Guide => "Programme guide",
+                Page::Recordings => "Recordings",
+            }))
+            .push(widget::button::text(mode_label).on_press(Message::SelectPage(
+                if self.page == Page::Radio { Page::Tv } else { Page::Radio }
+            )))
             .spacing(12)
-            .width(220);
+            .align_y(Alignment::Center);
 
         let main = match self.page {
             Page::Tv => self.channel_page(&self.tv_channels),
@@ -135,14 +150,20 @@ impl cosmic::Application for TvApp {
             Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
         };
 
+        let workspace = widget::column::with_capacity(2)
+            .push(toolbar)
+            .push(widget::container(main).width(Length::Fill).height(Length::Fill))
+            .spacing(18)
+            .height(Length::Fill);
+
         let content = widget::row::with_capacity(2)
             .push(sidebar)
-            .push(widget::container(main).width(Length::Fill).height(Length::Fill))
-            .spacing(24)
+            .push(workspace.width(Length::Fill))
+            .spacing(28)
             .height(Length::Fill);
 
         widget::container(content)
-            .padding(24)
+            .padding(22)
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -421,13 +442,22 @@ impl TvApp {
             list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
         } else {
             for (index, channel) in channels.iter().enumerate() {
-                let label = format!("{}  ·  {}", channel.name, channel.detail);
-                let mut item = widget::row::with_capacity(2).spacing(10);
-                if let Some(path) = &channel.logo {
+                let item: Element<'_, Message> = if let Some(path) = &channel.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    item = item.push(widget::image(handle).width(56).height(36));
-                }
-                item = item.push(widget::button::text(label).on_press(Message::SelectChannel(index)).width(Length::Fill));
+                    widget::button::custom(
+                        widget::container(widget::image(handle).width(64).height(48))
+                            .width(Length::Fill)
+                            .center_x(Length::Fill)
+                    )
+                    .on_press(Message::SelectChannel(index))
+                    .width(Length::Fill)
+                    .into()
+                } else {
+                    widget::button::text(&channel.name)
+                        .on_press(Message::SelectChannel(index))
+                        .width(Length::Fill)
+                        .into()
+                };
                 list = list.push(item);
             }
         }
@@ -519,16 +549,22 @@ impl TvApp {
             ));
         } else {
             for (index, station) in self.radio_channels.iter().enumerate() {
-                let mut item = widget::row::with_capacity(2).spacing(10);
-                if let Some(path) = &station.logo {
+                let item: Element<'_, Message> = if let Some(path) = &station.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    item = item.push(widget::image(handle).width(36).height(36));
-                }
-                item = item.push(
-                    widget::button::text(format!("{:02}  {}", index + 1, station.name))
+                    widget::button::custom(
+                        widget::container(widget::image(handle).width(56).height(56))
+                            .width(Length::Fill)
+                            .center_x(Length::Fill)
+                    )
+                    .on_press(Message::SelectChannel(index))
+                    .width(Length::Fill)
+                    .into()
+                } else {
+                    widget::button::text(&station.name)
                         .on_press(Message::SelectChannel(index))
-                        .width(Length::Fill),
-                );
+                        .width(Length::Fill)
+                        .into()
+                };
                 stations = stations.push(item);
             }
         }
