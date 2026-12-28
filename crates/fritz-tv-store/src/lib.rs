@@ -1,0 +1,192 @@
+use std::path::Path;
+use fritz_tv_core::{Channel, ChannelKind, Playlist, Programme};
+use rusqlite::{Connection, OptionalExtension, params};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("could not encode channel metadata: {0}")]
+    Metadata(#[from] serde_json::Error),
+}
+
+pub struct Store {
+    connection: Connection,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let store = Self { connection: Connection::open(path)? };
+        store.initialize()?;
+        Ok(store)
+    }
+
+    pub fn in_memory() -> Result<Self, StoreError> {
+        let store = Self { connection: Connection::open_in_memory()? };
+        store.initialize()?;
+        Ok(store)
+    }
+
+    fn initialize(&self) -> Result<(), StoreError> {
+        self.connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS playlists (
+                 id INTEGER PRIMARY KEY,
+                 source TEXT NOT NULL UNIQUE,
+                 imported_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             CREATE TABLE IF NOT EXISTS channels (
+                 id INTEGER PRIMARY KEY,
+                 playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                 position INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 url TEXT NOT NULL,
+                 kind TEXT NOT NULL CHECK(kind IN ('tv', 'radio')),
+                 group_name TEXT,
+                 logo TEXT,
+                 tvg_id TEXT,
+                 attributes_json TEXT NOT NULL DEFAULT '{}',
+                 UNIQUE(playlist_id, position)
+             );
+             CREATE INDEX IF NOT EXISTS channels_tvg_id ON channels(tvg_id);
+             CREATE TABLE IF NOT EXISTS programmes (
+                 id TEXT PRIMARY KEY,
+                 channel_id TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 subtitle TEXT,
+                 description TEXT,
+                 category TEXT,
+                 starts_at INTEGER NOT NULL,
+                 ends_at INTEGER NOT NULL,
+                 CHECK(ends_at > starts_at)
+             );
+             CREATE INDEX IF NOT EXISTS programmes_channel_time
+                 ON programmes(channel_id, starts_at, ends_at);
+             CREATE INDEX IF NOT EXISTS programmes_title ON programmes(title);
+             CREATE TABLE IF NOT EXISTS reminders (
+                 id INTEGER PRIMARY KEY,
+                 programme_id TEXT NOT NULL,
+                 channel_id TEXT NOT NULL,
+                 notify_at INTEGER NOT NULL,
+                 enabled INTEGER NOT NULL DEFAULT 1,
+                 created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                 UNIQUE(programme_id)
+             );
+             CREATE TABLE IF NOT EXISTS layouts (
+                 id INTEGER PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 layout_json TEXT NOT NULL,
+                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );"
+        )?;
+        Ok(())
+    }
+
+    /// Replace all channels belonging to one playlist source atomically.
+    pub fn import_playlist(&mut self, source: &str, playlist: &Playlist) -> Result<(), StoreError> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "INSERT INTO playlists(source) VALUES (?1)
+             ON CONFLICT(source) DO UPDATE SET imported_at = unixepoch()",
+            [source],
+        )?;
+        let playlist_id: i64 = tx.query_row(
+            "SELECT id FROM playlists WHERE source = ?1", [source], |row| row.get(0)
+        )?;
+        tx.execute("DELETE FROM channels WHERE playlist_id = ?1", [playlist_id])?;
+
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO channels
+                 (playlist_id, position, name, url, kind, group_name, logo, tvg_id, attributes_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            )?;
+            for (position, channel) in playlist.channels.iter().enumerate() {
+                let kind = match channel.kind { ChannelKind::Tv => "tv", ChannelKind::Radio => "radio" };
+                insert.execute(params![
+                    playlist_id, position as i64, channel.name, channel.url.as_str(), kind,
+                    channel.group, channel.logo.as_ref().map(|u| u.as_str()),
+                    channel.tvg_id, serde_json::to_string(&channel.attributes)?
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn channel_count(&self) -> Result<u64, StoreError> {
+        let count: i64 = self.connection.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
+        Ok(count.max(0) as u64)
+    }
+
+    pub fn upsert_programme(&self, programme: &Programme) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO programmes
+             (id, channel_id, title, subtitle, description, category, starts_at, ends_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET channel_id=excluded.channel_id,
+               title=excluded.title, subtitle=excluded.subtitle, description=excluded.description,
+               category=excluded.category, starts_at=excluded.starts_at, ends_at=excluded.ends_at",
+            params![programme.id, programme.channel_id, programme.title, programme.subtitle,
+                programme.description, programme.category, programme.start, programme.end],
+        )?;
+        Ok(())
+    }
+
+    pub fn programme_now(&self, channel_id: &str, timestamp: i64) -> Result<Option<Programme>, StoreError> {
+        self.connection.query_row(
+            "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at
+             FROM programmes WHERE channel_id=?1 AND starts_at<=?2 AND ends_at>?2
+             ORDER BY starts_at LIMIT 1",
+            params![channel_id, timestamp], programme_from_row,
+        ).optional().map_err(StoreError::from)
+    }
+
+    pub fn set_reminder(&self, programme_id: &str, channel_id: &str, notify_at: i64) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO reminders(programme_id, channel_id, notify_at, enabled)
+             VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(programme_id) DO UPDATE SET
+               channel_id=excluded.channel_id, notify_at=excluded.notify_at, enabled=1",
+            params![programme_id, channel_id, notify_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_reminder(&self, programme_id: &str) -> Result<(), StoreError> {
+        self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [programme_id])?;
+        Ok(())
+    }
+}
+
+fn programme_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Programme> {
+    Ok(Programme {
+        id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?,
+        subtitle: row.get(3)?, description: row.get(4)?, category: row.get(5)?,
+        start: row.get(6)?, end: row.get(7)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initializes_empty_database() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.channel_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn stores_and_reads_current_programme() {
+        let store = Store::in_memory().unwrap();
+        let programme = Programme {
+            id: "p1".into(), channel_id: "c1".into(), title: "News".into(),
+            subtitle: None, description: None, category: None, start: 10, end: 20,
+        };
+        store.upsert_programme(&programme).unwrap();
+        assert_eq!(store.programme_now("c1", 15).unwrap().unwrap().title, "News");
+        assert!(store.programme_now("c1", 20).unwrap().is_none());
+    }
+}
