@@ -193,7 +193,7 @@ impl cosmic::Application for TvApp {
                         self.radio_station_logo = None;
                     }
                     self.status = format!("Opening {}…", channel.name);
-                    if let Some(player) = &self.player {
+                    if let Some(player) = &mut self.player {
                         match player.play_uri(&channel.url) {
                             Ok(()) => self.playback_active = true,
                             Err(error) => {
@@ -208,7 +208,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
-                if let Some(player) = &self.player { let _ = player.stop(); }
+                if let Some(player) = &mut self.player { let _ = player.stop(); }
                 self.selected_channel = None;
                 self.playback_active = false;
                 self.video_frame = None;
