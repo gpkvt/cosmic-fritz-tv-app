@@ -66,16 +66,31 @@ pub async fn discover_and_fetch() -> Result<DiscoveryResult, String> {
         }
     }
 
-    Err(last_error)
+    if diagnostics.is_empty() {
+        Err("The discovered FRITZ!Box returned no channels from its DVB-C playlist endpoints.".into())
+    } else {
+        Err(format!("Could not import FRITZ!Box channel lists:\n{}", diagnostics.join("\n")))
+    }
 }
 
 async fn futures_fetch(client: &reqwest::Client, urls: &[Url; 3]) -> Vec<Result<String, String>> {
     let tasks = urls.iter().map(|url| async move {
-        let response = client.get(url.clone()).send().await.map_err(|error| error.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("{} returned HTTP {}", url, response.status()));
+        let response = client.get(url.clone()).send().await
+            .map_err(|error| format!("request failed: {error}"))?;
+        let status = response.status();
+        let final_url = response.url().clone();
+        let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()).unwrap_or("unknown").to_owned();
+        if !status.is_success() {
+            return Err(format!("HTTP {status} (final URL: {final_url}, content-type: {content_type})"));
         }
-        response.text().await.map_err(|error| error.to_string())
+        let body = response.text().await
+            .map_err(|error| format!("could not read response body: {error}"))?;
+        if !body.trim_start().starts_with("#EXTM3U") {
+            return Err(format!("unexpected response (final URL: {final_url}, content-type: {content_type}, first bytes: {:?})",
+                body.chars().take(80).collect::<String>()));
+        }
+        Ok(body)
     });
     futures_util::future::join_all(tasks).await
 }
