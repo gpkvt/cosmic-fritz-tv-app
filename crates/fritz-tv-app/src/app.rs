@@ -405,14 +405,33 @@ impl cosmic::Application for TvApp {
             }
             Message::VideoImageAllocated(sequence, allocation) => {
                 if self.video_upload_generation == sequence && self.pending_video_frame.is_some() {
-                    if let Some(allocation) = allocation { self.video_image = Some(allocation); }
-                    self.video_frame = self.pending_video_frame.take();
+                    match allocation {
+                        Some(allocation) => {
+                            self.video_image = Some(allocation);
+                            self.video_frame = self.pending_video_frame.take();
+                        }
+                        None => {
+                            // Do not mark an unuploaded frame as presented.
+                            // FrameTick will retry the same newest decoded frame;
+                            // otherwise a transient GPU allocation error permanently
+                            // freezes the picture because its sequence looks current.
+                            self.pending_video_frame = None;
+                            self.status = "Video texture upload failed; retrying.".into();
+                        }
+                    }
                 }
             }
             Message::TeletextImageAllocated(sequence, allocation) => {
                 if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
-                    if let Some(allocation) = allocation { self.teletext_image = Some(allocation); }
-                    self.teletext_frame = self.pending_teletext_frame.take();
+                    match allocation {
+                        Some(allocation) => {
+                            self.teletext_image = Some(allocation);
+                            self.teletext_frame = self.pending_teletext_frame.take();
+                        }
+                        None => {
+                            self.pending_teletext_frame = None;
+                        }
+                    }
                 }
             }
             Message::ClearLog => self.log_entries.clear(),
