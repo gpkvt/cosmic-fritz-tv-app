@@ -106,7 +106,23 @@ impl Store {
 
     /// Replace all channels belonging to one playlist source atomically.
     pub fn import_playlist(&mut self, source: &str, playlist: &Playlist) -> Result<(), StoreError> {
+        self.import_playlist_with_clear(source, playlist, false)
+    }
+
+    /// Import a playlist, optionally replacing every previously imported channel source.
+    /// The deletion and insertion happen in one transaction so a failed import cannot
+    /// leave the user's channel library empty.
+    pub fn import_playlist_with_clear(
+        &mut self,
+        source: &str,
+        playlist: &Playlist,
+        clear_existing: bool,
+    ) -> Result<(), StoreError> {
         let tx = self.connection.transaction()?;
+        if clear_existing {
+            tx.execute("DELETE FROM channels", [])?;
+            tx.execute("DELETE FROM playlists", [])?;
+        }
         tx.execute(
             "INSERT INTO playlists(source) VALUES (?1)
              ON CONFLICT(source) DO UPDATE SET imported_at = unixepoch()",
@@ -133,6 +149,15 @@ impl Store {
                 ])?;
             }
         }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove all imported channel sources and their channels.
+    pub fn clear_channel_imports(&mut self) -> Result<(), StoreError> {
+        let tx = self.connection.transaction()?;
+        tx.execute("DELETE FROM channels", [])?;
+        tx.execute("DELETE FROM playlists", [])?;
         tx.commit()?;
         Ok(())
     }
