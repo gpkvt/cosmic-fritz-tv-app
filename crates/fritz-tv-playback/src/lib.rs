@@ -136,6 +136,24 @@ impl Player {
     }
 
     pub fn start_mpeg_ts(&mut self) -> Result<TsInput, PlaybackError> {
+        // Keep the live MPEG-TS pipeline alive across DVB channel changes.
+        // Rebuilding decodebin, deinterlace, audio and sink elements on every
+        // zap adds avoidable startup latency. A downstream flush discards the
+        // previous service's queued data while retaining the negotiated sinks.
+        if let Some(appsrc) = self.ts_appsrc.as_ref() {
+            let source_pad = appsrc.static_pad("src")
+                .ok_or_else(|| PlaybackError::Pipeline("ts_source has no src pad".into()))?;
+            source_pad.push_event(gst::event::FlushStart::new());
+            source_pad.push_event(gst::event::FlushStop::new(true));
+            if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+            if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
+            if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
+            return Ok(TsInput {
+                appsrc: appsrc.clone(),
+                rtp_clock: Arc::new(Mutex::new(None)),
+            });
+        }
+
         self.playbin.set_state(gst::State::Null)?;
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
