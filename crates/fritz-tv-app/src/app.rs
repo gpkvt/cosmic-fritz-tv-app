@@ -1225,11 +1225,10 @@ impl TvApp {
         let preview_content: Element<'_, Message> = if let Some(tiles) = displayed_images {
             video_image_view(tiles)
         } else {
-            widget::column::with_capacity(2)
-                .push(widget::text::title2("TV preview"))
-                .push(widget::text::body("Select a channel to start playback. Video is rendered inside this COSMIC window."))
-                .align_x(Alignment::Center)
-                .spacing(12)
+            // Keep the preview surface visually clean while idle or tuning.
+            widget::container(cosmic::iced::widget::Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
                 .into()
         };
 
