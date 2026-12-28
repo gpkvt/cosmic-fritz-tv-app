@@ -16,6 +16,8 @@ A native COSMIC TV and radio application for SAT>IP servers and ordinary M3U/M3U
 - **SAT>IP live playback path**: DVB-C URLs are parsed, a tuner is allocated, RTSP SETUP/PLAY uses the FRITZ!Box-assigned stream ID, RTP payloads are validated and MPEG-TS is pushed into a GStreamer appsrc/tsdemux pipeline. RTSP keepalive runs during receive timeouts; switching stations aborts the previous receiver task.
 - **Internet-radio display** with numbered station presets, a clean COSMIC-native digital-radio layout, GStreamer ICY/tag metadata (artist/title/album/artwork) and EPG-style now/next programme, genre, description, stream quality and slideshow fields. No DAB+ receiver or RF decoding is planned.
 
+The Guide page accepts XMLTV `.xml`/`.xmltv` files (plain, uncompressed XML). It matches XMLTV channel IDs against playlist `tvg-id` values and falls back to display-name matching. DVB EIT sections are also reassembled from SAT>IP transport-stream PID `0x0012`; where no DVB service-ID mapping is present in the playlist, these entries remain keyed by their numeric service ID. Reminders are stored in SQLite and the running application checks them every 30 seconds; desktop notifications use the session notification service. The application must be running for reminder delivery.
+
 The CI workflow is temporarily manual-only while features are being integrated; run it from GitHub Actions when a milestone is ready. The current UI imports and persists generic playlists, restores the channel library on startup, and connects ordinary stream URLs to GStreamer playbin. DVB-C SAT>IP playlist entries use the dedicated RTSP/RTP receiver and a GStreamer MPEG-TS appsrc/tsdemux pipeline. Video frames are captured through appsink and rendered inside the COSMIC window; audio uses the system audio sink. Basic playback controls provide stop, mute and volume adjustment. This is the first integrated playback implementation; it has not yet been compiled or verified against live transport streams. XMLTV import, SAT>IP EIT section ingestion and desktop reminders are now implemented. EIT data is indexed by DVB service ID until a playlist exposes a matching service identifier; richer service-name mapping and multiview remain future work. Radio mode is an internet-radio player and display only. It presents station/stream metadata and EPG programme information in the style of a modern DAB+ tabletop radio; it does not receive or decode DAB+.
 
 ## Workspace
@@ -30,7 +32,7 @@ The CI workflow is temporarily manual-only while features are being integrated; 
 Use the Pop!_OS/Ubuntu system repositories for native build dependencies:
 
 ```sh
-sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libsqlite3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+sudo apt install cargo rustc build-essential cmake pkgconf libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libsqlite3-dev libdbus-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 ```
 
 The current upstream libcosmic revision declares Rust 1.93 or newer. Check `rustc --version`; if the distro package is older, do not install an unofficial toolchain over it. We will need to pin a compatible libcosmic revision or use a newer official distribution package.
