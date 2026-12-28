@@ -154,6 +154,21 @@ mod tests {
     #[test]
     fn decodes_bcd() { assert_eq!(decode_bcd(&[0x01,0x30,0x45]).unwrap(), vec![1,30,45]); }
     #[test]
+    fn parses_short_event_descriptor_and_duration() {
+        let section = [
+            0x4e, 0xb0, 0x29, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x4e,
+            0x00, 0x02, 0x9e, 0x8b, 0x12, 0x00, 0x00, 0x01, 0x00, 0x00, 0x80, 0x0e,
+            0x4d, 0x0c, b'e', b'n', b'g', 0x04, b'N', b'e', b'w', b's', 0x03, b'N', b'o', b'w',
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        let events = EitEvent::parse_section(&section).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].programme.title, "News");
+        assert_eq!(events[0].programme.description.as_deref(), Some("Now"));
+        assert_eq!(events[0].programme.duration_seconds(), 3600);
+    }
+
+    #[test]
     fn reassembles_eit_section_from_transport_packet() {
         let section = [0x4e, 0xb0, 0x0f, 0, 1, 0xc1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0];
         let mut packet = [0xff; 188];
