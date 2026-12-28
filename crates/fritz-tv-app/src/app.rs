@@ -1987,7 +1987,7 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
         if let Some(channel) = by_tvg_id.or(by_display_name) {
             programme.channel_id = channel.name.clone();
         }
-        store.upsert_programme(programme).map_err(|e| e.to_string())?;
+        store.replace_xmltv_programme(programme).map_err(|e| e.to_string())?;
     }
     Ok(store.load_programmes().map_err(|e| e.to_string())?)
 }
