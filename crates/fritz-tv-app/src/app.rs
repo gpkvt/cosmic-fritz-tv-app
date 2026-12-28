@@ -1167,6 +1167,62 @@ impl TvApp {
             details = details.push(widget::text::body(description));
         }
 
+        // Find other services carrying the same programme at the same time.
+        // Match both normalized titles and overlapping broadcast intervals so
+        // repeated episodes later in the day are not presented as simulcasts.
+        if let Some(current_programme) = current {
+            let normalized_title = |title: &str| {
+                title.chars()
+                    .filter(|character| character.is_alphanumeric())
+                    .flat_map(char::to_lowercase)
+                    .collect::<String>()
+            };
+            let current_identity = normalized_title(&current_programme.title);
+            if !current_identity.is_empty() {
+                let mut other_channels = Vec::new();
+                for (channel_index, other_channel) in self.tv_channels.iter().enumerate() {
+                    if Some(channel_index) == self.selected_channel {
+                        continue;
+                    }
+                    let other_candidates = self.programme_candidates(other_channel);
+                    let matching = other_candidates.iter()
+                        .filter_map(|index| self.programmes.get(*index))
+                        .find(|programme| {
+                            programme_matches_channel(programme, other_channel)
+                                && programme.contains(now)
+                                && normalized_title(&programme.title) == current_identity
+                                && programme.start < current_programme.end
+                                && current_programme.start < programme.end
+                        });
+                    if let Some(programme) = matching {
+                        other_channels.push((channel_index, other_channel.name.as_str(), programme.start, programme.end));
+                    }
+                }
+                if !other_channels.is_empty() {
+                    let mut channel_buttons = widget::column::with_capacity(other_channels.len())
+                        .spacing(4)
+                        .width(Length::Fill);
+                    for (channel_index, name, start, end) in other_channels {
+                        channel_buttons = channel_buttons.push(
+                            widget::button::text(format!(
+                                "{}  ·  {} – {}",
+                                name, clock(start), clock(end)
+                            ))
+                            .on_press(Message::SelectChannel(channel_index))
+                            .width(Length::Fill)
+                        );
+                    }
+                    details = details.push(
+                        widget::column::with_capacity(2)
+                            .push(widget::text::caption("ALSO ON OTHER CHANNELS"))
+                            .push(channel_buttons)
+                            .spacing(6)
+                            .width(Length::Fill)
+                    );
+                }
+            }
+        }
+
         let next_card = widget::container(
             widget::row::with_capacity(3)
                 .push(widget::text::caption("UP NEXT"))
