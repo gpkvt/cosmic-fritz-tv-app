@@ -227,24 +227,20 @@ impl Player {
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
-        // A 60-second compressed transport-stream reserve absorbs long decoder stalls.
-        // The source task is released as soon as 200 ms is queued, so channel startup
-        // does not wait for the full reserve to fill. If playback falls behind, the
-        // queue grows up to its full time limit and then applies backpressure upstream.
+        // This is a short rolling transport queue, not a prebuffer to fill.
+        // The RTP jitterbuffer already absorbs packet reordering and network
+        // jitter; keep only modest additional headroom between depayloading
+        // and demuxing. If downstream falls behind, discard the oldest queued
+        // TS data so playback returns to the live edge instead of accumulating
+        // seconds or minutes of latency. PAT/PMT and continuity recover as the
+        // broadcast repeats its tables.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 60_000_000_000u64);
-        // Keep a byte ceiling as well as the 60-second time ceiling. Some
-        // MPEG-TS buffers carry PTS but no duration, so queue time alone can
-        // under-report occupancy; bytes provide a reliable second measure.
-        prebuffer_queue.set_property("max-size-bytes", 256 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 500_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
-        // Do not gate the queue's source task on a minimum level. The
-        // previous 256 KiB threshold could leave the queue permanently parked
-        // at exactly that level on some GStreamer builds, preventing tsdemux
-        // from ever seeing PAT/PMT and elementary-stream packets. Startup
-        // latency is already absorbed by rtpjitterbuffer; let TS flow as soon
-        // as packets arrive and retain the queue's large limits as stall
-        // headroom rather than as a startup barrier.
+        prebuffer_queue.set_property_from_str("leaky", "downstream");
+        // Never gate startup on queue occupancy: pass the first transport
+        // packets straight through so tsdemux can discover PAT/PMT immediately.
         prebuffer_queue.set_property("min-threshold-time", 0u64);
         prebuffer_queue.set_property("min-threshold-bytes", 0u32);
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
@@ -311,13 +307,12 @@ impl Player {
         // a bounded queue and discard the oldest queued RTP datagrams only
         // under sustained overload; the RTP jitter buffer then detects gaps.
         appsrc.set_property("block", false);
-        // Give the raw RTP input queue substantial burst headroom. RTP
-        // datagrams have no per-buffer duration, so current-level-time is not
-        // a reliable measure here; bound by both bytes and packet count.
-        // 64 MiB is four times the previous limit and accommodates several
-        // seconds of high-bitrate multiplex traffic during brief decoder stalls.
-        appsrc.set_property("max-bytes", 64 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 65_536u64);
+        // Keep the receiver-to-jitterbuffer handoff short and bounded. RTP
+        // datagrams have no per-buffer duration, so bound by bytes and packet
+        // count. Under sustained overload, discard the oldest packets rather
+        // than allowing a large backlog to move playback away from live TV.
+        appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 4_096u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", "downstream");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
