@@ -413,9 +413,13 @@ impl Store {
     }
 
     pub fn recover_interrupted_recordings(&self) -> Result<usize, StoreError> {
-        Ok(self.connection.execute(
+        let interrupted = self.connection.execute(
             "UPDATE scheduled_recordings SET status='interrupted', error='The app closed before this recording finished.' WHERE status IN ('starting','recording')", [],
-        )?)
+        )?;
+        let missed = self.connection.execute(
+            "UPDATE scheduled_recordings SET status='missed', error='The app was not running when recording should have started.' WHERE status='pending' AND starts_at-pre_roll_seconds<=unixepoch()", [],
+        )?;
+        Ok(interrupted + missed)
     }
 
     pub fn load_scheduled_recordings(&self) -> Result<Vec<ScheduledRecording>, StoreError> {
