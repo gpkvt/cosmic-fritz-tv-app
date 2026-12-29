@@ -86,13 +86,20 @@ impl RecordingCursor {
             self.file.seek(SeekFrom::Start(scan_start))?;
             self.file.read_exact(&mut scan)?;
             let last_relative = (last_packet - scan_start) as usize;
-            for relative in (0..=last_relative).step_by(TS_PACKET_SIZE as usize).rev() {
-                let packet: &[u8; TS_PACKET_SIZE as usize] = scan[relative..relative + TS_PACKET_SIZE as usize]
+            // Walk packet-aligned offsets backwards explicitly. `step_by().rev()`
+            // is not supported for usize inclusive ranges on stable Rust because
+            // the iterator does not implement ExactSizeIterator.
+            let packet_size = TS_PACKET_SIZE as usize;
+            let mut relative = (last_relative / packet_size) * packet_size;
+            loop {
+                let packet: &[u8; TS_PACKET_SIZE as usize] = scan[relative..relative + packet_size]
                     .try_into().expect("packet-aligned scan window");
                 if has_random_access_indicator(packet) {
                     candidate = scan_start + relative as u64;
                     break;
                 }
+                if relative == 0 { break; }
+                relative -= packet_size;
             }
         }
 
