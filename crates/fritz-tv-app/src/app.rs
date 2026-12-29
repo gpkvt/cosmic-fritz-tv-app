@@ -19,12 +19,12 @@ fn channel_logo_display_size(path: &str) -> (f32, f32) {
         .ok()
         .filter(|(width, height)| *width > 0 && *height > 0)
         .map(|(width, height)| {
-            // The requirement is a minimum rendered height, not a
-            // minimum of whichever source-image dimension happens to be smaller.
-            let scale = (512.0 / height as f32).min(256.0 / width as f32);
+            // Keep the source aspect ratio and scale until its shorter
+            // dimension is at least 256 px.
+            let scale = 256.0 / width.min(height) as f32;
             (width as f32 * scale, height as f32 * scale)
         })
-        .unwrap_or((256.0, 512.0));
+        .unwrap_or((256.0, 256.0));
     if let Ok(mut cache) = cache.lock() { cache.insert(path.to_owned(), size); }
     size
 }
@@ -2545,8 +2545,7 @@ impl TvApp {
             .filter(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url))
             .filter_map(|channel| channel.logo.as_deref())
             .map(|path| channel_logo_display_size(path).0)
-            .fold(276.0_f32, f32::max) + 56.0)
-            .min(320.0);
+            .fold(256.0_f32, f32::max) + 56.0);
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(8);
         list = list.push(widget::row::with_capacity(1)
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
@@ -2581,7 +2580,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(256.0)).height(Length::Fixed(532.0))
+                            .width(Length::Fixed(256.0)).height(Length::Fixed(276.0))
                             .padding(10)
                             .center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2608,7 +2607,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
                         .width(Length::Fixed(28.0))
-                        .height(Length::Fixed(28.0))
+                        .height(Length::Fixed(channel.logo.as_deref().map(|path| channel_logo_display_size(path).1 + 20.0).unwrap_or(276.0)))
                         .padding(0))
                     .spacing(8)
                     .align_y(Alignment::Center);
