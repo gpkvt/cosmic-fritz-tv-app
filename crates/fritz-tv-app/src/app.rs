@@ -57,6 +57,7 @@ pub enum Message {
     EpgTick,
     ToggleProgrammeInfo,
     TogglePlaybackPause,
+    ToggleChannelQuality,
     ChannelStep(i32),
     ChannelFirst,
     ChannelLast,
@@ -129,6 +130,7 @@ pub struct TvApp {
     eit_persist_pending: bool,
     playback_active: bool,
     playback_paused: bool,
+    prefer_hd: bool,
     fullscreen_video: bool,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
@@ -249,6 +251,7 @@ impl cosmic::Application for TvApp {
             eit_persist_pending: false,
             playback_active: false,
             playback_paused: false,
+            prefer_hd: true,
             fullscreen_video: false,
             programme_info_visible: true,
             programme_info_until: None,
@@ -376,6 +379,9 @@ impl cosmic::Application for TvApp {
             .push(widget::button::text("Fullscreen").on_press(Message::EnterFullscreen))
             .push(cosmic::iced::widget::Space::new().width(Length::Fill));
         if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            if self.selected_channel.and_then(|index| self.tv_channels.get(index)).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
+                toolbar = toolbar.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press(Message::ToggleChannelQuality));
+            }
             toolbar = toolbar
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
@@ -499,6 +505,16 @@ impl cosmic::Application for TvApp {
                         } else {
                             self.status = if self.playback_paused { "Playback paused (live stream; no rewind buffer yet).".into() } else { "Live playback resumed.".into() };
                         }
+                    }
+                }
+            }
+            Message::ToggleChannelQuality => {
+                if let (Some(index), Some(page)) = (self.selected_channel, self.selected_channel_page) {
+                    let channels = if page == Page::Tv { &self.tv_channels } else { &self.radio_channels };
+                    if channels.get(index).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
+                        self.prefer_hd = !self.prefer_hd;
+                        self.status = format!("Switching to {} quality…", if self.prefer_hd { "HD" } else { "SD" });
+                        return self.update(Message::SelectChannel(index));
                     }
                 }
             }
@@ -809,7 +825,10 @@ impl cosmic::Application for TvApp {
                     Page::Radio => self.radio_channels.get(index).cloned(),
                     _ => None,
                 };
-                if let Some(channel) = selected {
+                if let Some(mut channel) = selected {
+                    if self.prefer_hd {
+                        if let Some(url) = &channel.hd_url { channel.url = url.clone(); }
+                    } else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
                     // Signal the old receiver to tear down, but do not wait for
                     // its RTSP acknowledgement before preparing the next service.
                     // A second idle tuner can carry the new stream while the old
