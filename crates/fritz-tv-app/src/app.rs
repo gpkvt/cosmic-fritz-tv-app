@@ -3239,7 +3239,7 @@ impl TvApp {
                     .push(widget::button::text("Remove")
                         .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
                     .spacing(16).align_y(Alignment::Center)
-            ).padding(10));
+            ).padding([10, 12]));
 
             for programme in matching {
                 count += 1;
@@ -3302,7 +3302,7 @@ impl TvApp {
                         .on_press(Message::CancelScheduledRecording(job.programme_id.clone())));
                 }
                 scheduled_rows = scheduled_rows.push(widget::container(row.align_y(Alignment::Center)
-                    .spacing(12)).padding(8));
+                    .spacing(12)).padding([10, 12]));
             }
         }
 
