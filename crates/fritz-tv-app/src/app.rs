@@ -152,6 +152,7 @@ pub struct TvApp {
     fullscreen_video: bool,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
+    last_current_programme_id: Option<String>,
     volume_indicator_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_stop: Option<oneshot::Sender<()>>,
@@ -248,6 +249,7 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
+        let favorite_urls = load_favorite_urls();
         let mut app = Self {
             core,
             page: Page::Tv,
@@ -255,8 +257,8 @@ impl cosmic::Application for TvApp {
             selected_channel_page: None,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
-            favorite_urls: load_favorite_urls(),
-            favorites_only: false,
+            favorite_urls,
+            favorites_only: !favorite_urls.is_empty(),
             player,
             video_frame: None,
             teletext_frame: None,
@@ -284,6 +286,7 @@ impl cosmic::Application for TvApp {
             fullscreen_video: false,
             programme_info_visible: true,
             programme_info_until: None,
+            last_current_programme_id: None,
             volume_indicator_until: None,
             satip_task: None,
             satip_stop: None,
@@ -470,7 +473,7 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
-            cosmic::iced::time::every(Duration::from_secs(10)).map(|_| Message::EpgTick),
+            cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
         if self.fritzbox_discovery_active {
@@ -908,6 +911,22 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::EpgTick => {
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    if let Some(channel) = self.selected_channel.and_then(|index| self.tv_channels.get(index)) {
+                        let now = chrono::Utc::now().timestamp();
+                        let current_id = self.programme_candidates(channel).iter()
+                            .filter_map(|index| self.programmes.get(*index))
+                            .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                            .map(|programme| programme.id.clone());
+                        if let Some(current_id) = current_id {
+                            if self.last_current_programme_id.as_ref().is_some_and(|previous| previous != &current_id) {
+                                self.programme_info_visible = true;
+                                self.programme_info_until = Some(Instant::now() + Duration::from_secs(15));
+                            }
+                            self.last_current_programme_id = Some(current_id);
+                        }
+                    }
+                }
                 if let Some(task) = self.persist_incoming_eit() { return task; }
             }
             Message::EitPersisted(result) => {
@@ -1054,6 +1073,12 @@ impl cosmic::Application for TvApp {
                     }
                     self.selected_channel = Some(index);
                     self.selected_channel_page = Some(self.page);
+                    self.last_current_programme_id = if self.page == Page::Tv {
+                        let now = chrono::Utc::now().timestamp();
+                        self.programmes.iter()
+                            .find(|programme| programme_matches_channel(programme, &channel) && programme.contains(now))
+                            .map(|programme| programme.id.clone())
+                    } else { None };
                     self.signal_bad_since = None;
                     self.signal_good_since = None;
                     self.last_video_frame_at = Some(Instant::now());
@@ -1670,7 +1695,8 @@ impl TvApp {
             details = details.push(
                 widget::column::with_capacity(2)
                     .push(widget::text::caption("ABOUT THIS PROGRAMME"))
-                    .push(widget::text::body(description))
+                    .push(widget::scrollable(widget::text::body(description))
+                        .height(Length::Fixed(120.0)))
                     .spacing(4)
                     .width(Length::Fill)
             );
@@ -1869,11 +1895,16 @@ impl TvApp {
             let mut heading = widget::column::with_capacity(3)
                 .push(widget::text::title1(&channel.name))
                 .spacing(2);
+            let clock = |timestamp: i64| {
+                chrono::DateTime::from_timestamp(timestamp, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                    .unwrap_or_else(|| "--:--".into())
+            };
             if let Some(programme) = current_show {
-                heading = heading.push(widget::text::caption(&programme.title));
+                heading = heading.push(widget::text::caption(format!("{} · started {}", programme.title, clock(programme.start))));
             }
             if let Some(programme) = next_show {
-                heading = heading.push(widget::text::caption(format!("Next: {}", programme.title)));
+                heading = heading.push(widget::text::caption(format!("Next: {} · starts {}", programme.title, clock(programme.start))));
             }
             heading.into()
         } else {
