@@ -3245,7 +3245,7 @@ impl TvApp {
             .spacing(8);
 
         let recordings = widget::column::with_capacity(8)
-            .push(widget::text::title4("Recording list"))
+            .push(widget::text::title3("Recording list"))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.keep_recordings_forever).on_toggle(Message::SetKeepRecordingsForever))
                 .push(widget::text::body("Keep completed recordings in the list forever"))
@@ -3262,7 +3262,7 @@ impl TvApp {
                 "Default: 14 days after a recording finishes. Automatic cleanup is not active yet; files remain on disk until you delete them manually."
             }))
             .push(widget::divider::horizontal())
-            .push(widget::text::title4("Recording estimates and cleanup"))
+            .push(widget::text::title3("Recording estimates and cleanup"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
                     .on_input(Message::RecordingBitrateChanged)
@@ -3309,7 +3309,7 @@ impl TvApp {
                 "Discovery checks the local network using SSDP, then tries fritz.box DNS if no SAT>IP response is found."
             }))
             .push(widget::divider::horizontal())
-            .push(widget::text::title4("Manual FRITZ!Box address"))
+            .push(widget::text::title3("Manual FRITZ!Box address"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("192.168.178.1", &self.fritzbox_address)
                     .on_input(Message::FritzBoxAddressChanged)
@@ -3369,8 +3369,8 @@ fn settings_section<'a>(
     content: Element<'a, Message>,
 ) -> Element<'a, Message> {
     let heading = widget::column::with_capacity(2)
-        .push(widget::text::caption(label))
-        .push(widget::text::body(description))
+        .push(widget::text::title3(label))
+        .push(widget::text::caption(description))
         .spacing(3);
     widget::container(
         widget::column::with_capacity(2)
