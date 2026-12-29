@@ -429,8 +429,10 @@ impl cosmic::Application for TvApp {
                     || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
             {
                 let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
-                let mut indicator = widget::column::with_capacity(2).spacing(8)
+                const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
+                let mut indicator = widget::column::with_capacity(3).spacing(8)
                     .align_x(Alignment::Center)
+                    .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
                     .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
                 if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                     indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
@@ -585,8 +587,21 @@ impl cosmic::Application for TvApp {
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
         let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let mut toolbar = widget::row::with_capacity(12)
-            .push(widget::text::title3("FRITZ! TV"))
+        let mut toolbar = widget::row::with_capacity(14)
+            .push(widget::text::title3("FRITZ! TV"));
+        if self.page == Page::Tv {
+            toolbar = toolbar.push(
+                widget::button::text(if self.channel_filter_menu_open { "CHANNELS  ▴" } else { "CHANNELS  ▾" })
+                    .on_press(Message::ToggleChannelFilterMenu)
+            );
+            if self.channel_filter_menu_open {
+                toolbar = toolbar.push(
+                    widget::button::text(if self.favorites_only { "Show all channels" } else { "Show favourites" })
+                        .on_press(Message::ToggleFavoritesOnly)
+                );
+            }
+        }
+        toolbar = toolbar
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
@@ -1950,7 +1965,16 @@ impl cosmic::Application for TvApp {
                     self.tuner_capacity = capacity;
                     let mut tab_model = cosmic::widget::segmented_button::Model::builder();
                     for index in 0..capacity {
-                        let label = format!("T{}", index + 1);
+                        let channel_index = if index == 0 {
+                            self.primary_selected_channel
+                        } else {
+                            self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel)
+                        };
+                        let channel_label = channel_index
+                            .and_then(|channel_index| self.tv_channels.get(channel_index))
+                            .map(|channel| truncate_status(&channel.name, 22))
+                            .unwrap_or_else(|| "Empty".to_owned());
+                        let label = format!("T{} · {}", index + 1, channel_label);
                         tab_model = tab_model.insert(|builder| {
                             let item = builder.text(label).data(index);
                             if index == self.active_tuner_tab { item.activate() } else { item }
@@ -2030,8 +2054,6 @@ impl cosmic::Application for TvApp {
                         // the user can still open programme details explicitly.
                         self.programme_info_visible = false;
                         self.programme_info_until = None;
-                    }
-                    if self.video_frame.is_none() {
                         self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
                     }
                 }
@@ -2858,23 +2880,6 @@ impl TvApp {
         let mut list = widget::column::with_capacity(channels.len().max(1))
             .width(Length::Fixed(RAIL_WIDTH))
             .spacing(6);
-        list = list.push(
-            widget::button::text(if self.channel_filter_menu_open {
-                "CHANNELS  ▴"
-            } else {
-                "CHANNELS  ▾"
-            })
-            .on_press(Message::ToggleChannelFilterMenu)
-            .width(Length::Fixed(RAIL_WIDTH))
-            .padding([6, 8])
-        );
-
-        if self.channel_filter_menu_open {
-            list = list.push(widget::button::text(
-                if self.favorites_only { "Show all channels" } else { "Show favourites" }
-            ).on_press(Message::ToggleFavoritesOnly));
-        }
-
         if channels.is_empty() {
             list = list.push(widget::text::body(
                 "No channels loaded. Import an M3U or M3U8 playlist to get started."
@@ -2982,8 +2987,10 @@ impl TvApp {
                 || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
         {
             let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
-            let mut indicator = widget::column::with_capacity(2).spacing(8)
+            const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
+            let mut indicator = widget::column::with_capacity(3).spacing(8)
                 .align_x(Alignment::Center)
+                .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
                 .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
             if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                 indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
