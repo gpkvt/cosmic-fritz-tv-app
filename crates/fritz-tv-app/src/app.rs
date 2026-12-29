@@ -2561,8 +2561,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(48.0)).height(Length::Fixed(27.0)))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                             .width(Length::Fixed(48.0)).height(Length::Fixed(54.0)))
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2572,7 +2572,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2582,7 +2582,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
@@ -2751,7 +2751,7 @@ impl TvApp {
             .push(teletext_controls)
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
-                     .width(Length::Fixed(320.0))
+                     .width(Length::Fixed(160.0))
                     .height(Length::Fill))
                 .push(preview)
                 .spacing(20)
