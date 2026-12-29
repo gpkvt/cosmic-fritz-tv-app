@@ -2937,8 +2937,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                            .width(Length::Fixed(44.0)).height(Length::Fixed(44.0)))
-                            .width(Length::Fixed(52.0)).height(Length::Fixed(52.0))
+                             .width(Length::Fixed(36.0)).height(Length::Fixed(36.0)))
+                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2958,29 +2958,28 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
+                             .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
                             .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&station.name),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
-                let actions = widget::row::with_capacity(3)
-                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(8)
+                let actions = widget::row::with_capacity(1)
+                    .push(widget::button::text(if favorite { "★" } else { "☆" })
+                        .on_press(Message::ToggleFavorite(station.url.clone()))
+                        .width(Length::Fixed(26.0)))
                     .align_y(Alignment::Center);
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(2)
                         .push(selected)
                         .push(actions)
-                        .spacing(12)
+                         .spacing(6)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 20, 0, 0]));
+                .padding([0, 6, 0, 0]));
             }
         }
 
