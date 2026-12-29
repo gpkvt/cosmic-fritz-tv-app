@@ -145,6 +145,12 @@ pub struct TsInput {
 }
 
 impl TsInput {
+    /// Current bytes waiting in the GStreamer appsrc queue.
+    /// This is used by the timeshift feeder to adapt its catch-up rate.
+    pub fn queued_bytes(&self) -> u64 {
+        self.appsrc.property::<u64>("current-level-bytes")
+    }
+
     /// Push a complete SAT>IP RTP datagram into the RTP/jitterbuffer source.
     pub fn push_rtp(&self, rtp_packet: &[u8]) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::Rtp {
