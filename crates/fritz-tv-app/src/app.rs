@@ -54,6 +54,7 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     FritzBoxAutoSyncLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
+    SavedChannelLogosLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String>),
     DownloadAllChannelLogos,
     ChannelLogosDownloaded(Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String>),
     ChannelLogoProgressTick,
@@ -321,6 +322,9 @@ impl cosmic::Application for TvApp {
         let library_task = cosmic::task::future(async {
             Message::LibraryLoaded(load_saved_channels().await)
         });
+        let logo_task = cosmic::task::future(async {
+            Message::SavedChannelLogosLoaded(download_all_channel_logos(Arc::new(Mutex::new((0, 0)))).await)
+        });
         let epg_task = cosmic::task::future(async {
             Message::EpgLoaded(load_saved_programmes().await)
         });
@@ -330,7 +334,7 @@ impl cosmic::Application for TvApp {
             }),
             Err(_) => Task::none(),
         };
-        (app, Task::batch(vec![title_task, library_task, epg_task, auto_sync_task]))
+        (app, Task::batch(vec![title_task, library_task, logo_task, epg_task, auto_sync_task]))
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -966,6 +970,16 @@ impl cosmic::Application for TvApp {
                 }
                 Err(error) => self.status = format!("Could not download channel logos: {error}"),
                 }
+            },
+            Message::SavedChannelLogosLoaded(result) => match result {
+                Ok((tv, radio, downloaded, total)) => {
+                    let tv_by_url: HashMap<String, Option<String>> = tv.into_iter().map(|entry| (entry.2, entry.3)).collect();
+                    let radio_by_url: HashMap<String, Option<String>> = radio.into_iter().map(|entry| (entry.2, entry.3)).collect();
+                    for channel in &mut self.tv_channels { if let Some(logo) = tv_by_url.get(&channel.url) { channel.logo = logo.clone(); } }
+                    for channel in &mut self.radio_channels { if let Some(logo) = radio_by_url.get(&channel.url) { channel.logo = logo.clone(); } }
+                    if total > 0 { self.status = format!("Loaded cached channel list; resolved logos for {downloaded} of {total} channels."); }
+                }
+                Err(error) => self.status = format!("Loaded cached channel list; background logo refresh failed: {error}"),
             },
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
@@ -3145,9 +3159,16 @@ async fn load_saved_channels() -> Result<(Vec<ChannelData>, Vec<ChannelData>), S
     if !database.exists() { return Ok((Vec::new(), Vec::new())); }
     let store = Store::open(database).map_err(|error| error.to_string())?;
     let channels = store.load_channels().map_err(|error| error.to_string())?;
-    let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
-    let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
-    Ok((tv, radio))
+    // SQLite is the startup cache: never wait for remote logo hosts before showing rows.
+    let mut tv_raw = Vec::new();
+    let mut radio_raw = Vec::new();
+    for channel in &channels {
+        let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+        let entry = (channel.name.clone(), detail, channel.url.to_string(), None, channel.tvg_id.clone(), None, None,
+            channel.attributes.get("cosmic-fritz-tv-quality").and_then(|quality| match quality.as_str() { "hd" => Some(true), "sd" => Some(false), _ => None }));
+        if channel.kind == fritz_tv_core::ChannelKind::Tv { tv_raw.push(entry); } else { radio_raw.push(entry); }
+    }
+    Ok((group_channel_variants(tv_raw), group_channel_variants(radio_raw)))
 }
 
 async fn import_xmltv() -> Result<Vec<Programme>, String> {
