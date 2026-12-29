@@ -1637,6 +1637,20 @@ impl TvApp {
             .collect();
         schedule_items.sort_by_key(|programme| (programme.start, programme.end, programme.id.as_str()));
 
+        // Keep the most recently ended programme as context, but do not let
+        // several hours of stale EPG history crowd out the live and upcoming
+        // schedule. Current and future programmes remain visible.
+        let latest_missed = schedule_items.iter()
+            .enumerate()
+            .filter(|(_, programme)| programme.end <= now)
+            .max_by_key(|(_, programme)| (programme.end, programme.start))
+            .map(|(index, _)| index);
+        schedule_items = schedule_items.into_iter().enumerate()
+            .filter_map(|(index, programme)| {
+                (programme.end > now || Some(index) == latest_missed).then_some(programme)
+            })
+            .collect();
+
         let schedule_count = schedule_items.len();
         let mut schedule = widget::column::with_capacity(schedule_count.max(1))
             .spacing(4)
