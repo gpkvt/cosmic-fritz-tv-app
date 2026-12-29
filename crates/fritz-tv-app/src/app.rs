@@ -2603,6 +2603,19 @@ impl cosmic::Application for TvApp {
                         self.status = value.clone();
                     }
                 }
+                if !self.recording_growing.load(Ordering::Acquire)
+                    && self.recording_playback_active
+                    && self.recording_playback_filename.as_deref().is_some_and(|name| name.ends_with(".part"))
+                {
+                    if let Some(stem) = self.recording_playback_filename.as_deref().and_then(|name| name.strip_suffix(".part")) {
+                        if let Some((finished_name, _)) = crate::recording::list_recordings().into_iter()
+                            .find(|(name, _)| name.starts_with(stem)
+                                && (name.ends_with(".ts") || name.ends_with(".partial.ts")))
+                        {
+                            self.recording_playback_filename = Some(finished_name);
+                        }
+                    }
+                }
 
                 let pip_failure = self.pip_error.as_ref()
                     .and_then(|slot| slot.lock().ok()?.take());
