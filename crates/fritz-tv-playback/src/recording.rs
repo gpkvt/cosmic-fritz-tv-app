@@ -216,6 +216,11 @@ pub fn spawn_recording_reader(
                     continue;
                 }
 
+                // Include disk reads and any appsrc back-pressure in the pacing
+                // interval. If GStreamer is briefly busy, that time counts
+                // toward this chunk's playback interval instead of causing an
+                // additional full sleep afterward.
+                let started = Instant::now();
                 let next = cursor.lock().ok().map(|mut slot| {
                     let reader = slot.as_mut().ok_or_else(|| super::PlaybackError::Stream(
                         "Recording playback cursor is unavailable".into()
@@ -236,20 +241,13 @@ pub fn spawn_recording_reader(
                 });
                 match next {
                     Some(Ok(Some(bytes))) => {
-                        let started = Instant::now();
-                        let byte_count = bytes.len();
-                        let target_queue_bytes = (bitrate / 8).clamp(256 * 1024, 2 * 1024 * 1024);
-                        let queued = input.queued_bytes();
-                        let feed_rate = if queued < target_queue_bytes / 4 {
-                            1.08
-                        } else if queued < target_queue_bytes * 3 / 4 {
-                            1.04
-                        } else {
-                            1.0
-                        };
+                        // Playback must follow the configured transport bitrate.
+                        // Deliberately do not accelerate when appsrc is empty:
+                        // catch-up bursts make the decoder alternate between
+                        // running ahead and starving, which appears as skipped
+                        // or unevenly presented frames.
                         let delay = Duration::from_secs_f64(
-                            (byte_count as f64 * 8.0 / (bitrate as f64 * feed_rate))
-                                .clamp(0.0005, 1.0)
+                            (bytes.len() as f64 * 8.0 / bitrate as f64).clamp(0.0005, 1.0)
                         );
                         thread::sleep(delay.saturating_sub(started.elapsed()));
                     }
