@@ -4585,6 +4585,7 @@ struct VideoGpuFrame {
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     texture_size: (u32, u32),
+    pixel_format: VideoPixelFormat,
     last_uploaded_frame: Option<(u64, usize, VideoPixelFormat)>,
 }
 
@@ -4792,18 +4793,21 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
 
         let stream_id = self.frame.stream_id;
         let needs_resources = pipeline.frames.get(&stream_id)
-            .map_or(true, |frame| frame.texture_size != (width, height));
+            .map_or(true, |frame| frame.texture_size != (width, height) || frame.pixel_format != self.frame.pixel_format);
         if needs_resources {
-            // Main TV and PiP have independent GPU surfaces. Keep the cache
-            // bounded so stopped streams cannot accumulate texture memory.
-            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 4 {
+            // Main TV and PiP have independent GPU surfaces. Keep only those
+            // two stream resources resident so stopped streams cannot retain GPU memory.
+            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 2 {
                 if let Some(oldest_key) = pipeline.frames.keys().copied().find(|key| *key != stream_id) {
                     pipeline.frames.remove(&oldest_key);
                 }
             }
+            let (rgba_width, rgba_height) = if self.frame.pixel_format == VideoPixelFormat::Rgba { (width, height) } else { (1, 1) };
+            let (y_width, y_height) = if self.frame.pixel_format == VideoPixelFormat::Nv12 { (width, height) } else { (1, 1) };
+            let (uv_width, uv_height) = if self.frame.pixel_format == VideoPixelFormat::Nv12 { (width / 2, height / 2) } else { (1, 1) };
             let rgba_texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("COSMIC FRITZ TV RGBA frame"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: rgba_width, height: rgba_height, depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -4811,7 +4815,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             });
             let y_texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("COSMIC FRITZ TV NV12 luma"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: y_width, height: y_height, depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::R8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -4819,7 +4823,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             });
             let uv_texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("COSMIC FRITZ TV NV12 chroma"),
-                size: wgpu::Extent3d { width: width / 2, height: height / 2, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: uv_width, height: uv_height, depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rg8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -4847,7 +4851,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             });
             pipeline.frames.insert(stream_id, VideoGpuFrame {
                 rgba_texture, y_texture, uv_texture, bind_group, uniform_buffer,
-                texture_size: (width, height), last_uploaded_frame: None,
+                texture_size: (width, height), pixel_format: self.frame.pixel_format, last_uploaded_frame: None,
             });
         }
 
