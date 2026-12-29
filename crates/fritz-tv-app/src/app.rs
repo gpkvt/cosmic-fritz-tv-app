@@ -1827,6 +1827,9 @@ impl TvApp {
         if channels.is_empty() {
             list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
         } else {
+            if self.favorites_only && !channels.iter().any(|channel| self.favorite_urls.contains(&channel.url)) {
+                list = list.push(widget::text::body("No favourite channels yet. Mark channels with ☆ to add them."));
+            }
             for (index, channel) in channels.iter().enumerate().filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
                 let selected: Element<'_, Message> = if let Some(path) = &channel.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
@@ -2178,6 +2181,9 @@ impl TvApp {
                 "No stations yet. Discover your FRITZ!Box or import an M3U/M3U8 playlist.",
             ));
         } else {
+            if self.favorites_only && !self.radio_channels.iter().any(|station| self.favorite_urls.contains(&station.url)) {
+                stations = stations.push(widget::text::body("No favourite stations yet. Mark stations with ☆ to add them."));
+            }
             for (index, station) in self.radio_channels.iter().enumerate().filter(|(_, station)| !self.favorites_only || self.favorite_urls.contains(&station.url)) {
                 let selected: Element<'_, Message> = if let Some(path) = &station.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
