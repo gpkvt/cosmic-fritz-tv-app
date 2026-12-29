@@ -4156,7 +4156,7 @@ async fn load_saved_channels() -> Result<Vec<ChannelData>, String> {
         let cached = cached_logo_path(channel.logo.as_ref());
         let entry = (channel.name.clone(), detail, channel.url.to_string(), cached, channel.tvg_id.clone(), None, None,
             channel.attributes.get("cosmic-fritz-tv-quality").and_then(|quality| match quality.as_str() { "hd" => Some(true), "sd" => Some(false), _ => None }));
-        if channel.kind == fritz_tv_core::ChannelKind::Tv { tv_raw.push(entry); } else { radio_raw.push(entry); }
+        tv_raw.push(entry);
     }
     Ok(group_channel_variants(tv_raw))
 }
