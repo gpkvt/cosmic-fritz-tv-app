@@ -2826,13 +2826,6 @@ async fn iptv_org_logo_catalog() -> HashMap<String, String> {
         Ok(client) => client,
         Err(_) => return HashMap::new(),
     };
-    let channels: serde_json::Value = match client
-        .get("https://iptv-org.github.io/api/channels.json").send().await
-        .and_then(|response| response.error_for_status().map_err(reqwest::Error::from))
-    {
-        Ok(_) => unreachable!("async request is handled below"),
-        Err(_) => return HashMap::new(),
-    };
     let channels_response = match client.get("https://iptv-org.github.io/api/channels.json").send().await {
         Ok(response) => match response.error_for_status() { Ok(response) => response, Err(_) => return HashMap::new() },
         Err(_) => return HashMap::new(),
@@ -2854,10 +2847,10 @@ async fn iptv_org_logo_catalog() -> HashMap<String, String> {
             if Url::parse(url).ok().is_none_or(|url| !matches!(url.scheme(), "https" | "http")) { continue; }
             let tags = logo.get("tags").and_then(serde_json::Value::as_array);
             let has_tag = |tag: &str| tags.is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag)));
-            let score = i32::from(logo.get("in_use").and_then(serde_json::Value::as_bool).unwrap_or(false)) * 100
-                + i32::from(has_tag("horizontal")) * 20
-                + i32::from(!has_tag("white")) * 10
-                + i32::from(has_tag("color")) * 5;
+            let score = (if logo.get("in_use").and_then(serde_json::Value::as_bool).unwrap_or(false) { 100 } else { 0 })
+                + (if has_tag("horizontal") { 20 } else { 0 })
+                + (if !has_tag("white") { 10 } else { 0 })
+                + (if has_tag("color") { 5 } else { 0 });
             if logo_by_id.get(id).is_none_or(|(old_score, _)| score > *old_score) {
                 logo_by_id.insert(id.to_owned(), (score, url.to_owned()));
             }
