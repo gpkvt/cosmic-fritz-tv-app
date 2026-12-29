@@ -3032,14 +3032,14 @@ fn truncate_status(value: &str, max_chars: usize) -> String {
     if chars.next().is_some() { format!("{truncated}…") } else { truncated }
 }
 
-fn status_row<'a>(
-    status: &'a str,
-    buffer_state: &'a str,
+fn status_row(
+    status: &str,
+    buffer_state: &str,
     frame: usize,
-    bitrate: &'a str,
-    buffer_detail: &'a str,
-    frame_detail: &'a str,
-) -> Element<'a, Message> {
+    bitrate: &str,
+    buffer_detail: &str,
+    frame_detail: &str,
+) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     let compact_status = truncate_status(status, 64);
     let compact_buffer = truncate_status(buffer_detail, 82);
@@ -3050,8 +3050,8 @@ fn status_row<'a>(
     }
     primary = primary
         .push(widget::text::caption(compact_status).width(Length::Fill))
-        .push(widget::text::caption(buffer_state))
-        .push(widget::text::caption(bitrate))
+        .push(widget::text::caption(buffer_state.to_owned()))
+        .push(widget::text::caption(bitrate.to_owned()))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center);
