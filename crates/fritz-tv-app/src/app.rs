@@ -178,6 +178,7 @@ pub struct TvApp {
     status: String,
     status_bar_visible: bool,
     buffering_animation_frame: usize,
+    playback_bitrate: Option<String>,
     auto_delete_viewed: bool,
     auto_delete_older: bool,
     recording_retention_days: String,
@@ -317,6 +318,7 @@ impl cosmic::Application for TvApp {
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
             buffering_animation_frame: 0,
+            playback_bitrate: None,
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
             auto_delete_older: load_bool_preference("auto-delete-older", false),
             recording_retention_days: load_recording_retention_days(),
@@ -463,8 +465,15 @@ impl cosmic::Application for TvApp {
             .push(toolbar)
             .push(widget::container(main).width(Length::Fill).height(Length::Fill));
         if self.status_bar_visible {
-            let buffering = self.playback_active && self.video_frame.is_none() && !self.playback_paused;
-            content = content.push(widget::container(status_row(&self.status, buffering, self.buffering_animation_frame))
+            let buffer_state = if !self.playback_active { "Stopped" }
+                else if self.playback_paused { "Paused" }
+                else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
+                else if self.video_frame.is_none() { "Buffering" }
+                else { "Live" };
+            content = content.push(widget::container(status_row(
+                &self.status, buffer_state, self.buffering_animation_frame,
+                self.playback_bitrate.as_deref().unwrap_or("Unavailable"),
+            ))
                 .padding([8, 12])
                 .width(Length::Fill));
         }
@@ -1103,6 +1112,7 @@ impl cosmic::Application for TvApp {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                     }
                     self.selected_channel = Some(index);
+                    self.playback_bitrate = None;
                     self.selected_channel_page = Some(self.page);
                     self.last_current_programme_id = if self.page == Page::Tv {
                         let now = chrono::Utc::now().timestamp();
@@ -1239,6 +1249,7 @@ impl cosmic::Application for TvApp {
                 self.selected_channel = None;
                 self.selected_channel_page = None;
                 self.playback_active = false;
+                self.playback_bitrate = None;
                 self.video_frame = None;
                 self.teletext_frame = None;
                 self.teletext_image = None;
@@ -1386,6 +1397,9 @@ impl cosmic::Application for TvApp {
                 if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
+                        self.playback_bitrate = progress.split(" · ")
+                            .find(|part| part.ends_with(" kbit/s"))
+                            .map(str::to_owned);
                     }
                 }
                 if let Ok(mut slot) = self.satip_error.lock() {
@@ -2970,13 +2984,15 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
         .into()
 }
 
-fn status_row(status: &str, buffering: bool, frame: usize) -> Element<'_, Message> {
+fn status_row(status: &str, buffer_state: &str, frame: usize, bitrate: &str) -> Element<'_, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-    let mut row = widget::row::with_capacity(3);
-    if buffering {
+    let mut row = widget::row::with_capacity(5);
+    if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
         row = row.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     row.push(widget::text::caption(status).width(Length::Fill))
+        .push(widget::text::caption(format!("Buffer: {buffer_state}")))
+        .push(widget::text::caption(format!("Bitrate: {bitrate}")))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center)
