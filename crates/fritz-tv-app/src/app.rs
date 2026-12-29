@@ -49,6 +49,7 @@ pub enum Message {
     ToggleFullscreen,
     ImportPlaylist,
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
+    FritzBoxAutoSyncLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     FrameTick,
     TeletextImagePrepared(u64, Option<VideoImageHandle>),
@@ -280,7 +281,13 @@ impl cosmic::Application for TvApp {
         let epg_task = cosmic::task::future(async {
             Message::EpgLoaded(load_saved_programmes().await)
         });
-        (app, Task::batch(vec![title_task, library_task, epg_task]))
+        let auto_sync_task = match crate::fritzbox::validate_manual_address(&app.fritzbox_address) {
+            Ok(address) => cosmic::task::future(async move {
+                Message::FritzBoxAutoSyncLoaded(import_fritzbox_playlist(address, String::new(), String::new(), false).await)
+            }),
+            Err(_) => Task::none(),
+        };
+        (app, Task::batch(vec![title_task, library_task, epg_task, auto_sync_task]))
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -721,6 +728,21 @@ impl cosmic::Application for TvApp {
                     }
                 }
                 Err(error) => self.status = format!("Could not load the local library: {error}"),
+            },
+            Message::FritzBoxAutoSyncLoaded(result) => match result {
+                Ok((tv, radio, source)) => {
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.start_background_epg_scan();
+                    self.status = format!("Automatically synchronized {} TV and {} radio channels from {}.", self.tv_channels.len(), self.radio_channels.len(), source);
+                    self.record_status();
+                }
+                Err(error) => {
+                    // Keep the last known local channel library when the box is
+                    // offline or its firmware does not expose the playlist URL.
+                    self.status = format!("FRITZ!Box automatic channel sync unavailable; using saved channels. {error}");
+                    self.record_status();
+                }
             },
             Message::PlaylistLoaded(result) => match result {
                 Ok((tv, radio, source)) => {
