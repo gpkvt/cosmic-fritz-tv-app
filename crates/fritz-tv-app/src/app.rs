@@ -1800,6 +1800,8 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
+                                let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
+                                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = timeshift_store.as_ref()
                                     .and_then(|store| TimeshiftWriter::spawn(store.clone(), 2048).ok());
@@ -1807,7 +1809,7 @@ impl cosmic::Application for TvApp {
                                 let start_result = if active_timeshift_store.is_some() {
                                     player.start_timeshift_ts()
                                 } else {
-                                    player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500))
+                                    player.start_mpeg_ts(network_buffer_ms)
                                 };
                                 match start_result {
                                     Ok(input) => {
@@ -1835,7 +1837,7 @@ impl cosmic::Application for TvApp {
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store, timeshift_cursor).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store, timeshift_cursor, network_buffer_ms).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -5160,6 +5162,7 @@ async fn run_satip_stream(
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
+    network_buffer_ms: u32,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5215,7 +5218,7 @@ async fn run_satip_stream(
     }
     let mut received_packets = 0u64;
     let mut timeshift_sequence = 0u64;
-    let mut rtp_reorder = RtpReorderBuffer::new(64);
+    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
