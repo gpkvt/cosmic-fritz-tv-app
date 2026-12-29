@@ -263,7 +263,15 @@ fn avm_logo_filename(name: &str) -> Option<String> {
         }
     }
     let filename = filename.trim_matches('_');
-    (!filename.is_empty()).then(|| format!("{filename}.png"))
+    if filename.is_empty() { return None; }
+    // AVM's archive separates the ZDF sub-brand names even though FRITZ!Box
+    // channel labels commonly concatenate them ("ZDFneo", "ZDFinfo").
+    let filename = filename
+        .strip_prefix("zdfneo")
+        .map(|suffix| format!("zdf_neo{suffix}"))
+        .or_else(|| filename.strip_prefix("zdfinfo").map(|suffix| format!("zdf_info{suffix}")))
+        .unwrap_or_else(|| filename.to_owned());
+    Some(format!("{filename}.png"))
 }
 
 async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
