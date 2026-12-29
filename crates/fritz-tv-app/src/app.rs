@@ -2581,8 +2581,8 @@ impl TvApp {
                 let favorite = self.favorite_urls.contains(&channel.url);
                 let drag_handle: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
-                        widget::container(widget::text::title2("⠿"))
-                            .width(Length::Fixed(20.0)).height(Length::Fixed(44.0))
+                        widget::container(widget::text::caption("⠿"))
+                            .width(Length::Fixed(14.0)).height(Length::Fixed(30.0))
                             .center_y(Length::Fill).center_x(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
@@ -2600,12 +2600,12 @@ impl TvApp {
                         .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                        .spacing(6)
+                        .spacing(3)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 8, 0, 0]));
+                .padding([0, 2, 0, 0]));
             }
         }
 
@@ -3105,8 +3105,8 @@ impl TvApp {
                 let favorite = self.favorite_urls.contains(&station.url);
                 let drag_handle: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
-                        widget::container(widget::text::title2("⠿"))
-                            .width(Length::Fixed(20.0)).height(Length::Fixed(42.0))
+                        widget::container(widget::text::caption("⠿"))
+                            .width(Length::Fixed(14.0)).height(Length::Fixed(28.0))
                             .center_y(Length::Fill).center_x(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Radio, index))
@@ -3124,12 +3124,12 @@ impl TvApp {
                         .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                        .spacing(6)
+                        .spacing(3)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 6, 0, 0]));
+                .padding([0, 2, 0, 0]));
             }
         }
 
