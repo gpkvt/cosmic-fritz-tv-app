@@ -17,6 +17,21 @@ pub enum StoreError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingRule { pub channel_id: String, pub title: String }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledRecording {
+    pub programme_id: String,
+    pub channel_id: String,
+    pub title: String,
+    pub raw_url: String,
+    pub starts_at: i64,
+    pub ends_at: i64,
+    pub pre_roll_seconds: i64,
+    pub post_roll_seconds: i64,
+    pub status: String,
+    pub recording_path: Option<String>,
+    pub error: Option<String>,
+}
+
 pub struct Store {
     connection: Connection,
 }
@@ -87,6 +102,21 @@ impl Store {
                  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                  PRIMARY KEY(channel_id, title)
              );
+             CREATE TABLE IF NOT EXISTS scheduled_recordings (
+                 programme_id TEXT PRIMARY KEY,
+                 channel_id TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 raw_url TEXT NOT NULL,
+                 starts_at INTEGER NOT NULL,
+                 ends_at INTEGER NOT NULL,
+                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600)),
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 0,
+                 status TEXT NOT NULL DEFAULT 'pending',
+                 recording_path TEXT,
+                 error TEXT,
+                 created_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             CREATE INDEX IF NOT EXISTS scheduled_recordings_due ON scheduled_recordings(status, starts_at);
              CREATE TABLE IF NOT EXISTS layouts (
                  id INTEGER PRIMARY KEY,
                  name TEXT NOT NULL UNIQUE,
@@ -337,6 +367,60 @@ impl Store {
         Ok(unique)
     }
 
+    pub fn schedule_recording(&self, job: &ScheduledRecording) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO scheduled_recordings (programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)
+             ON CONFLICT(programme_id) DO UPDATE SET channel_id=excluded.channel_id, title=excluded.title,
+               raw_url=excluded.raw_url, starts_at=excluded.starts_at, ends_at=excluded.ends_at,
+               pre_roll_seconds=excluded.pre_roll_seconds, post_roll_seconds=excluded.post_roll_seconds,
+               status='pending', recording_path=NULL, error=NULL",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url, job.starts_at, job.ends_at,
+                job.pre_roll_seconds, job.post_roll_seconds],
+        )?;
+        Ok(())
+    }
+
+    /// Atomically claim due jobs so one scheduler tick cannot launch them twice.
+    pub fn claim_due_recordings(&self, now: i64) -> Result<Vec<ScheduledRecording>, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let mut statement = tx.prepare(
+            "SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error
+             FROM scheduled_recordings WHERE status='pending' AND starts_at-pre_roll_seconds<=?1 ORDER BY starts_at"
+        )?;
+        let rows = statement.query_map([now], scheduled_recording_from_row)?;
+        let jobs = rows.collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        for job in &jobs {
+            tx.execute("UPDATE scheduled_recordings SET status='starting' WHERE programme_id=?1 AND status='pending'", [&job.programme_id])?;
+        }
+        tx.commit()?;
+        Ok(jobs)
+    }
+
+    pub fn update_scheduled_recording(&self, programme_id: &str, status: &str, path: Option<&str>, error: Option<&str>) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE scheduled_recordings SET status=?2, recording_path=?3, error=?4 WHERE programme_id=?1",
+            params![programme_id, status, path, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn recover_interrupted_recordings(&self) -> Result<usize, StoreError> {
+        Ok(self.connection.execute(
+            "UPDATE scheduled_recordings SET status='interrupted', error='The app closed before this recording finished.' WHERE status IN ('starting','recording')", [],
+        )?)
+    }
+
+    pub fn load_scheduled_recordings(&self) -> Result<Vec<ScheduledRecording>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error
+             FROM scheduled_recordings ORDER BY starts_at DESC LIMIT 500"
+        )?;
+        let rows = statement.query_map([], scheduled_recording_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
     /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
     pub fn add_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
         self.connection.execute(
@@ -388,6 +472,14 @@ impl Store {
         self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [programme_id])?;
         Ok(())
     }
+}
+
+fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
+    Ok(ScheduledRecording {
+        programme_id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?, raw_url: row.get(3)?,
+        starts_at: row.get(4)?, ends_at: row.get(5)?, pre_roll_seconds: row.get(6)?, post_roll_seconds: row.get(7)?,
+        status: row.get(8)?, recording_path: row.get(9)?, error: row.get(10)?,
+    })
 }
 
 fn now_unix() -> i64 {
