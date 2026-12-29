@@ -93,6 +93,7 @@ pub enum Message {
     ClearChannelImports,
     ClearChannelsOnImportChanged(bool),
     SetStatusBarVisible(bool),
+    SetLogTabVisible(bool),
     NetworkBufferChanged(String),
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
@@ -179,6 +180,7 @@ pub struct TvApp {
     fritzbox_discovery_active: bool,
     status: String,
     status_bar_visible: bool,
+    log_tab_visible: bool,
     buffering_animation_frame: usize,
     playback_bitrate: Option<String>,
     auto_delete_viewed: bool,
@@ -320,6 +322,7 @@ impl cosmic::Application for TvApp {
             logo_download_progress: Arc::new(Mutex::new((0, 0))),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
+            log_tab_visible: load_log_tab_visible(),
             buffering_animation_frame: 0,
             playback_bitrate: None,
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
@@ -439,20 +442,12 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
             .push(nav_button("Recordings", Page::Recordings))
-            .push(nav_button("Settings", Page::Settings))
-            .push(nav_button("Log", Page::Log))
-            .push(widget::button::text("Fullscreen").on_press(Message::EnterFullscreen))
-            .push(cosmic::iced::widget::Space::new().width(Length::Fill));
-        if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-            if self.selected_channel.and_then(|index| self.tv_channels.get(index)).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
-                toolbar = toolbar.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press(Message::ToggleChannelQuality));
-            }
-            toolbar = toolbar
-                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
-                .push(widget::button::text("−").on_press(Message::VolumeDown))
-                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("+").on_press(Message::VolumeUp));
+            .push(nav_button("Settings", Page::Settings));
+        if self.log_tab_visible {
+            toolbar = toolbar.push(nav_button("Log", Page::Log));
         }
+        toolbar = toolbar.push(cosmic::iced::widget::Space::new().width(Length::Fill));
+
         toolbar = toolbar
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
@@ -469,9 +464,38 @@ impl cosmic::Application for TvApp {
             Page::Log => self.log_page(),
         };
 
-        let mut content = widget::column::with_capacity(3)
+        let mut content = widget::column::with_capacity(4)
             .push(toolbar)
             .push(widget::container(main).width(Length::Fill).height(Length::Fill));
+        if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
+                .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
+            let left = widget::row::with_capacity(6)
+                .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
+                    .on_press(Message::TogglePlaybackPause))
+                .push(widget::button::text("●  Record").disabled(true))
+                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .push(widget::button::text("−").on_press(Message::VolumeDown))
+                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                .push(widget::button::text("+").on_press(Message::VolumeUp))
+                .spacing(8);
+            let mut right = widget::row::with_capacity(3)
+                .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
+                    .on_press(Message::ToggleProgrammeInfo));
+            if has_quality {
+                right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                    .on_press(Message::ToggleChannelQuality));
+            }
+            right = right.push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
+            let playbar = widget::row::with_capacity(3)
+                .push(left)
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .push(right)
+                .padding([8, 12])
+                .spacing(8)
+                .align_y(Alignment::Center);
+            content = content.push(widget::container(playbar).width(Length::Fill));
+        }
         if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
@@ -768,6 +792,12 @@ impl cosmic::Application for TvApp {
                 self.status_bar_visible = visible;
                 if let Err(error) = save_status_bar_visible(visible) {
                     self.status = format!("Could not save status bar preference: {error}");
+                }
+            }
+            Message::SetLogTabVisible(visible) => {
+                self.log_tab_visible = visible;
+                if let Err(error) = save_log_tab_visible(visible) {
+                    self.status = format!("Could not save Log-tab preference: {error}");
                 }
             }
             Message::SelectPage(page) => {
@@ -2480,6 +2510,10 @@ impl TvApp {
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("Interface"))
             .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.log_tab_visible).on_toggle(Message::SetLogTabVisible))
+                .push(widget::text::body("Show Log tab in the navigation bar"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.teletext_enabled).on_toggle(Message::SetTeletextEnabled))
                 .push(widget::text::body("Show Teletext controls and navigation options"))
                 .spacing(8)
@@ -4045,6 +4079,20 @@ fn save_status_bar_visible(visible: bool) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("status-bar-visible"), if visible { "true" } else { "false" })
+        .map_err(|error| error.to_string())
+}
+
+fn load_log_tab_visible() -> bool {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("log-tab-visible")).ok())
+        .map(|value| value.trim() != "false")
+        .unwrap_or(true)
+}
+
+fn save_log_tab_visible(visible: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("log-tab-visible"), if visible { "true" } else { "false" })
         .map_err(|error| error.to_string())
 }
 
