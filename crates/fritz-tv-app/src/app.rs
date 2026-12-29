@@ -534,7 +534,7 @@ impl cosmic::Application for TvApp {
             let left = widget::row::with_capacity(6)
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
-                .push(widget::button::text("●  Record (unavailable)").disabled(true))
+                .push(widget::text::caption("●  Record unavailable"))
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
