@@ -2179,7 +2179,11 @@ impl cosmic::Application for TvApp {
                     // without requiring a good RTCP quality reading: the status
                     // packet itself can be stale or missing after a stream failure.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    let stale = video_age >= Duration::from_secs(5);
+                    // A live RTP stream can still be unusable when tsdemux or
+                    // the selected codec has stalled. Give DVB services time
+                    // to deliver PAT/PMT and a random-access frame, then recover
+                    // even when RTP continues arriving.
+                    let stale = video_age >= Duration::from_secs(15);
                     // A receiver task ending is not, by itself, proof that the
                     // SAT>IP transport is dead: datagrams may still be arriving and
                     // the decoder may simply be waiting for its next usable frame.
@@ -2200,19 +2204,29 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
-                    // Even if the receiver task ended, wait for a confirmed RTP
-                    // silence window before reconnecting. This also tolerates brief
-                    // UDP scheduling gaps without discarding a recoverable pipeline.
-                    stale && rtp_stalled && cooled_down
+                    // Keep a long cooldown so a channel with a persistent
+                    // broadcaster/codec problem is not retuned in a tight loop.
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+                    // Recover both transport loss and decoder stalls. RTP activity
+                    // proves packets arrive, not that a picture is being decoded.
+                    stale && cooled_down
                 });
                 if let Some(index) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
-                    self.status = "SAT>IP stream stopped; reconnecting automatically…".into();
+                    let recovery_reason = if rtp_stalled {
+                        "RTP transport is silent"
+                    } else {
+                        "RTP is arriving but the decoder has produced no video frame"
+                    };
+                    self.status = if rtp_stalled {
+                        "SAT>IP stream stopped; reconnecting automatically…".into()
+                    } else {
+                        "Video decoder stalled; restarting the channel…".into()
+                    };
                     self.log_entries.push(format!(
-                        "{}  Tuner {}: decoded video is stale and its own RTP transport has been silent; reconnecting channel.",
+                        "{}  Tuner {}: no decoded video for 15 seconds; {recovery_reason}; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                         self.active_tuner_tab + 1
                     ));
