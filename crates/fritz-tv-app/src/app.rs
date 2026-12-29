@@ -3282,6 +3282,10 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         } else {
             channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
         };
+        // Match the exact compact filenames used by the FRITZ!Box DVB-C
+        // interface first; the public archive is only a fallback.
+        let fritzbox_logo = crate::fritzbox::fritzbox_logo_url(&channel.name, quality);
+        if let Some(path) = cached_logo(fritzbox_logo.as_ref()).await { return Some(path); }
         let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
         if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
         // Do not guess FRITZ!Box channel artwork from a third-party
@@ -3381,6 +3385,8 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
                 } else if let Some(path) = cached_logo(channel.logo.as_ref()).await {
                     return Some(path);
                 }
+                let fritzbox_logo = crate::fritzbox::fritzbox_logo_url(&channel.name, quality);
+                if let Some(path) = cached_logo(fritzbox_logo.as_ref()).await { return Some(path); }
                 let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
                 if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
                 // FRITZ!Box channel names are not globally unique; never
