@@ -1722,6 +1722,7 @@ impl cosmic::Application for TvApp {
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
+                if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
                     _ => self.page,
@@ -1803,8 +1804,16 @@ impl cosmic::Application for TvApp {
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
                                     .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
                                 let timeshift_store = self.timeshift_store.clone();
-                                let timeshift_writer = timeshift_store.as_ref()
-                                    .and_then(|store| TimeshiftWriter::spawn(store.clone(), 2048).ok());
+                                let timeshift_writer = match timeshift_store.as_ref() {
+                                    Some(store) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                        Ok(writer) => Some(writer),
+                                        Err(error) => {
+                                            self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
+                                            None
+                                        }
+                                    },
+                                    None => None,
+                                };
                                 let active_timeshift_store = if timeshift_writer.is_some() { timeshift_store } else { None };
                                 let start_result = if active_timeshift_store.is_some() {
                                     player.start_timeshift_ts()
@@ -5218,6 +5227,9 @@ async fn run_satip_stream(
     }
     let mut received_packets = 0u64;
     let mut timeshift_sequence = 0u64;
+    let mut timeshift_queue_drops = 0u64;
+    let mut reported_timeshift_error: Option<String> = None;
+    let mut last_timeshift_error_check = Instant::now();
     let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
 
     // Disk playback runs on its own thread. It may block when the decoder is
@@ -5409,7 +5421,24 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
-                        log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
+                        if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
+                    last_timeshift_error_check = Instant::now();
+                    if let Some(writer) = &timeshift_writer {
+                        let current_error = writer.last_error().ok().flatten();
+                        if current_error != reported_timeshift_error {
+                            if let Some(error) = &current_error {
+                                if let Ok(mut entries) = satip_log.lock() {
+                                    entries.push(format!("Timeshift disk writer error: {error}"));
+                                }
+                                if let Ok(mut slot) = progress.lock() {
+                                    *slot = Some(format!("Timeshift storage error: {error}"));
+                                }
+                            }
+                            reported_timeshift_error = current_error;
+                        }
+                    }
+                }
+                log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
@@ -5465,7 +5494,15 @@ async fn run_satip_stream(
                         let sequence = timeshift_sequence;
                         timeshift_sequence = timeshift_sequence.wrapping_add(1);
                         match writer.try_append(sequence, &payload) {
-                            Ok(true) | Ok(false) => {}
+                            Ok(true) => {}
+                            Ok(false) => {
+                                timeshift_queue_drops = timeshift_queue_drops.saturating_add(1);
+                                if timeshift_queue_drops == 1 || timeshift_queue_drops % 100 == 0 {
+                                    if let Ok(mut entries) = satip_log.lock() {
+                                        entries.push(format!("Timeshift writer queue full; {timeshift_queue_drops} capture chunks dropped. The rewind window resets at the next accepted chunk."));
+                                    }
+                                }
+                            }
                             Err(error) => {
                                 if let Ok(mut entries) = satip_log.lock() {
                                     entries.push(format!("Timeshift capture unavailable: {error}"));
