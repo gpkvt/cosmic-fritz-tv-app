@@ -3509,8 +3509,10 @@ impl TvApp {
             saved_rows = saved_rows.push(widget::text::caption("No saved recordings yet."));
         } else {
             for (filename, bytes) in saved_recordings {
+                let active = filename.ends_with(".part");
                 let partial = filename.ends_with(".partial.ts");
                 let title = filename.strip_suffix(".partial.ts")
+                    .or_else(|| filename.strip_suffix(".part"))
                     .or_else(|| filename.strip_suffix(".ts")).unwrap_or(&filename);
                 let row: Element<'_, Message> = if self.recording_editing.as_deref() == Some(filename.as_str()) {
                     widget::column::with_capacity(2)
@@ -3523,19 +3525,21 @@ impl TvApp {
                         .spacing(6).into()
                 } else {
                     let mut actions = widget::row::with_capacity(2).spacing(8);
-                    if !partial {
+                    if !partial && !active {
                         actions = actions.push(widget::button::text("Edit")
                             .on_press(Message::EditRecording(filename.clone())));
                     }
                     actions = actions.push(widget::button::text("Play")
                         .on_press(Message::PlayRecording(filename.clone())));
-                    actions = actions.push(widget::button::text("Delete")
-                        .on_press(Message::DeleteRecording(filename.clone())));
+                    if !active {
+                        actions = actions.push(widget::button::text("Delete")
+                            .on_press(Message::DeleteRecording(filename.clone())));
+                    }
                     widget::row::with_capacity(2)
                         .push(widget::column::with_capacity(3)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
-                            .push(widget::text::caption(if partial { "Partial recording" } else { "Completed" }))
+                            .push(widget::text::caption(if active { "Recording in progress" } else if partial { "Preserved partial recording" } else { "Completed" }))
                             .width(Length::Fill).spacing(3))
                         .push(actions)
                         .spacing(8).align_y(Alignment::Center).into()
