@@ -2165,7 +2165,7 @@ impl TvApp {
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 20, 0, 0]));
+                .padding([0, 8, 0, 0]));
             }
         }
 
@@ -2563,7 +2563,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
                             .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&station.name),
@@ -2574,7 +2574,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(16)
+                    .spacing(8)
                     .align_y(Alignment::Center);
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(2)
@@ -2596,12 +2596,12 @@ impl TvApp {
         let artwork: Element<'_, Message> = self.radio_station_logo.as_ref()
             .map(|path| {
                 let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                widget::image(handle).width(220).height(180).into()
+                widget::image(handle).width(160).height(128).into()
             })
             .unwrap_or_else(|| {
                 widget::container(widget::text::title1("♫"))
-                    .width(220)
-                    .height(180)
+                    .width(160)
+                    .height(128)
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .into()
@@ -2648,28 +2648,28 @@ impl TvApp {
                         .spacing(12)
                         .width(Length::Fill)
                 )
-                .spacing(24)
+                .spacing(12)
                 .align_y(Alignment::Center)
         )
-        .padding(24)
+        .padding(12)
         .width(Length::Fill);
 
         let details = widget::container(programme_info)
-            .padding(20)
+            .padding(12)
             .width(Length::Fill);
 
         widget::column::with_capacity(4)
             .push(widget::text::title1("Radio"))
             .push(widget::row::with_capacity(2)
-                .push(widget::container(stations).width(260).height(Length::Fill))
+                .push(widget::container(widget::scrollable(stations)).width(280).height(Length::Fill))
                 .push(widget::column::with_capacity(2)
                     .push(now_playing)
                     .push(details)
-                    .spacing(16)
+                    .spacing(8)
                     .width(Length::Fill))
-                .spacing(12)
+                .spacing(8)
                 .height(Length::Fill))
-            .spacing(8)
+            .spacing(6)
             .height(Length::Fill)
             .into()
     }
