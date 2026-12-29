@@ -751,7 +751,7 @@ impl Player {
             }
             gst::PadProbeReturn::Ok
         });
-        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Nv12, self.stream_id);
+        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Rgba, self.stream_id);
         configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), VideoPixelFormat::Rgba, self.stream_id);
         // Observe audio at the sink boundary: pad linking alone does not prove
         // that decoded audio is being delivered. The probe only updates atomics
@@ -996,10 +996,10 @@ fn make_video_sink(
     last_sample_ns: Arc<AtomicU64>,
     stream_id: u64,
 ) -> gst_app::AppSink {
-    let caps = gst::Caps::builder("video/x-raw").field("format", "NV12").build();
+    let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
     let appsink = gst_app::AppSink::builder()
         .caps(&caps).max_buffers(1).drop(true).sync(true).build();
-    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Nv12, stream_id);
+    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Rgba, stream_id);
     appsink
 }
 
