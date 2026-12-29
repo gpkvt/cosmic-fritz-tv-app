@@ -5209,15 +5209,16 @@ async fn run_satip_stream(
                                     let lock = if status.locked { "LOCKED" } else { "NO LOCK" };
                                     let quality_scale = 15.0;
                                     let quality_percent = (status.quality as f64 / quality_scale * 100.0).min(100.0);
-                                    if let Ok(mut slot) = progress.lock() {
-                                        *slot = Some(format!(
-                                            "SAT>IP tuner {}: {lock} · level {}/255 · quality {} ({quality_percent:.0}%) · {} MHz · {} · {} kSym/s · RTCP {} packets from {}",
-                                            status.tuner_id, status.level, status.quality,
-                                            status.frequency, status.modulation, status.symbol_rate,
-                                            rtcp_packets, source
-                                        ));
-                                    }
+                                    // RTCP is control traffic. Do not let its frequent
+                                    // status reports overwrite the RTP throughput display.
                                     if last_rtcp_lock != Some(status.locked) {
+                                        if let Ok(mut slot) = progress.lock() {
+                                            *slot = Some(format!(
+                                                "SAT>IP tuner {}: {lock} · level {}/255 · quality {} ({quality_percent:.0}%) · {} MHz · {} · {} kSym/s",
+                                                status.tuner_id, status.level, status.quality,
+                                                status.frequency, status.modulation, status.symbol_rate
+                                            ));
+                                        }
                                         if let Ok(mut entries) = satip_log.lock() {
                                             entries.push(format!("RTCP SES1 tuner status from {source}:\n{}", status.raw));
                                         }
@@ -5299,12 +5300,16 @@ async fn run_satip_stream(
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
                 }
+                // Track valid media RTP independently of MPEG-TS inspection:
+                // parser/demux errors must not be mistaken for a dead UDP link.
+                if packet.payload_type == 33 {
+                    if let Ok(mut activity) = rtp_activity.lock() {
+                        *activity = Some(Instant::now());
+                    }
+                }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
-                        if let Ok(mut activity) = rtp_activity.lock() {
-                            *activity = Some(Instant::now());
-                        }
                         data
                     }
                     Err(error) => {
