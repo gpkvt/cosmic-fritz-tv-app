@@ -2,7 +2,7 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
+use fritz_tv_playback::{PlaybackStats, Player, RecordingCursor, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
@@ -88,6 +88,10 @@ pub enum Message {
     StopPlayback,
     StartRecording,
     StopRecording,
+    PlayRecording(String),
+    StopRecordingPlayback,
+    SeekRecording(i64),
+    RecordingGoLive,
     EditRecording(String),
     RecordingEditTitleChanged(String),
     SaveRecordingTitle,
@@ -214,6 +218,12 @@ pub struct TvApp {
     recording_stop: Option<oneshot::Sender<()>>,
     recording_active: bool,
     recording_status: Arc<Mutex<String>>,
+    recording_playback_active: bool,
+    recording_playback_filename: Option<String>,
+    recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
+    recording_reader_stop: Option<Arc<AtomicBool>>,
+    recording_reader_paused: Arc<AtomicBool>,
+    recording_reader_task: Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
     recording_editing: Option<String>,
     recording_edit_title: String,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
@@ -395,6 +405,12 @@ impl cosmic::Application for TvApp {
             recording_stop: None,
             recording_active: false,
             recording_status: Arc::new(Mutex::new("No active recording".into())),
+            recording_playback_active: false,
+            recording_playback_filename: None,
+            recording_playback_cursor: Arc::new(Mutex::new(None)),
+            recording_reader_stop: None,
+            recording_reader_paused: Arc::new(AtomicBool::new(false)),
+            recording_reader_task: None,
             recording_editing: None,
             recording_edit_title: String::new(),
             epg_scan_task: None,
@@ -2756,6 +2772,77 @@ impl TvApp {
                 format!("Disk buffer {} · behind {}", format(buffered), format(seconds)),
             _ => format!("Disk buffer {} · LIVE", format(buffered)),
         })
+    }
+
+    fn stop_recording_playback(&mut self) {
+        if let Some(stop) = self.recording_reader_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        self.recording_reader_task.take();
+        self.recording_reader_paused.store(false, Ordering::Release);
+        if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
+            *cursor = None;
+        }
+        if self.recording_playback_active {
+            if let Some(player) = &mut self.player { let _ = player.stop(); }
+            self.recording_playback_active = false;
+            self.recording_playback_filename = None;
+            self.playback_active = false;
+            self.playback_paused = false;
+            self.video_frame = None;
+            self.last_video_frame_at = None;
+        }
+    }
+
+    fn seek_recording(&mut self, seconds: i64) {
+        if !self.recording_playback_active { return; }
+        self.recording_reader_paused.store(true, Ordering::Release);
+        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
+            let cursor = slot.as_mut()?;
+            Some(cursor.seek_seconds(seconds).map(|offset| {
+                let behind = cursor.behind_live_seconds().unwrap_or(0);
+                (offset, behind)
+            }))
+        });
+        match result {
+            Some(Ok((offset, behind))) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not seek recording playback: {error}");
+                        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                        return;
+                    }
+                }
+                self.status = format!("Recording seek complete · position {} · {} seconds behind file end.",
+                    format_storage_size(offset), behind);
+            }
+            Some(Err(error)) => self.status = format!("Recording seek failed: {error}"),
+            None => self.status = "Recording playback cursor is unavailable.".into(),
+        }
+        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+    }
+
+    fn recording_go_live(&mut self) {
+        if !self.recording_playback_active { return; }
+        self.recording_reader_paused.store(true, Ordering::Release);
+        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
+            slot.as_mut().map(|cursor| cursor.go_live().map(|offset| (offset, cursor.recorded_bytes().unwrap_or(offset))))
+        });
+        match result {
+            Some(Ok((offset, length))) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not jump to the recording's live edge: {error}");
+                        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                        return;
+                    }
+                }
+                self.status = format!("Moved to the latest recorded data · {} of {}.", format_storage_size(offset), format_storage_size(length));
+            }
+            Some(Err(error)) => self.status = format!("Could not jump to the recording's live edge: {error}"),
+            None => self.status = "Recording playback cursor is unavailable.".into(),
+        }
+        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
