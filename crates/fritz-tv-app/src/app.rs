@@ -1089,7 +1089,11 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback pause failed: {error}");
                         self.playback_paused = !self.playback_paused;
                     } else {
-                        self.status = if self.playback_paused { "Playback paused (live stream; no rewind buffer yet).".into() } else { "Live playback resumed.".into() };
+                        self.status = if self.playback_paused {
+                            "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                        } else {
+                            "Timeshift playback resumed.".into()
+                        };
                     }
                 }
             }
@@ -5090,7 +5094,7 @@ async fn run_satip_stream(
     }
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!(
-            "RTP socket receive buffer: {} KiB actual (8 MiB requested by the app).",
+            "RTP socket receive buffer: {} KiB actual (32 MiB requested by the app).",
             lease.session().rtp_receive_buffer_bytes / 1024
         ));
         entries.push(format!("Accepting RTP only from {expected_rtp} and RTCP only from {expected_rtcp}; other session packets will be discarded."));
