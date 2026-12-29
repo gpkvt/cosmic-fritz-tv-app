@@ -878,11 +878,11 @@ impl cosmic::Application for TvApp {
                 self.active_tuner_tab = index;
                 if index == 0 {
                     self.selected_channel = self.primary_selected_channel;
-                    self.video_frame = self.player.as_ref().and_then(Player::latest_frame);
+                    self.video_frame = if self.primary_selected_channel.is_some() { self.player.as_ref().and_then(Player::latest_frame) } else { None };
                     self.playback_active = self.primary_selected_channel.is_some();
                 } else if let Some(tab) = self.tuner_tabs.get(index - 1) {
                     self.selected_channel = tab.selected_channel;
-                    self.video_frame = tab.player.latest_frame();
+                    self.video_frame = if tab.selected_channel.is_some() { tab.player.latest_frame() } else { None };
                     self.playback_active = tab.selected_channel.is_some();
                 }
                 self.last_video_frame_at = self.video_frame.as_ref().map(|_| Instant::now());
@@ -1828,10 +1828,16 @@ impl cosmic::Application for TvApp {
                     }
                     self.selected_channel = None; self.selected_channel_page = None;
                     self.playback_active = false; self.video_frame = None;
+                    if self.pip_tuner_tab == Some(self.active_tuner_tab) {
+                        self.pip_tuner_tab = None; self.pip_channel = None; self.pip_frame = None; self.pip_mode = false;
+                    }
                     self.status = format!("Tuner {} stopped and released.", self.active_tuner_tab + 1);
                     return Task::none();
                 }
                 self.primary_selected_channel = None;
+                if self.pip_tuner_tab == Some(0) {
+                    self.pip_tuner_tab = None; self.pip_channel = None; self.pip_frame = None; self.pip_mode = false;
+                }
                 self.signal_bad_since = None;
                 self.signal_good_since = None;
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
