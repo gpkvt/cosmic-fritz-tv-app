@@ -373,6 +373,26 @@ impl cosmic::Application for TvApp {
                 .push(video)
                 .width(Length::Fill)
                 .height(Length::Fill);
+            if self.playback_active
+                && self.selected_channel_page == Some(Page::Tv)
+                && (self.video_frame.is_none()
+                    || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+            {
+                let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+                let mut indicator = widget::column::with_capacity(2).spacing(8)
+                    .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+                if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
+                    indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
+                        .width(Length::Fixed(180.0)).height(Length::Fixed(102.0)));
+                } else if let Some(channel) = channel {
+                    indicator = indicator.push(widget::text::title2(&channel.name));
+                }
+                let overlay: Element<'_, Message> = widget::container(indicator)
+                    .width(Length::Fill).height(Length::Fill)
+                    .center_x(Length::Fill).center_y(Length::Fill)
+                    .into();
+                fullscreen = fullscreen.push(overlay);
+            }
             if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
@@ -2260,6 +2280,26 @@ impl TvApp {
             .push(preview_content)
             .width(Length::Fill)
             .height(Length::Fill);
+        if self.playback_active
+            && self.selected_channel_page == Some(Page::Tv)
+            && (self.video_frame.is_none()
+                || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+        {
+            let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+            let mut indicator = widget::column::with_capacity(2).spacing(8)
+                .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+            if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
+                indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
+                    .width(Length::Fixed(150.0)).height(Length::Fixed(84.0)));
+            } else if let Some(channel) = channel {
+                indicator = indicator.push(widget::text::title2(&channel.name));
+            }
+            let overlay: Element<'_, Message> = widget::container(indicator)
+                .width(Length::Fill).height(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Fill)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
         if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
             let percent = (self.volume * 100.0).round() as u32;
             let filled = ((percent as usize * 16) / 100).min(16);
