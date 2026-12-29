@@ -1059,7 +1059,11 @@ fn configure_video_sink(
                             .to_ascii_lowercase();
                         let matrix = if colorimetry.contains("bt2020") {
                             VideoColorMatrix::Bt2020
-                        } else if colorimetry.contains("bt709") || (width >= 1280 || height >= 720) {
+                        } else if colorimetry.contains("bt601") || colorimetry.contains("smpte170m") {
+                            VideoColorMatrix::Bt601
+                        } else if colorimetry.contains("bt709") {
+                            VideoColorMatrix::Bt709
+                        } else if width >= 1280 || height >= 720 {
                             VideoColorMatrix::Bt709
                         } else {
                             VideoColorMatrix::Bt601
