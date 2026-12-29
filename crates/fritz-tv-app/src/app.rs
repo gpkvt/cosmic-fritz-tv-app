@@ -3709,7 +3709,7 @@ impl TvApp {
         content = content
             .push(widget::text::title3("Upcoming recording windows"))
             .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
-            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
+            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 15-minute pre-roll plus a 30-minute post-roll.")));
         if count == 0 {
             content = content.push(widget::text::body(
                 "No matching future EPG occurrences are currently available. Saved rules remain available for future guide updates."
