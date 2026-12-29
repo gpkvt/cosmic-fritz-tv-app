@@ -133,6 +133,7 @@ enum TsInputMode {
     MpegTs,
 }
 
+#[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
     mode: TsInputMode,
