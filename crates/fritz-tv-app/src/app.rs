@@ -1,7 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
+use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
@@ -5095,6 +5095,7 @@ async fn run_satip_stream(
     }
     let mut received_packets = 0u64;
     let mut timeshift_sequence = 0u64;
+    let mut rtp_reorder = RtpReorderBuffer::new(64);
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
     let mut last_rate_update = Instant::now();
@@ -5286,14 +5287,25 @@ async fn run_satip_stream(
                 // queue overflow invalidates the old timeshift window on the
                 // next accepted sequence rather than corrupting playback.
                 if let Some(writer) = &timeshift_writer {
-                    let sequence = timeshift_sequence;
-                    timeshift_sequence = timeshift_sequence.wrapping_add(1);
-                    match writer.try_append(sequence, transport_stream) {
-                        Ok(true) => {}
-                        Ok(false) => {}
-                        Err(error) => {
-                            if let Ok(mut entries) = satip_log.lock() {
-                                entries.push(format!("Timeshift capture unavailable: {error}"));
+                    // Store the MPEG-TS payloads in RTP sequence order rather
+                    // than UDP arrival order. A bounded gap forces the writer
+                    // to invalidate the previous window before later packets.
+                    let reordered = rtp_reorder.push(packet.sequence_number, transport_stream);
+                    if reordered.discontinuity {
+                        timeshift_sequence = timeshift_sequence.wrapping_add(1);
+                        if let Ok(mut entries) = satip_log.lock() {
+                            entries.push("Timeshift capture detected an RTP sequence gap; the old rewind window will be reset.".into());
+                        }
+                    }
+                    for payload in reordered.payloads {
+                        let sequence = timeshift_sequence;
+                        timeshift_sequence = timeshift_sequence.wrapping_add(1);
+                        match writer.try_append(sequence, &payload) {
+                            Ok(true) | Ok(false) => {}
+                            Err(error) => {
+                                if let Ok(mut entries) = satip_log.lock() {
+                                    entries.push(format!("Timeshift capture unavailable: {error}"));
+                                }
                             }
                         }
                     }
