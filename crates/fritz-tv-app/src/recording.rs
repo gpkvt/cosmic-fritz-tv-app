@@ -47,10 +47,20 @@ pub fn list_recordings() -> Vec<(String, u64)> {
 }
 
 fn safe_name(value: &str) -> String {
-    let name = value.chars().map(|ch| {
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') { ch } else { '_' }
-    }).collect::<String>();
-    let name = name.trim_matches(|ch| matches!(ch, '.' | '_' | '-'));
+    let mut name = String::new();
+    let mut previous_space = false;
+    for ch in value.chars() {
+        let allowed = ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | ' ');
+        let normalized = if allowed { ch } else { '_' };
+        if normalized.is_whitespace() {
+            if !previous_space { name.push(' '); }
+            previous_space = true;
+        } else {
+            name.push(normalized);
+            previous_space = false;
+        }
+    }
+    let name = name.trim_matches(|ch| matches!(ch, '.' | '_' | '-' | ' '));
     if name.is_empty() { "Recording".into() } else { name.chars().take(100).collect() }
 }
 
