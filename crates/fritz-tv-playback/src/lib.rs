@@ -125,6 +125,8 @@ pub struct Player {
     ts_appsrc: Option<gst_app::AppSrc>,
     ts_jitterbuffer: Option<gst::Element>,
     ts_input_selector: Option<gst::Element>,
+    ts_live_selector_pad: Option<gst::Pad>,
+    ts_timeshift_selector_pad: Option<gst::Pad>,
     ts_prebuffer_queue: Option<gst::Element>,
     ts_video_queue: Option<gst::Element>,
     ts_audio_queue: Option<gst::Element>,
@@ -223,6 +225,8 @@ impl Player {
             ts_appsrc: None,
             ts_jitterbuffer: None,
             ts_input_selector: None,
+            ts_live_selector_pad: None,
+            ts_timeshift_selector_pad: None,
             ts_prebuffer_queue: None,
             ts_video_queue: None,
             ts_audio_queue: None,
@@ -240,6 +244,8 @@ impl Player {
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_input_selector = None;
+        self.ts_live_selector_pad = None;
+        self.ts_timeshift_selector_pad = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
@@ -463,6 +469,8 @@ impl Player {
         video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
             .field("format", "RGBA").build());
 
+        let mut live_selector_pad: Option<gst::Pad> = None;
+        let mut timeshift_selector_pad: Option<gst::Pad> = None;
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add(&appsrc)?;
@@ -495,6 +503,8 @@ impl Player {
                 .ok_or_else(|| PlaybackError::Pipeline("timeshift appsrc has no source pad".into()))?
                 .link(&timeshift_pad)?;
             selector.set_property("active-pad", &live_pad);
+            live_selector_pad = Some(live_pad);
+            timeshift_selector_pad = Some(timeshift_pad);
             selector.link(&prebuffer_queue)?;
         } else if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
             appsrc.link(jitter)?;
@@ -637,6 +647,8 @@ impl Player {
         self.ts_appsrc = Some(appsrc.clone());
         self.ts_jitterbuffer = rtp_jitterbuffer;
         self.ts_input_selector = input_selector;
+        self.ts_live_selector_pad = live_selector_pad;
+        self.ts_timeshift_selector_pad = timeshift_selector_pad;
         self.ts_prebuffer_queue = Some(prebuffer_queue);
         self.ts_video_queue = Some(video_queue);
         self.ts_audio_queue = Some(audio_queue);
@@ -657,11 +669,11 @@ impl Player {
     pub fn set_timeshift_source(&self, enabled: bool) -> Result<(), PlaybackError> {
         let selector = self.ts_input_selector.as_ref()
             .ok_or_else(|| PlaybackError::Stream("timeshift source is unavailable on this pipeline".into()))?;
-        let pads = selector.sink_pads();
-        let selected = pads.into_iter().find(|pad| {
-            let name = pad.name();
-            if enabled { name.ends_with("_1") } else { name.ends_with("_0") }
-        }).ok_or_else(|| PlaybackError::Pipeline("input-selector source pad is missing".into()))?;
+        let selected = if enabled {
+            self.ts_timeshift_selector_pad.as_ref()
+        } else {
+            self.ts_live_selector_pad.as_ref()
+        }.ok_or_else(|| PlaybackError::Pipeline("input-selector source pad is missing".into()))?;
         selector.set_property("active-pad", &selected);
         // Do not cycle the pipeline through READY here: the UDP receiver must
         // continue publishing RTP throughout a timeshift source transition.
