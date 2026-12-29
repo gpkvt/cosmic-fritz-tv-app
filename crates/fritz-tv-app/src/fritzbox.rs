@@ -134,7 +134,7 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
     let mut combined = Playlist::default();
     let mut successes = Vec::new();
     let mut failures = Vec::new();
-    for name in ["tvhd.m3u", "tvsd.m3u", "radio.m3u"] {
+    for name in ["tvhd.m3u", "tvsd.m3u"] {
         let url = format!("{base}/dvb/m3u/{name}");
         let mut request = client.get(&url);
         if let Some(sid) = sid.as_deref() { request = request.query(&[("sid", sid)]); }
@@ -190,23 +190,16 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         let base_url = Url::parse(&url).map_err(|error| error.to_string())?;
         match Playlist::parse_with_base(&body, Some(&base_url)) {
             Ok(mut playlist) => {
-                let kind = if name == "radio.m3u" {
-                    fritz_tv_core::ChannelKind::Radio
-                } else {
-                    fritz_tv_core::ChannelKind::Tv
-                };
                 for channel in &mut playlist.channels {
-                    channel.kind = kind;
                     let quality = match name {
                         "tvhd.m3u" => {
                             channel.attributes.insert("cosmic-fritz-tv-quality".into(), "hd".into());
                             "hd"
                         }
-                        "tvsd.m3u" => {
+                        _ => {
                             channel.attributes.insert("cosmic-fritz-tv-quality".into(), "sd".into());
                             "sd"
                         }
-                        _ => "radio",
                     };
                     // FRITZ!Box's own DVB-C UI and FRITZ!App TV use AVM-hosted
                     // station artwork. The playlist endpoints omit tvg-logo,
@@ -214,11 +207,7 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                     // station name unless an explicit logo was supplied.
                     if channel.logo.is_none() {
                         if let Some(filename) = avm_logo_filename(&channel.name) {
-                            let path = match quality {
-                                "hd" => format!("hd/{filename}"),
-                                "radio" => format!("radio/{filename}"),
-                                _ => filename,
-                            };
+                            let path = if quality == "hd" { format!("hd/{filename}") } else { filename };
                             if let Ok(logo) = Url::parse(&format!("https://download.avm.de/tv/logos/{path}")) {
                                 channel.logo = Some(logo);
                             }
@@ -271,7 +260,7 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         ("hse24", "hse24"), ("channel21", "channel21"),
         ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
         ("sonnenklartv", "sonnenklar"), ("welt", "n24"), ("n24doku", "n24"),
-        ("radiobremen", "radio_bremen"), ("rtl", "rtl"), ("sat1", "sat1"),
+        ("rtl", "rtl"), ("sat1", "sat1"),
         ("kabel1", "kabel1"), ("kabel1doku", "kabel1_doku"), ("kabeleinsdoku", "kabel1_doku"),
         ("ntv", "ntv"), ("cnn", "cnn"), ("bloomberg", "bloomberg"),
         ("ardalpha", "ard_alpha"), ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
@@ -309,8 +298,7 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         });
     if canonical.is_empty() { return None; }
     let filename = if is_hd { format!("{canonical}_hd.png") } else { format!("{canonical}.png") };
-    let path = if quality == "radio" { format!("radio/{filename}") }
-        else if is_hd { format!("hd/{filename}") } else { filename };
+    let path = if is_hd { format!("hd/{filename}") } else { filename };
     Url::parse(&format!("https://download.avm.de/tv/logos/{path}")).ok()
 }
 
@@ -335,10 +323,10 @@ pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
         filename.push_str("hd");
     }
     filename.push_str(".png");
-    let path = match quality {
-        "radio" => format!("/tvapp/logos/radio/{filename}"),
-        "hd" => format!("/tvapp/logos/hd/{filename}"),
-        _ => format!("/tvapp/logos/{filename}"),
+    let path = if quality == "hd" {
+        format!("/tvapp/logos/hd/{filename}")
+    } else {
+        format!("/tvapp/logos/{filename}")
     };
     Url::parse(&format!("http://tv.avm.de{path}")).ok()
 }
@@ -480,7 +468,6 @@ mod tests {
     #[test]
     fn resolves_additional_german_and_international_channel_aliases() {
         let cases = [
-            ("Radio Bremen", "/tv/logos/radio/radio_bremen.png"),
             ("RTL", "/tv/logos/rtl.png"),
             ("SAT.1", "/tv/logos/sat1.png"),
             ("Kabel 1", "/tv/logos/kabel1.png"),
@@ -495,7 +482,7 @@ mod tests {
             ("EWTN TV", "/tv/logos/ewtn.png"),
         ];
         for (name, expected) in cases {
-            assert_eq!(avm_logo_url(name, if name == "Radio Bremen" { "radio" } else { "sd" }).unwrap().path(), expected, "{name}");
+            assert_eq!(avm_logo_url(name, "sd").unwrap().path(), expected, "{name}");
         }
     }
 
