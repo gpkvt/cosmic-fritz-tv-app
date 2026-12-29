@@ -3004,10 +3004,16 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
+    let video_percent = if stats.video_queue_capacity_ns > 0 {
+        (stats.video_queue_ns.saturating_mul(100) / stats.video_queue_capacity_ns).min(100)
+    } else { 0 };
     let audio_ms = stats.audio_queue_ns / 1_000_000;
     let audio_capacity_ms = stats.audio_queue_capacity_ns / 1_000_000;
+    let audio_percent = if stats.audio_queue_capacity_ns > 0 {
+        (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
+    } else { 0 };
     format!(
-        "Buffer: In {input_percent}% ({input_kb}/{input_capacity_kb} KB) · V {video_ms}/{video_capacity_ms} ms · A {audio_ms}/{audio_capacity_ms} ms"
+        "Buffer: Input {input_percent}% ({input_kb}/{input_capacity_kb} KB) · Video {video_percent}% ({video_ms}/{video_capacity_ms} ms) · Audio {audio_percent}% ({audio_ms}/{audio_capacity_ms} ms)"
     )
 }
 
@@ -3027,18 +3033,26 @@ fn status_row<'a>(
     frame_detail: &'a str,
 ) -> Element<'a, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-    let mut row = widget::row::with_capacity(7);
+    let mut primary = widget::row::with_capacity(4);
     if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
-        row = row.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
+        primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
-    row.push(widget::text::caption(status).width(Length::Fill))
+    primary = primary
+        .push(widget::text::caption(status).width(Length::Fill))
         .push(widget::text::caption(format!("State: {buffer_state}")))
-        .push(widget::text::caption(buffer_detail))
         .push(widget::text::caption(format!("Bitrate: {bitrate}")))
-        .push(widget::text::caption(frame_detail))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
-        .align_y(Alignment::Center)
+        .align_y(Alignment::Center);
+    let diagnostics = widget::row::with_capacity(2)
+        .push(widget::text::caption(buffer_detail))
+        .push(widget::text::caption(frame_detail))
+        .spacing(16)
+        .align_y(Alignment::Center);
+    widget::column::with_capacity(2)
+        .push(primary)
+        .push(diagnostics)
+        .spacing(4)
         .into()
 }
 
