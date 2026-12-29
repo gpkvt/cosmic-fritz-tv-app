@@ -197,10 +197,32 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                 };
                 for channel in &mut playlist.channels {
                     channel.kind = kind;
-                    match name {
-                        "tvhd.m3u" => { channel.attributes.insert("cosmic-fritz-tv-quality".into(), "hd".into()); }
-                        "tvsd.m3u" => { channel.attributes.insert("cosmic-fritz-tv-quality".into(), "sd".into()); }
-                        _ => {}
+                    let quality = match name {
+                        "tvhd.m3u" => {
+                            channel.attributes.insert("cosmic-fritz-tv-quality".into(), "hd".into());
+                            "hd"
+                        }
+                        "tvsd.m3u" => {
+                            channel.attributes.insert("cosmic-fritz-tv-quality".into(), "sd".into());
+                            "sd"
+                        }
+                        _ => "radio",
+                    };
+                    // FRITZ!Box's own DVB-C UI and FRITZ!App TV use AVM-hosted
+                    // station artwork. The playlist endpoints omit tvg-logo,
+                    // so construct AVM's conventional logo path from the
+                    // station name unless an explicit logo was supplied.
+                    if channel.logo.is_none() {
+                        if let Some(filename) = avm_logo_filename(&channel.name) {
+                            let path = match quality {
+                                "hd" => format!("hd/{filename}"),
+                                "radio" => format!("radio/{filename}"),
+                                _ => filename,
+                            };
+                            if let Ok(logo) = Url::parse(&format!("https://download.avm.de/tv/logos/{path}")) {
+                                channel.logo = Some(logo);
+                            }
+                        }
                     }
                 }
                 successes.push(format!("{name} ({} channels)", playlist.channels.len()));
@@ -216,6 +238,32 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         return Err(format!("No channel lists could be imported. {}", failures.join("; ")));
     }
     Ok(combined)
+}
+
+
+/// Build the conventional AVM DVB-C logo filename from a station name.
+/// Examples from AVM logo collections use names such as das_erste_hd.png
+/// and wdr_koeln_hd.png.
+fn avm_logo_filename(name: &str) -> Option<String> {
+    let normalized = name.to_ascii_lowercase()
+        .replace('&', "and")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else if ch.is_whitespace() || ch == '-' || ch == '.' || ch == '/' || ch == '(' || ch == ')' { '_' } else { '\\0' })
+        .filter(|ch| *ch != '\\0')
+        .collect::<String>();
+    let mut filename = String::new();
+    let mut previous_underscore = false;
+    for ch in normalized.chars() {
+        if ch == '_' {
+            if !previous_underscore && !filename.is_empty() { filename.push(ch); }
+            previous_underscore = true;
+        } else {
+            filename.push(ch);
+            previous_underscore = false;
+        }
+    }
+    let filename = filename.trim_matches('_');
+    (!filename.is_empty()).then(|| format!("{filename}.png"))
 }
 
 async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
