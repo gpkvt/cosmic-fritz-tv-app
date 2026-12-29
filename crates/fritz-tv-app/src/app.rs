@@ -2538,7 +2538,7 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(1);
+        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(8);
         list = list.push(widget::row::with_capacity(2)
             .push(widget::text::title3("Choose channel"))
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
@@ -2563,6 +2563,7 @@ impl TvApp {
                         widget::container(widget::image(handle)
                              .width(Length::Fixed(96.0)).height(Length::Fixed(108.0)))
                             .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
+                            .padding(8)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2573,6 +2574,7 @@ impl TvApp {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
                             .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
+                            .padding(8)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2596,7 +2598,8 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(18.0)))
+                        .width(Length::Fixed(28.0)))
+                    .spacing(8)
                     .align_y(Alignment::Center);
                 let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Tv && source != index);
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
@@ -2604,7 +2607,7 @@ impl TvApp {
                     widget::row::with_capacity(2)
                         .push(selected)
                         .push(actions)
-                        .spacing(3)
+                        .spacing(8)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
@@ -3125,7 +3128,8 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(station.url.clone()))
-                        .width(Length::Fixed(18.0)))
+                        .width(Length::Fixed(28.0)))
+                    .spacing(8)
                     .align_y(Alignment::Center);
                 let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Radio && source != index);
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
@@ -3133,7 +3137,7 @@ impl TvApp {
                     widget::row::with_capacity(2)
                         .push(selected)
                         .push(actions)
-                        .spacing(3)
+                        .spacing(8)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
