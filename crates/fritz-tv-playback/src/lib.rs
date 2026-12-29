@@ -897,13 +897,23 @@ fn configure_video_sink(
                 if stride < row_bytes { return Err(gst::FlowError::Error); }
                 let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let plane = mapped.as_slice();
-                let mut pixels = Vec::with_capacity(row_bytes * height as usize);
-                for row in 0..height as usize {
-                    let start = offset + row * stride;
-                    let end = start + row_bytes;
+                let pixel_bytes = row_bytes * height as usize;
+                let pixels = if stride == row_bytes {
+                    let end = offset + pixel_bytes;
                     if end > plane.len() { return Err(gst::FlowError::Error); }
-                    pixels.extend_from_slice(&plane[start..end]);
-                }
+                    // The common tightly packed RGBA case needs one allocation
+                    // and one contiguous copy rather than a copy per scanline.
+                    plane[offset..end].to_vec()
+                } else {
+                    let mut pixels = Vec::with_capacity(pixel_bytes);
+                    for row in 0..height as usize {
+                        let start = offset + row * stride;
+                        let end = start + row_bytes;
+                        if end > plane.len() { return Err(gst::FlowError::Error); }
+                        pixels.extend_from_slice(&plane[start..end]);
+                    }
+                    pixels
+                };
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
                 let pixel_aspect = info.par();
                 if let Ok(mut latest) = frame_target.lock() {
