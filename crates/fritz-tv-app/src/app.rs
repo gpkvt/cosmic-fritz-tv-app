@@ -524,6 +524,9 @@ impl cosmic::Application for TvApp {
                     .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
                     .push(widget::button::text("+").on_press(Message::VolumeUp))
                     .spacing(8);
+                    let left = if self.teletext_enabled && !self.teletext_visible {
+                        left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
+                    } else { left };
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
@@ -542,11 +545,13 @@ impl cosmic::Application for TvApp {
                     .push(right)
                     .spacing(8)
                     .align_y(Alignment::Center);
-                let playbar = widget::column::with_capacity(2)
+                let mut playbar = widget::column::with_capacity(3)
                     .push(programme_bar)
-                    .push(controls)
-                    .padding([10, 14])
-                    .spacing(8);
+                    .push(controls);
+                if self.teletext_enabled && self.teletext_visible {
+                    playbar = playbar.push(self.teletext_navigation_controls());
+                }
+                let playbar = playbar.padding([10, 14]).spacing(8);
                 let overlay: Element<'_, Message> = widget::container(playbar)
                     .width(Length::Fill)
                     .into();
@@ -688,6 +693,9 @@ impl cosmic::Application for TvApp {
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
                 .push(widget::button::text("+").on_press(Message::VolumeUp))
                 .spacing(8);
+                let left = if self.teletext_enabled && !self.teletext_visible {
+                    left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
+                } else { left };
             let mut right = widget::row::with_capacity(3)
                 .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
                     .on_press(Message::ToggleProgrammeInfo));
@@ -725,11 +733,13 @@ impl cosmic::Application for TvApp {
                 .push(widget::container(programme_bar).width(Length::Fill))
                 .spacing(12)
                 .align_y(Alignment::Center);
-            let playbar = widget::column::with_capacity(2)
+            let mut playbar = widget::column::with_capacity(3)
                 .push(programme_section)
-                .push(controls)
-                .padding([8, 12])
-                .spacing(8);
+                .push(controls);
+            if self.teletext_enabled && self.teletext_visible {
+                playbar = playbar.push(self.teletext_navigation_controls());
+            }
+            let playbar = playbar.padding([8, 12]).spacing(8);
             Some(widget::container(playbar).width(Length::Fill).into())
         } else { None };
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
@@ -2623,6 +2633,29 @@ impl TvApp {
             .into()
     }
 
+    fn teletext_navigation_controls(&self) -> Element<'_, Message> {
+        widget::row::with_capacity(12)
+            .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
+            .push(widget::button::text("Subtitles 888").on_press(Message::SetTeletextPage(888)))
+            .push(widget::button::text("100").on_press(Message::TeletextHome))
+            .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
+            .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
+            .push(widget::text_input("Page", &self.teletext_page)
+                .on_input(Message::TeletextPageChanged).width(Length::Fixed(76.0)))
+            .push(widget::button::text("Go").on_press(
+                self.teletext_page.trim().parse::<u16>().ok()
+                    .filter(|page| (100..=899).contains(page))
+                    .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
+            .push(widget::text_input("Subpage", &self.teletext_subpage)
+                .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(96.0)))
+            .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
+            .push(widget::button::text("Sub −").on_press(Message::TeletextPreviousSubpage))
+            .push(widget::button::text("Sub +").on_press(Message::TeletextNextSubpage))
+            .push(widget::button::text("All").on_press(Message::TeletextAllSubpages))
+            .spacing(6)
+            .into()
+    }
+
     fn tv_page_heading(&self) -> Element<'_, Message> {
         // Channel identity is already shown by the logo in the playbar.
         widget::container(cosmic::iced::widget::Space::new())
@@ -2867,38 +2900,10 @@ impl TvApp {
             .center_y(Length::Fill)
             .into();
 
-        let teletext_controls: Element<'_, Message> = if self.teletext_visible {
-            widget::row::with_capacity(13)
-                .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
-                .push(widget::button::text("VT subtitles (888)").on_press(Message::SetTeletextPage(888)))
-                .push(widget::button::text("100").on_press(Message::TeletextHome))
-                .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
-                .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
-                .push(widget::text_input("Page 100–899", &self.teletext_page)
-                    .on_input(Message::TeletextPageChanged).width(Length::Fixed(100.0)))
-                .push(widget::button::text("Go").on_press(
-                    self.teletext_page.trim().parse::<u16>().ok()
-                        .filter(|page| (100..=899).contains(page))
-                        .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
-                .push(widget::text_input("Subpage 0000–9999", &self.teletext_subpage)
-                    .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(130.0)))
-                .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
-                .push(widget::button::text("Subpage −").on_press(Message::TeletextPreviousSubpage))
-                .push(widget::button::text("Subpage +").on_press(Message::TeletextNextSubpage))
-                .push(widget::button::text("All").on_press(Message::TeletextAllSubpages))
-                .spacing(6)
-                .into()
-        } else {
-            widget::button::text("Teletext").on_press(Message::ToggleTeletext).into()
-        };
-
         // The channel browser is a full-height left rail. All TV workspace
         // controls and the live picture occupy the flexible area to its right.
-        let mut right = widget::column::with_capacity(9)
+        let mut right = widget::column::with_capacity(8)
             .push(toolbar);
-        if self.teletext_enabled {
-            right = right.push(teletext_controls);
-        }
         right = right.push(self.tv_page_heading());
         // Let the video occupy the flexible middle area; playback controls
         // and diagnostics remain anchored beneath it at the bottom.
