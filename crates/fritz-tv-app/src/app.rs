@@ -595,7 +595,15 @@ impl cosmic::Application for TvApp {
             .push(widget::container(page_tabs).width(Length::Fill))
             .spacing(10)
             .align_y(Alignment::Center);
-        let toolbar: Element<'_, Message> = toolbar.into();
+        // Keep navigation at the tab controls' natural height; never let
+        // the full-height workspace stretch the strip vertically.
+        let toolbar: Element<'_, Message> = widget::container(
+            toolbar.height(Length::Fixed(36.0)).align_y(Alignment::Center)
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(36.0))
+        .align_y(Alignment::Start)
+        .into();
         let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
@@ -805,11 +813,15 @@ impl cosmic::Application for TvApp {
                 .into()
         };
         let content: Element<'_, Message> = widget::container(content)
-            .width(Length::Fill).height(Length::Fill).into();
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Start)
+            .into();
         widget::container(content)
             .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
+            .align_y(Alignment::Start)
             .into()
     }
 
