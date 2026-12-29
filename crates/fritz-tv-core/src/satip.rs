@@ -506,6 +506,11 @@ impl TunerPool {
         })
     }
 
+    /// Number of independently tunable frontends discovered from SAT>IP SDP.
+    pub fn capacity(&self) -> usize {
+        self.permits.available_permits() + self.available_ports.lock().map(|ports| ports.len()).unwrap_or(0)
+    }
+
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
