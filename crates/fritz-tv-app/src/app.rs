@@ -2187,9 +2187,17 @@ impl cosmic::Application for TvApp {
                     // arrived recently. Doing so resets demux/decoder acquisition and
                     // can create the repeating ~60-second reconnect cycle seen with
                     // FRITZ!Box sessions.
-                    let last_rtp_age = self.satip_rtp_activity.lock().ok()
-                        .and_then(|activity| *activity)
-                        .map(|at| at.elapsed());
+                    // Every tuner tab owns its own RTP activity clock. Reading
+                    // the primary tuner's clock while a secondary tab is active
+                    // makes a healthy secondary stream look stalled and causes
+                    // repeated reconnects (or leaves it permanently buffering).
+                    let last_rtp_activity = if self.active_tuner_tab == 0 {
+                        self.satip_rtp_activity.lock().ok().and_then(|activity| *activity)
+                    } else {
+                        self.tuner_tabs.get(self.active_tuner_tab - 1)
+                            .and_then(|tab| tab.activity.lock().ok().and_then(|activity| *activity))
+                    };
+                    let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
@@ -2203,7 +2211,11 @@ impl cosmic::Application for TvApp {
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
                     self.status = "SAT>IP stream stopped; reconnecting automatically…".into();
-                    self.log_entries.push(format!("{}  SAT>IP receiver stopped or transport stalled; reconnecting channel.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                    self.log_entries.push(format!(
+                        "{}  Tuner {}: decoded video is stale and its own RTP transport has been silent; reconnecting channel.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        self.active_tuner_tab + 1
+                    ));
                     let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
                     // afterwards so a failed reconnect cannot trigger a tight loop.
