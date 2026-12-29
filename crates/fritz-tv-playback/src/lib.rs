@@ -231,12 +231,12 @@ impl Player {
         // and tsdemux. During a channel change the new service may need to deliver
         // PAT/PMT, codec headers and an H.264 IDR before the decoder can output a
         // frame. Dropping this queue's oldest buffers during that acquisition can
-        // repeatedly discard the very data needed to start decoding. Five seconds
+        // repeatedly discard the very data needed to start decoding. The byte limit is 2 MiB; five seconds
         // is only a maximum backlog: when playback is healthy the queue drains
         // immediately and adds no fixed five-second delay.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
         prebuffer_queue.set_property("max-size-time", 5_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 16 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-bytes", 2 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
