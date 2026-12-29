@@ -119,7 +119,13 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
 pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
     let address = validate_manual_address(address)?;
     let base = format!("http://{address}");
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build()
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(12))
+        .tcp_keepalive(Duration::from_secs(20))
+        .pool_idle_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
         .map_err(|error| error.to_string())?;
     let sid = if !username.trim().is_empty() || !password.is_empty() {
         Some(login(&client, &base, username.trim(), password).await?)
@@ -132,13 +138,51 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         let url = format!("{base}/dvb/m3u/{name}");
         let mut request = client.get(&url);
         if let Some(sid) = sid.as_deref() { request = request.query(&[("sid", sid)]); }
-        let response = request.send().await.map_err(|error| format!("Could not reach FRITZ!Box playlist {name}: {error}"))?;
+        // Retry only transient transport/server failures. A 4xx response is
+        // an endpoint/authentication issue and should not be hidden by retries.
+        let mut response_result = None;
+        let mut last_error = String::new();
+        for attempt in 0..3 {
+            match request.try_clone().ok_or_else(|| "FRITZ!Box request could not be cloned".to_owned())
+                .and_then(|retry| Ok(retry)) {
+                Ok(retry) => match retry.send().await {
+                    Ok(response) if response.status().is_server_error() && attempt < 2 => {
+                        last_error = format!("HTTP {}", response.status());
+                        sleep(Duration::from_millis(250 * (attempt + 1))).await;
+                    }
+                    Ok(response) => { response_result = Some(Ok(response)); break; }
+                    Err(error) if attempt < 2 => {
+                        last_error = error.to_string();
+                        sleep(Duration::from_millis(250 * (attempt + 1))).await;
+                    }
+                    Err(error) => { response_result = Some(Err(error.to_string())); break; }
+                },
+                Err(error) => { response_result = Some(Err(error)); break; }
+            }
+        }
+        let response = match response_result {
+            Some(Ok(response)) => response,
+            Some(Err(error)) => {
+                failures.push(format!("{name}: connection failed after retries: {error}"));
+                continue;
+            }
+            None => {
+                failures.push(format!("{name}: server kept returning errors after retries: {last_error}"));
+                continue;
+            }
+        };
         let status = response.status();
         if !status.is_success() {
             failures.push(format!("{name}: HTTP {status}"));
             continue;
         }
-        let body = response.text().await.map_err(|error| format!("Could not read {name}: {error}"))?;
+        let body = match response.text().await {
+            Ok(body) => body,
+            Err(error) => {
+                failures.push(format!("{name}: response body read failed: {error}"));
+                continue;
+            }
+        };
         if !body.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
             failures.push(format!("{name}: response was not an M3U playlist"));
             continue;
