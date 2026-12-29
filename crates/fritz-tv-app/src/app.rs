@@ -2730,6 +2730,32 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
                 candidates.push(public);
             }
         }
+
+        // AVM's public archive contains broadcaster-level logos for regional
+        // variants (for example wdr_hd.png, ndr_hd.png and swr_hd.png), not
+        // every regional channel-name permutation. Keep the specific legacy
+        // FRITZ!Box URL first, then fall back to the broadcaster logo.
+        let broadcaster = ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
+            .into_iter()
+            .find(|brand| stem == *brand || stem.starts_with(&format!("{brand}_")));
+        if let Some(brand) = broadcaster {
+            let suffix = if is_hd { "_hd.png" } else { ".png" };
+            let brand_filename = format!("{brand}{suffix}");
+            if brand_filename != filename {
+                if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{brand_filename}")) {
+                    candidates.push(public);
+                }
+            }
+            // Some regional SD labels only have a broadcaster HD asset in
+            // AVM's archive (and vice versa); try the base logo as a final
+            // fallback without changing the channel's stream quality.
+            let alternate = if is_hd { format!("{brand}.png") } else { format!("{brand}_hd.png") };
+            if alternate != filename {
+                if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate}")) {
+                    candidates.push(public);
+                }
+            }
+        }
     }
 
     let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
