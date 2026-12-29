@@ -2570,7 +2570,7 @@ impl TvApp {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
                              .width(Length::Shrink).height(Length::Fixed(128.0)))
-                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                            .width(Length::Shrink).height(Length::Fixed(148.0))
                             .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -3146,7 +3146,6 @@ impl TvApp {
                     .spacing(8)
                     .align_y(Alignment::Center);
                 let is_drop_target = self.drag_target == Some((Page::Radio, index)) && self.drag_source.is_some();
-                let is_drag_source = self.drag_source == Some((Page::Radio, index));
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(2)
