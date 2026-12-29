@@ -6413,7 +6413,9 @@ async fn run_satip_stream(
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
                     if !reader_playback_active.load(Ordering::Acquire) {
-                        std::thread::sleep(Duration::from_millis(5));
+                        // This worker is intentionally dormant during live viewing.
+                        // Avoid waking 200 times per second while no disk read is needed.
+                        std::thread::sleep(Duration::from_millis(100));
                         continue;
                     }
                     let next = reader_cursor.lock().ok()
@@ -6432,7 +6434,7 @@ async fn run_satip_stream(
                                 std::thread::sleep(Duration::from_millis(10));
                             }
                         }
-                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
+                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(20)),
                         Some(Err(_)) => {
                             if let Ok(mut slot) = reader_cursor.lock() {
                                 *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
