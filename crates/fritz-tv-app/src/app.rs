@@ -2569,7 +2569,7 @@ impl TvApp {
                              .width(Length::Fixed(logo_width)).height(Length::Fixed(logo_height)))
                             .width(Length::Shrink).height(Length::Fixed(logo_height + 20.0))
                             .padding(10)
-                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
@@ -2580,7 +2580,7 @@ impl TvApp {
                         widget::container(widget::text::title2("▣"))
                             .width(Length::Fixed(276.0)).height(Length::Fixed(276.0))
                             .padding(10)
-                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
@@ -2590,7 +2590,7 @@ impl TvApp {
                     widget::mouse_area(
                         widget::container(logo)
                             .width(Length::Shrink).height(Length::Shrink)
-                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
                     .on_enter(Message::HoverChannelDrop(Page::Tv, index))
@@ -2689,7 +2689,7 @@ impl TvApp {
                 });
             let overlay: Element<'_, Message> = widget::container(logo_panel)
                 .width(Length::Fill).height(Length::Fill)
-                .center_x(Length::Fill).center_y(Length::Fill)
+                .center_y(Length::Fill)
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
