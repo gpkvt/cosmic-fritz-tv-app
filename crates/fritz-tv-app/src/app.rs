@@ -5360,7 +5360,6 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
