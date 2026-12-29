@@ -108,7 +108,11 @@ pub struct PlaybackStats {
     pub jitter_duplicates: u64,
     pub jitter_avg_ns: u64,
     pub video_dropped: u64,
+    /// Number of decoded frames actually delivered to the application's frame sink.
     pub video_rendered: u64,
+    pub video_width: u32,
+    pub video_height: u32,
+    /// Negotiated output frame rate from the decoded video caps.
     pub video_average_fps: Option<f64>,
 }
 
@@ -634,14 +638,30 @@ impl Player {
         let appsrc = self.ts_appsrc.as_ref()?;
         let video_queue = self.ts_video_queue.as_ref()?;
         let audio_queue = self.ts_audio_queue.as_ref()?;
-        let jitterbuffer = self.ts_jitterbuffer.as_ref()?;
         let prebuffer_queue = self.ts_prebuffer_queue.as_ref()?;
         let video_sink = self.ts_video_sink.as_ref()?;
 
-        let jitter_stats = jitterbuffer.property::<gst::Structure>("stats");
+        // Direct disk-timeshift input intentionally has no RTP jitterbuffer.
+        // Its absence must not suppress the queue and decoded-frame metrics.
+        let jitter_stats = self.ts_jitterbuffer.as_ref()
+            .map(|jitterbuffer| jitterbuffer.property::<gst::Structure>("stats"));
+        let jitter_latency_ms = self.ts_jitterbuffer.as_ref()
+            .map(|jitterbuffer| jitterbuffer.property::<u32>("latency"))
+            .unwrap_or(0);
         let sink_stats = video_sink.property::<gst::Structure>("stats");
+        // Appsink's optional "rendered" counter is not consistently populated
+        // across GStreamer releases. The sequence is incremented by our own
+        // new-sample callback for every decoded frame delivered to the app.
+        let frame = self.latest_frame.lock().ok().and_then(|slot| slot.clone());
+        let video_rendered = frame.as_ref().map(|frame| frame.sequence).unwrap_or(0);
+        let video_width = frame.as_ref().map(|frame| frame.width).unwrap_or(0);
+        let video_height = frame.as_ref().map(|frame| frame.height).unwrap_or(0);
+        let video_average_fps = frame.as_ref().and_then(|frame| {
+            (frame.fps_n > 0 && frame.fps_d > 0)
+                .then_some(frame.fps_n as f64 / frame.fps_d as f64)
+        });
         Some(PlaybackStats {
-            jitter_latency_ms: jitterbuffer.property::<u32>("latency"),
+            jitter_latency_ms,
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
             prebuffer_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
             prebuffer_queue_bytes: prebuffer_queue.property::<u32>("current-level-bytes") as u64,
@@ -654,13 +674,15 @@ impl Player {
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
-            jitter_lost: jitter_stats.get::<u64>("num-lost").unwrap_or(0),
-            jitter_late: jitter_stats.get::<u64>("num-late").unwrap_or(0),
-            jitter_duplicates: jitter_stats.get::<u64>("num-duplicates").unwrap_or(0),
-            jitter_avg_ns: jitter_stats.get::<u64>("avg-jitter").unwrap_or(0),
+            jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
+            jitter_late: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-late").ok()).unwrap_or(0),
+            jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
+            jitter_avg_ns: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0),
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
-            video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
-            video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
+            video_rendered,
+            video_width,
+            video_height,
+            video_average_fps,
         })
     }
 
