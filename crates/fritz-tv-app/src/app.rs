@@ -1534,7 +1534,7 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(1_000)) {
+                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(3_000)) {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -2987,7 +2987,7 @@ impl TvApp {
                     .width(Length::Fixed(110.0)))
                 .push(widget::text::body("SAT>IP network buffer (milliseconds)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("500 ms for a stable wired link; 1000 ms is the Wi-Fi default. Increase to 1500–3000 ms to absorb more jitter, at the cost of slower channel starts and more delay. Applies on the next channel tune."))
+            .push(widget::text::caption("3000 ms is the new default for extra SAT>IP jitter headroom; try 1500 ms on a stable wired link or 3000–5000 ms on an unstable link. Higher values delay channel starts and add live latency. Applies on the next channel tune. The raw RTP input queue now has 16 MiB of bounded headroom."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -3638,8 +3638,6 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
     let input_buffers = stats.input_buffer_buffers;
     let input_capacity_buffers = stats.input_buffer_capacity_buffers;
-    let input_ms = stats.input_buffer_time_ns / 1_000_000;
-    let input_capacity_ms = stats.input_buffer_capacity_time_ns / 1_000_000;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
     let video_percent = if stats.video_queue_capacity_ns > 0 {
@@ -3651,7 +3649,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Input {input_percent}% {input_ms}/{input_capacity_ms} ms · {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP packets · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
+        "Input {input_percent}% {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP packets · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
     )
 }
 
@@ -4490,7 +4488,7 @@ fn load_network_buffer_ms() -> String {
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|milliseconds| (500..=5_000).contains(milliseconds))
-        .unwrap_or(1_000)
+        .unwrap_or(3_000)
         .to_string()
 }
 
