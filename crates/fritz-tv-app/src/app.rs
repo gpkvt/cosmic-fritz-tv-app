@@ -2715,6 +2715,20 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         if let Ok(local) = Url::parse(&format!("http://tv.avm.de{local_path}")) {
             candidates.push(local);
         }
+        // AVM's legacy DVB-C naming abbreviates Köln as "kln"
+        // (WDR Köln HD -> wdrklnhd.png), rather than transliterating it
+        // as "koeln". Try that exact FRITZ!Box filename as well.
+        if let Some(suffix) = stem.strip_prefix("wdr_koeln") {
+            let alias = format!("wdrkln{suffix}.png");
+            let alias_path = if is_hd {
+                format!("/tvapp/logos/hd/{alias}")
+            } else {
+                format!("/tvapp/logos/{alias}")
+            };
+            if let Ok(local) = Url::parse(&format!("http://tv.avm.de{alias_path}")) {
+                candidates.push(local);
+            }
+        }
         let public_path = format!("/tv/logos/{filename}");
         if let Ok(public) = Url::parse(&format!("https://download.avm.de{public_path}")) {
             candidates.push(public);
