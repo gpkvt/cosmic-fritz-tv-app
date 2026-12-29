@@ -2019,6 +2019,56 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
+                if let Some(player) = &self.player {
+                    for entry in player.take_diagnostics() {
+                        self.log_entries.push(format!(
+                            "{}  Watching tuner: {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), entry
+                        ));
+                    }
+                    if let Some((title, artist)) = player.poll_metadata() {
+                        if let Some(artist) = artist { self.radio_now_playing.artist = Some(artist); }
+                        if let Some(title) = title {
+                            if self.radio_now_playing.artist.is_none() {
+                                if let Some((artist, track)) = title.split_once(" - ") {
+                                    self.radio_now_playing.artist = Some(artist.trim().to_owned());
+                                    self.radio_now_playing.title = Some(track.trim().to_owned());
+                                } else { self.radio_now_playing.title = Some(title); }
+                            } else { self.radio_now_playing.title = Some(title); }
+                        }
+                    }
+                    if let Some(error) = player.poll_error() {
+                        self.status = format!("Playback error: {error}");
+                        self.log_entries.push(format!(
+                            "{}  GStreamer playback error: {error}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        ));
+                    } else if let Some(frame) = player.latest_frame() {
+                        let is_new = self.video_frame.as_ref()
+                            .map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new {
+                            let first_frame = self.video_frame.is_none();
+                            self.video_frame = Some(frame);
+                            self.last_video_frame_at = Some(Instant::now());
+                            if first_frame { self.status = "Live video received and decoded.".into(); }
+                        }
+                    }
+                    if let Some(frame) = player.latest_teletext_frame() {
+                        let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new && self.pending_teletext_frame.is_none() {
+                            self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                            let sequence = self.teletext_upload_generation;
+                            self.pending_teletext_frame = Some(frame.clone());
+                            frame_tasks.push(Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                        .await.ok().flatten()
+                                },
+                                move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
+                            ));
+                        }
+                    }
+                }
                 if self.log_entries.len() > 500 {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
@@ -3644,7 +3694,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 fn video_shader_view(frame: &VideoFrame, top_aligned: bool) -> Element<'_, Message> {
     // The shader fills the viewport and preserves display aspect ratio. In
     // fullscreen, unused vertical space stays below the picture instead of
-    // centring the image; windowed preview and PiP remain centred.
+    // centring the image; windowed preview remains centred.
     let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
         VideoProgram { frame: frame.clone(), top_aligned },
     )
