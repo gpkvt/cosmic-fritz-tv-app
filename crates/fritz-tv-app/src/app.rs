@@ -2610,6 +2610,8 @@ impl TvApp {
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
                         .width(Length::Fixed(18.0)))
                     .align_y(Alignment::Center);
+                let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Tv && source != index);
+                let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 list = list.push(widget::container(
                     widget::row::with_capacity(3)
                         .push(drag_handle)
@@ -2620,7 +2622,14 @@ impl TvApp {
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding(0));
+                .padding(0)
+                .style(move |_| {
+                    let style = widget::container::Style::default();
+                    if is_drop_target {
+                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.12)))
+                            .border(cosmic::iced::Border { color: drop_accent.scale_alpha(0.55), width: 1.0, radius: 5.0.into() })
+                    } else { style }
+                }));
             }
         }
 
@@ -3140,6 +3149,8 @@ impl TvApp {
                         .on_press(Message::ToggleFavorite(station.url.clone()))
                         .width(Length::Fixed(18.0)))
                     .align_y(Alignment::Center);
+                let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Radio && source != index);
+                let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(3)
                         .push(drag_handle)
@@ -3150,7 +3161,14 @@ impl TvApp {
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding(0));
+                .padding(0)
+                .style(move |_| {
+                    let style = widget::container::Style::default();
+                    if is_drop_target {
+                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.12)))
+                            .border(cosmic::iced::Border { color: drop_accent.scale_alpha(0.55), width: 1.0, radius: 5.0.into() })
+                    } else { style }
+                }));
             }
         }
 
