@@ -51,6 +51,8 @@ pub enum Message {
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     FritzBoxAutoSyncLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
+    DownloadAllChannelLogos,
+    ChannelLogosDownloaded(Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String>),
     FrameTick,
     TeletextImagePrepared(u64, Option<VideoImageHandle>),
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
@@ -846,6 +848,22 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::DownloadAllChannelLogos => {
+                self.status = "Downloading channel logos…".into();
+                self.record_status();
+                return cosmic::task::future(async {
+                    Message::ChannelLogosDownloaded(download_all_channel_logos().await)
+                });
+            }
+            Message::ChannelLogosDownloaded(result) => match result {
+                Ok((tv, radio, downloaded, total)) => {
+                    self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.status = format!("Channel logo download finished: {downloaded} of {total} logos available.");
+                    self.record_status();
+                }
+                Err(error) => self.status = format!("Could not download channel logos: {error}"),
+            },
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
@@ -2033,6 +2051,9 @@ impl TvApp {
                 .push(widget::text::body("days"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("Retention preferences are saved now. Automatic cleanup will take effect when local recording and watched-status tracking are implemented."))
+            .push(widget::text::title3("Channel logos"))
+            .push(widget::button::text("Download all channel logos").on_press(Message::DownloadAllChannelLogos))
+            .push(widget::text::caption("Downloads and caches available logos for all imported TV and radio channels."))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
@@ -2777,6 +2798,20 @@ async fn import_playlist(clear_existing: bool) -> Result<(Vec<ChannelData>, Vec<
     let tv = channel_entries(playlist.tv()).await;
     let radio = channel_entries(playlist.radio()).await;
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+async fn download_all_channel_logos() -> Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String> {
+    let database = app_data_dir()?.join("tv.sqlite3");
+    if !database.exists() {
+        return Ok((Vec::new(), Vec::new(), 0, 0));
+    }
+    let store = Store::open(database).map_err(|error| error.to_string())?;
+    let channels = store.load_channels().map_err(|error| error.to_string())?;
+    let total = channels.len();
+    let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
+    let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
+    let downloaded = tv.iter().chain(radio.iter()).filter(|channel| channel.3.is_some()).count();
+    Ok((tv, radio, downloaded, total))
 }
 
 async fn load_saved_channels() -> Result<(Vec<ChannelData>, Vec<ChannelData>), String> {
