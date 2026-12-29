@@ -624,13 +624,19 @@ impl cosmic::Application for TvApp {
                     if self.page == Page::Radio { Page::Radio } else { Page::Tv }
                 });
                 self.page = page;
-                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
-                if channel_count > 0 {
+                let channels = if page == Page::Radio { &self.radio_channels } else { &self.tv_channels };
+                let visible: Vec<usize> = channels.iter().enumerate()
+                    .filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url))
+                    .map(|(index, _)| index)
+                    .collect();
+                if !visible.is_empty() {
                     let current = if self.selected_channel_page == Some(page) { self.selected_channel } else { None };
-                    let next = current.map_or(0, |index| {
-                        (index as i32 + delta).rem_euclid(channel_count as i32) as usize
-                    });
-                    return self.update(Message::SelectChannel(next));
+                    let position = current.and_then(|index| visible.iter().position(|visible_index| *visible_index == index));
+                    let next_position = position.map_or_else(
+                        || if delta < 0 { visible.len() - 1 } else { 0 },
+                        |position| (position as i32 + delta).rem_euclid(visible.len() as i32) as usize,
+                    );
+                    return self.update(Message::SelectChannel(visible[next_position]));
                 }
             }
             Message::ChannelFirst => {
@@ -638,16 +644,20 @@ impl cosmic::Application for TvApp {
                     if self.page == Page::Radio { Page::Radio } else { Page::Tv }
                 });
                 self.page = page;
-                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
-                if channel_count > 0 { return self.update(Message::SelectChannel(0)); }
+                let channels = if page == Page::Radio { &self.radio_channels } else { &self.tv_channels };
+                if let Some(index) = channels.iter().position(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
+                    return self.update(Message::SelectChannel(index));
+                }
             }
             Message::ChannelLast => {
                 let page = self.selected_channel_page.unwrap_or_else(|| {
                     if self.page == Page::Radio { Page::Radio } else { Page::Tv }
                 });
                 self.page = page;
-                let channel_count = if page == Page::Radio { self.radio_channels.len() } else { self.tv_channels.len() };
-                if channel_count > 0 { return self.update(Message::SelectChannel(channel_count - 1)); }
+                let channels = if page == Page::Radio { &self.radio_channels } else { &self.tv_channels };
+                if let Some(index) = channels.iter().rposition(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
+                    return self.update(Message::SelectChannel(index));
+                }
             }
             Message::TeletextImagePrepared(sequence, handle) => {
                 if self.teletext_upload_generation == sequence && self.pending_teletext_frame.is_some() {
