@@ -172,6 +172,19 @@ mod tests {
     }
 
     #[test]
+    fn seek_searches_before_requested_position_not_file_end() {
+        let path = temp_path();
+        let mut data = Vec::new();
+        for index in 0..10 {
+            data.extend_from_slice(&packet(matches!(index, 1 | 4 | 8), 0xff - index));
+        }
+        fs::write(&path, data).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.seek_to(5 * 188).unwrap(), 4 * 188);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn go_live_uses_recent_random_access_packet_when_available() {
         let path = temp_path();
         let mut data = Vec::new();
