@@ -2203,8 +2203,9 @@ impl TvApp {
         let teletext_controls: Element<'_, Message> = if !self.teletext_enabled {
             widget::text::caption("").into()
         } else if self.teletext_visible {
-            widget::row::with_capacity(12)
+            widget::row::with_capacity(13)
                 .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
+                .push(widget::button::text("VT subtitles (888)").on_press(Message::SetTeletextPage(888)))
                 .push(widget::button::text("100").on_press(Message::TeletextHome))
                 .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
                 .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
