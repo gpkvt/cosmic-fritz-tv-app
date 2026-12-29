@@ -1776,7 +1776,7 @@ impl TvApp {
         )
         .padding([10, 14])
         .width(Length::Fill)
-        .style(|_| {
+        .style(move |_| {
             widget::container::Style::default().background(
                 cosmic::iced::Background::Color(
                     accent.scale_alpha(0.20)
@@ -1789,7 +1789,7 @@ impl TvApp {
         widget::container(details)
             .padding([18, 22])
             .width(Length::Fill)
-            .style(|_| {
+            .style(move |_| {
                 widget::container::Style::default().background(
                     cosmic::iced::Background::Color(
                         accent.scale_alpha(0.16)
