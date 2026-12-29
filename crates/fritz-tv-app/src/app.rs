@@ -6334,7 +6334,6 @@ async fn run_satip_stream(
     let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
-    let mut last_timeshift_error_check = Instant::now();
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
@@ -6458,6 +6457,22 @@ async fn run_satip_stream(
                 let tuner_quality = signal_quality.lock().ok().and_then(|quality| *quality);
                 let accepted_rate = diagnostic_packets as f64 / 5.0;
                 let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
+                // Storage health is optional telemetry; inspect it periodically
+                // outside the per-datagram receive path.
+                if let Some(writer) = &timeshift_writer {
+                    let current_error = writer.last_error().ok().flatten();
+                    if current_error != reported_timeshift_error {
+                        if let Some(error) = &current_error {
+                            if let Ok(mut entries) = satip_log.lock() {
+                                entries.push(format!("Timeshift disk writer error: {error}"));
+                            }
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(format!("Timeshift storage error: {error}"));
+                            }
+                        }
+                        reported_timeshift_error = current_error;
+                    }
+                }
                 if let Ok(mut entries) = satip_log.lock() {
                     entries.push(format!(
                         "SAT>IP transport diagnostic: expected-source UDP={diagnostic_packets} datagrams/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); valid RTP={diagnostic_valid_rtp}; last valid RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets} (last {}s ago); tuner quality={tuner_quality:?}; unexpected sources=[{}]",
@@ -6626,23 +6641,6 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
-                        if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
-                    last_timeshift_error_check = Instant::now();
-                    if let Some(writer) = &timeshift_writer {
-                        let current_error = writer.last_error().ok().flatten();
-                        if current_error != reported_timeshift_error {
-                            if let Some(error) = &current_error {
-                                if let Ok(mut entries) = satip_log.lock() {
-                                    entries.push(format!("Timeshift disk writer error: {error}"));
-                                }
-                                if let Ok(mut slot) = progress.lock() {
-                                    *slot = Some(format!("Timeshift storage error: {error}"));
-                                }
-                            }
-                            reported_timeshift_error = current_error;
-                        }
-                    }
-                }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
