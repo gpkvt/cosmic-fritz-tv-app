@@ -1902,12 +1902,22 @@ impl TvApp {
                         .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
                     .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
-                list = list.push(widget::row::with_capacity(4)
-                    .push(selected)
+                let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(16).align_y(Alignment::Center));
+                    .spacing(16)
+                    .align_y(Alignment::Center);
+                list = list.push(widget::container(
+                    widget::row::with_capacity(2)
+                        .push(selected)
+                        .push(actions)
+                        .spacing(12)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill)
+                )
+                .width(Length::Fill)
+                .padding([0, 20, 0, 0]));
             }
         }
 
@@ -2281,12 +2291,22 @@ impl TvApp {
                         .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
                     .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&station.url);
-                stations = stations.push(widget::row::with_capacity(4)
-                    .push(selected)
+                let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(16).align_y(Alignment::Center));
+                    .spacing(16)
+                    .align_y(Alignment::Center);
+                stations = stations.push(widget::container(
+                    widget::row::with_capacity(2)
+                        .push(selected)
+                        .push(actions)
+                        .spacing(12)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill)
+                )
+                .width(Length::Fill)
+                .padding([0, 20, 0, 0]));
             }
         }
 
