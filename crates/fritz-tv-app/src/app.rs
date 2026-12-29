@@ -660,7 +660,7 @@ impl cosmic::Application for TvApp {
                 let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                 let progress_with_times = widget::column::with_capacity(2)
-                    .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress).width(Length::Fill))
+                    .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, progress)).width(Length::Fill))
                     .push(widget::row::with_capacity(2)
                         .push(widget::text::caption(duration_label(elapsed)))
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
