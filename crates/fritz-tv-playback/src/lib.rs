@@ -62,7 +62,7 @@ fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
         "amfh264dec", "amfh265dec",
     ];
 
-    let preferred_rank = gst::Rank::Primary + 1;
+    let preferred_rank = gst::Rank::PRIMARY + 1;
     let mut promoted = Vec::new();
     for name in CANDIDATES {
         let Some(factory) = gst::ElementFactory::find(name) else { continue };
@@ -361,7 +361,10 @@ impl Player {
         // possible to verify hardware acceleration from the in-app activity log
         // rather than assuming that an installed plugin is being used.
         let decoder_diagnostics = self.diagnostics.clone();
-        video_decode.connect_element_added(move |_decode, element| {
+        let video_decode_bin = video_decode.clone()
+            .downcast::<gst::Bin>()
+            .expect("decodebin factory must create a GstBin");
+        video_decode_bin.connect_element_added(move |_decode, element| {
             if let Some(factory) = element.factory() {
                 let klass = factory.metadata("klass").unwrap_or("");
                 if klass.contains("Decoder") {
