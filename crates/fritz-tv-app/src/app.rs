@@ -1612,8 +1612,21 @@ impl TvApp {
         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
         let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
         let candidates = channel.map(|channel| self.programme_candidates(channel)).unwrap_or_default();
+        // Multiple EPG sources can provide overlapping entries for the same
+        // broadcast. Prefer the matching entry with the richest synopsis rather
+        // than whichever source happened to be indexed first.
         let current = candidates.iter().filter_map(|index| self.programmes.get(*index))
-            .find(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.contains(now));
+            .filter(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.contains(now))
+            .max_by_key(|programme| {
+                let description = programme.description.as_deref().unwrap_or_default().trim();
+                let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
+                (
+                    !description.is_empty(),
+                    description.len(),
+                    !subtitle.is_empty(),
+                    subtitle.len(),
+                )
+            });
         let next = candidates.iter().filter_map(|index| self.programmes.get(*index))
             .filter(|programme| channel.is_some_and(|channel| programme_matches_channel(programme, channel)) && programme.start >= now)
             .min_by_key(|programme| programme.start);
@@ -1633,8 +1646,10 @@ impl TvApp {
         // Preserve the complete EPG synopsis when the channel-change
         // information overlay is shown. Keep subtitle and description separate
         // so neither field silently replaces the other.
-        let subtitle = current.and_then(|p| p.subtitle.as_deref()).unwrap_or_default();
-        let description = current.and_then(|p| p.description.as_deref()).unwrap_or_default();
+        let subtitle = current.and_then(|p| p.subtitle.as_deref()).unwrap_or_default().trim();
+        let description = current.and_then(|p| p.description.as_deref()).unwrap_or_default().trim();
+        // Some guide providers put the synopsis in subtitle instead of desc.
+        let synopsis = if !description.is_empty() { description } else { subtitle };
         let next_title = next.map(|p| p.title.as_str()).unwrap_or("No further programme information");
         let next_time = next.map(|p| clock(p.start)).unwrap_or_default();
 
@@ -1742,19 +1757,19 @@ impl TvApp {
             }
         }
 
-        if !subtitle.is_empty() {
+        if !subtitle.is_empty() && !description.is_empty() && subtitle != description {
             details = details.push(widget::text::body(subtitle));
         }
-        if !description.is_empty() && description != subtitle {
+        if !synopsis.is_empty() {
             details = details.push(
                 widget::column::with_capacity(2)
                     .push(widget::text::caption("ABOUT THIS PROGRAMME"))
-                    .push(widget::scrollable(widget::text::body(description))
+                    .push(widget::scrollable(widget::text::body(synopsis))
                         .height(Length::Fixed(120.0)))
                     .spacing(4)
                     .width(Length::Fill)
             );
-        } else if description.is_empty() && current.is_some() {
+        } else if current.is_some() {
             details = details.push(widget::text::caption(
                 "No programme description is available in the current EPG data."
             ));
