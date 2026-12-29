@@ -43,17 +43,11 @@ pub enum PlaybackError {
 /// can still choose a software decoder when a hardware factory cannot handle a
 /// particular stream. Respect an explicit administrator/user rank override.
 fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
-    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some() {
-        if let Ok(mut entries) = diagnostics.lock() {
-            entries.push("Video decoder ranking left unchanged (GST_PLUGIN_FEATURE_RANK is set).".into());
-        }
-        return;
-    }
-
-    // These names cover the common GStreamer VA-API, NVIDIA, V4L2, Intel QSV,
-    // and legacy VA-API decoder plugins. Only factories explicitly classified
-    // by their plugin as hardware decoders are promoted.
-    const CANDIDATES: &[&str] = &[
+    // Do not override GStreamer's factory ranks. A hardware decoder may be
+    // installed yet lack support for the exact profile, level, interlace mode,
+    // or memory format of a DVB service. decodebin's normal autoplugging and
+    // factory ranks provide the safest hardware/software selection.
+    let hardware = [
         "vah264dec", "vah265dec", "vavp9dec",
         "vaapih264dec", "vaapih265dec",
         "nvh264dec", "nvh265dec",
@@ -61,27 +55,17 @@ fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
         "qsvh264dec", "qsvh265dec",
         "amfh264dec", "amfh265dec",
     ];
-
-    let preferred_rank = gst::Rank::PRIMARY + 1;
-    let mut promoted = Vec::new();
-    for name in CANDIDATES {
-        let Some(factory) = gst::ElementFactory::find(name) else { continue };
-        let klass = factory.metadata("klass").unwrap_or("");
-        if klass.contains("Decoder") && klass.contains("Hardware") {
-            if factory.rank() < preferred_rank {
-                factory.set_rank(preferred_rank);
-            }
-            promoted.push((*name).to_string());
-        }
-    }
-
+    let available: Vec<&str> = hardware.iter()
+        .copied()
+        .filter(|name| gst::ElementFactory::find(name).is_some())
+        .collect();
     if let Ok(mut entries) = diagnostics.lock() {
-        if promoted.is_empty() {
-            entries.push("No supported GStreamer hardware video decoder was found; software decoding remains available.".into());
+        if available.is_empty() {
+            entries.push("Using GStreamer's default decoder selection; no listed hardware decoder factories are installed.".into());
         } else {
             entries.push(format!(
-                "Hardware video decoder preference enabled for installed factories: {}. Software fallback remains available.",
-                promoted.join(", ")
+                "Using GStreamer's default decoder ranking; available hardware decoders: {}.",
+                available.join(", ")
             ));
         }
     }
