@@ -258,7 +258,6 @@ impl TimeshiftStore {
         reset_store_state(&mut state)
     }
 }
-}
 
 fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
     state.current = None;
