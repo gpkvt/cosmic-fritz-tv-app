@@ -558,7 +558,7 @@ impl RtpReorderBuffer {
     fn drain_ready_force(&mut self, output: &mut Vec<Vec<u8>>) {
         loop {
             let Some(expected) = self.expected else { break; };
-            let Some(packet) = self.pending.get(&expected) else { break; };
+            if !self.pending.contains_key(&expected) { break; }
             let packet = self.pending.remove(&expected).unwrap();
             output.push(packet.payload);
             self.expected = Some(expected.wrapping_add(1));
