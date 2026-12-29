@@ -227,18 +227,18 @@ impl Player {
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
-        // This is a short rolling transport queue, not a prebuffer to fill.
-        // The RTP jitterbuffer already absorbs packet reordering and network
-        // jitter; keep only modest additional headroom between depayloading
-        // and demuxing. If downstream falls behind, discard the oldest queued
-        // TS data so playback returns to the live edge instead of accumulating
-        // seconds or minutes of latency. PAT/PMT and continuity recover as the
-        // broadcast repeats its tables.
+        // Keep a bounded, non-leaky transport handoff between RTP depayloading
+        // and tsdemux. During a channel change the new service may need to deliver
+        // PAT/PMT, codec headers and an H.264 IDR before the decoder can output a
+        // frame. Dropping this queue's oldest buffers during that acquisition can
+        // repeatedly discard the very data needed to start decoding. Five seconds
+        // is only a maximum backlog: when playback is healthy the queue drains
+        // immediately and adds no fixed five-second delay.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 500_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 5_000_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 16 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
-        prebuffer_queue.set_property_from_str("leaky", "downstream");
+        prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
         // packets straight through so tsdemux can discover PAT/PMT immediately.
         prebuffer_queue.set_property("min-threshold-time", 0u64);
@@ -404,12 +404,18 @@ impl Player {
 
         let video_target = deinterlace.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video deinterlacer has no sink pad".into()))?;
+        let video_pad_diagnostics = self.diagnostics.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/"))
-                && !video_target.is_linked()
-            {
-                let _ = src_pad.link(&video_target);
+            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
+                let result = if !video_target.is_linked() {
+                    format!("{:?}", src_pad.link(&video_target))
+                } else {
+                    "video output already linked".to_owned()
+                };
+                if let Ok(mut entries) = video_pad_diagnostics.lock() {
+                    entries.push(format!("Decoded video pad {} ({caps}): {result}", src_pad.name()));
+                }
             }
         });
 
