@@ -106,7 +106,7 @@ pub async fn record(
         .map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
     let server = addresses.find(SocketAddr::is_ipv4)
         .ok_or("SAT>IP server has no IPv4 address")?;
-    let pool = crate::app::shared_tuner_pool(&pools, server).await?;
+    let pool = crate::satip_pool::shared_tuner_pool(&pools, server).await?;
     // Live viewing holds its own lease in this same pool. try_tune only
     // succeeds when another frontend is free; it never queues behind playback
     // and can therefore never take over the viewer's tuner.
