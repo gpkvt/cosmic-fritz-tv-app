@@ -2697,12 +2697,7 @@ impl TvApp {
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
                     });
-                list = list.push(widget::column::with_capacity(2)
-                    .push(channel_card)
-                    .push(widget::button::text(if self.pip_channel == Some(index) { "● PiP channel" } else { "Use in PiP" })
-                        .on_press(Message::StartPipChannel(index))
-                        .width(Length::Fixed(CARD_WIDTH)))
-                    .spacing(2));
+                list = list.push(channel_card);
             }
         }
 
