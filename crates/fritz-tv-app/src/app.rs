@@ -584,10 +584,15 @@ impl cosmic::Application for TvApp {
         let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3("FRITZ! TV"));
         let channel_filter_tabs = widget::tab_bar::horizontal(&self.channel_filter_tab_model)
-            .button_height(32)
-            .button_spacing(2)
-            .on_activate(Message::ActivateChannelFilterTab);
-        toolbar = toolbar.push(widget::container(channel_filter_tabs));
+            .button_height(22)
+            .button_spacing(0)
+            .on_activate(Message::ActivateChannelFilterTab)
+            .width(Length::Shrink);
+        toolbar = toolbar.push(
+            widget::container(channel_filter_tabs)
+                .padding(0)
+                .center_y(Length::Fill)
+        );
         let page_tabs = widget::tab_bar::horizontal(&self.page_tab_model)
             .button_height(36)
             .button_spacing(4)
