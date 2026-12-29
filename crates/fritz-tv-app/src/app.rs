@@ -3087,13 +3087,15 @@ impl TvApp {
             }
             right = right.push(widget::container(tabs).width(Length::Fill));
         }
+        if let Some(playbar) = playbar { right = right.push(playbar); }
+        if let Some(status) = status { right = right.push(status); }
+        // Keep the flexible video surface last so it takes only the remaining
+        // height and never pushes the playback controls or status strip below it.
         right = right.push(widget::container(preview)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill));
-        if let Some(playbar) = playbar { right = right.push(playbar); }
-        if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
             .push(widget::container(widget::scrollable(list))
                 .width(Length::Fixed(320.0))
