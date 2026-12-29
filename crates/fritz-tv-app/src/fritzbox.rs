@@ -278,6 +278,7 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         // These names are used by FRITZ!Box's legacy compact logo endpoint;
         // the public archive does not currently list corresponding flat assets.
         ("df1", "df1"), ("kbsworld", "kbsworld"), ("shoplc", "shoplc"),
+        ("tunisia1", "tunisia1"),
         ("dokusat", "dokusat"), ("france2", "france2"), ("france3", "france3"),
         ("france5", "france5"), ("11international", "11international"),
         ("tvr", "tvr"), ("deluxemusic", "deluxemusic"),
@@ -447,6 +448,7 @@ mod tests {
             ("N24 Doku", "/tv/logos/n24.png"),
             ("Kabel 1 Doku", "/tv/logos/kabel1_doku.png"),
             ("France 2", "/tv/logos/france2.png"),
+            ("Tunisia 1", "/tv/logos/tunisia1.png"),
             ("1+1 International", "/tv/logos/11international.png"),
             ("Deluxe Music", "/tv/logos/deluxemusic.png"),
             ("EWTN TV", "/tv/logos/ewtn.png"),
