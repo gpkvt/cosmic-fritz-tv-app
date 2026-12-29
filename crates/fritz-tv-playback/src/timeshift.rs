@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{mpsc::{sync_channel, SyncSender, TrySendError}, Arc, Mutex, RwLock},
 };
 use thiserror::Error;
 
@@ -25,6 +25,8 @@ pub enum TimeshiftError {
     OutsideWindow,
     #[error("timeshift store lock is poisoned")]
     Poisoned,
+    #[error("timeshift writer has stopped")]
+    WriterStopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +225,87 @@ impl TimeshiftStore {
 
 fn segment_path(directory: &Path, slot: usize) -> PathBuf {
     directory.join(format!("segment-{slot:04}.ts"))
+}
+
+/// Bounded asynchronous disk writer for the SAT>IP receive loop.
+///
+/// The receive loop uses try_append(), which never waits for disk I/O or queue
+/// capacity. If the bounded queue overflows, the next accepted sequence causes
+/// the worker to invalidate the old window before appending again. Consumers
+/// must treat a new window start as a discontinuity.
+#[derive(Clone)]
+pub struct TimeshiftWriter {
+    sender: SyncSender<(u64, Vec<u8>)>,
+    last_error: Arc<Mutex<Option<String>>>,
+}
+
+impl TimeshiftWriter {
+    pub fn spawn(store: TimeshiftStore, queue_capacity: usize) -> Result<Self, TimeshiftError> {
+        if queue_capacity == 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "timeshift writer queue capacity must be positive",
+            ));
+        }
+        let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
+        let last_error = Arc::new(Mutex::new(None));
+        let worker_error = last_error.clone();
+        std::thread::Builder::new()
+            .name("fritz-tv-timeshift-writer".into())
+            .spawn(move || {
+                let mut previous_sequence: Option<u64> = None;
+                while let Ok((sequence, bytes)) = receiver.recv() {
+                    let discontinuity = previous_sequence
+                        .is_some_and(|previous| sequence != previous.wrapping_add(1));
+                    if discontinuity {
+                        if let Err(error) = store.clear() {
+                            if let Ok(mut slot) = worker_error.lock() {
+                                *slot = Some(format!("could not reset timeshift after capture gap: {error}"));
+                            }
+                            previous_sequence = Some(sequence);
+                            continue;
+                        }
+                    }
+                    match store.append(&bytes) {
+                        Ok(_) => {
+                            if let Ok(mut slot) = worker_error.lock() {
+                                *slot = None;
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut slot) = worker_error.lock() {
+                                *slot = Some(format!("timeshift disk write failed: {error}"));
+                            }
+                            let _ = store.clear();
+                        }
+                    }
+                    previous_sequence = Some(sequence);
+                }
+            })
+            .map_err(TimeshiftError::Io)?;
+        Ok(Self { sender, last_error })
+    }
+
+    /// Queue a TS payload without blocking the network receiver.
+    /// Returns false when the bounded queue is full; a later sequence gap
+    /// invalidates the previous window rather than presenting corrupted TS.
+    pub fn try_append(&self, sequence: u64, transport_bytes: &[u8]) -> Result<bool, TimeshiftError> {
+        if transport_bytes.is_empty() || transport_bytes.len() as u64 % TS_PACKET_SIZE != 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "writer input must contain complete 188-byte TS packets",
+            ));
+        }
+        match self.sender.try_send((sequence, transport_bytes.to_vec())) {
+            Ok(()) => Ok(true),
+            Err(TrySendError::Full(_)) => Ok(false),
+            Err(TrySendError::Disconnected(_)) => Err(TimeshiftError::WriterStopped),
+        }
+    }
+
+    pub fn last_error(&self) -> Result<Option<String>, TimeshiftError> {
+        self.last_error.lock()
+            .map(|error| error.clone())
+            .map_err(|_| TimeshiftError::Poisoned)
+    }
 }
 
 #[cfg(test)]
