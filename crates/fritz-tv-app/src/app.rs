@@ -44,6 +44,7 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
+    ReconnectChannel(Page, usize),
     ToggleFavorite(String),
     MoveChannel(Page, usize, i32),
     ToggleFavoritesOnly,
@@ -1143,8 +1144,12 @@ impl cosmic::Application for TvApp {
                 Err(error) if error == "Import cancelled" => {}
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
-            Message::SelectChannel(index) => {
-                let selected = match self.page {
+            Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
+                let target_page = match &message {
+                    Message::ReconnectChannel(page, _) => *page,
+                    _ => self.page,
+                };
+                let selected = match target_page {
                     Page::Tv => self.tv_channels.get(index).cloned(),
                     Page::Radio => self.radio_channels.get(index).cloned(),
                     _ => None,
@@ -1163,8 +1168,8 @@ impl cosmic::Application for TvApp {
                     }
                     self.selected_channel = Some(index);
                     self.playback_bitrate = None;
-                    self.selected_channel_page = Some(self.page);
-                    self.last_current_programme_id = if self.page == Page::Tv {
+                    self.selected_channel_page = Some(target_page);
+                    self.last_current_programme_id = if target_page == Page::Tv {
                         let now = chrono::Utc::now().timestamp();
                         self.programmes.iter()
                             .find(|programme| programme_matches_channel(programme, &channel) && programme.contains(now))
@@ -1184,7 +1189,7 @@ impl cosmic::Application for TvApp {
                     self.teletext_visible = false;
                     self.teletext_page = "100".into();
                     self.teletext_subpage.clear();
-                    if self.page == Page::Radio {
+                    if target_page == Page::Radio {
                         self.radio_station_logo = channel.logo.clone();
                         let now = chrono::Utc::now().timestamp();
                         let current = self.programmes.iter()
@@ -1507,14 +1512,12 @@ impl cosmic::Application for TvApp {
                     stale && (rtp_stalled || receiver_finished || decoder_stalled) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
-                    // SelectChannel resolves its index against the visible page.
-                    // Restore the page on which playback was started before
-                    // requesting a reconnect; otherwise navigating to Guide or
-                    // Settings makes SelectChannel a no-op.
-                    self.page = self.selected_channel_page.unwrap_or(Page::Tv);
+                    // Reconnect the selected TV service in the background without
+                    // changing the page the user is currently viewing (for example Guide).
+                    let page = self.selected_channel_page.unwrap_or(Page::Tv);
                     self.status = "SAT>IP stream stopped; reconnecting automatically…".into();
                     self.log_entries.push(format!("{}  SAT>IP receiver stopped or transport stalled; reconnecting channel.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
-                    let task = self.update(Message::SelectChannel(index));
+                    let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
                     // afterwards so a failed reconnect cannot trigger a tight loop.
                     self.last_recovery_attempt = Some(Instant::now());
