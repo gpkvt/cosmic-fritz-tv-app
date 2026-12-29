@@ -3905,10 +3905,14 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
 fn format_playback_buffer(stats: &PlaybackStats) -> String {
     const PREBUFFER_CAPACITY_NS: u64 = 60_000_000_000;
     let prebuffer_ns = stats.prebuffer_queue_ns.min(PREBUFFER_CAPACITY_NS);
-    let prebuffer_percent = (prebuffer_ns.saturating_mul(100) / PREBUFFER_CAPACITY_NS).min(100);
+    let prebuffer_seconds = prebuffer_ns as f64 / 1_000_000_000.0;
+    let prebuffer_percent = if stats.prebuffer_queue_capacity_bytes > 0 {
+        (stats.prebuffer_queue_bytes.saturating_mul(100) / stats.prebuffer_queue_capacity_bytes).min(100)
+    } else { 0 };
     let filled = ((prebuffer_percent * 12) / 100) as usize;
     let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(12 - filled));
-    let prebuffer_seconds = prebuffer_ns as f64 / 1_000_000_000.0;
+    let prebuffer_mb = stats.prebuffer_queue_bytes as f64 / (1024.0 * 1024.0);
+    let prebuffer_capacity_mb = stats.prebuffer_queue_capacity_bytes as f64 / (1024.0 * 1024.0);
 
     let input_percent = if stats.input_buffer_capacity_bytes > 0 {
         (stats.input_buffer_bytes.saturating_mul(100) / stats.input_buffer_capacity_bytes).min(100)
@@ -3926,7 +3930,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Prebuffer {meter} {prebuffer_seconds:04.1}/60s ({prebuffer_percent}%) · RTP {}ms · Input {input_percent}% {input_kb}/{input_capacity_kb}KiB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms",
+        "Prebuffer {meter} {prebuffer_percent}% {prebuffer_mb:.1}/{prebuffer_capacity_mb:.0}MiB · {prebuffer_seconds:.1}/60s · RTP {}ms · Input {input_percent}% {input_kb}/{input_capacity_kb}KiB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms",
         stats.jitter_latency_ms
     )
 }
