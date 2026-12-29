@@ -454,7 +454,43 @@ impl TimeshiftWriter {
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
                 let mut previous_sequence: Option<u64> = None;
-                while let Ok((sequence, bytes)) = receiver.recv() {
+                let mut pending = None;
+                loop {
+                    let item = match pending.take() {
+                        Some(item) => Some(item),
+                        None => receiver.recv().ok(),
+                    };
+                    let Some((sequence, mut batch)) = item else { break; };
+                    let mut last_sequence = sequence;
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
+                    let mut disconnected = false;
+
+                    // Coalesce adjacent RTP payloads before taking the store
+                    // mutex and writing to disk. A short bounded batch reduces
+                    // per-datagram seeks, writes and lock hand-offs without
+                    // adding a noticeable delay to the live playback cursor.
+                    while batch.len() < 256 * 1024 {
+                        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                        if remaining.is_zero() { break; }
+                        match receiver.recv_timeout(remaining) {
+                            Ok((next_sequence, next_bytes))
+                                if next_sequence == last_sequence.wrapping_add(1) =>
+                            {
+                                batch.extend_from_slice(&next_bytes);
+                                last_sequence = next_sequence;
+                            }
+                            Ok(item) => {
+                                pending = Some(item);
+                                break;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                    }
+
                     let discontinuity = previous_sequence
                         .is_some_and(|previous| sequence != previous.wrapping_add(1));
                     if discontinuity {
@@ -465,11 +501,12 @@ impl TimeshiftWriter {
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("could not reset timeshift after capture gap: {error}"));
                             }
-                            previous_sequence = Some(sequence);
+                            previous_sequence = Some(last_sequence);
+                            if disconnected { break; }
                             continue;
                         }
                     }
-                    match store.append_for_generation(generation, &bytes) {
+                    match store.append_for_generation(generation, &batch) {
                         Ok(_) => {
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = None;
@@ -485,7 +522,8 @@ impl TimeshiftWriter {
                             let _ = store.clear_for_generation(generation);
                         }
                     }
-                    previous_sequence = Some(sequence);
+                    previous_sequence = Some(last_sequence);
+                    if disconnected { break; }
                 }
             })
             .map_err(TimeshiftError::Io)?;
