@@ -517,8 +517,8 @@ impl RtpReorderBuffer {
                 if next != expected {
                     self.expected = Some(next);
                     result.discontinuity = true;
-                    self.drain_ready_force(&mut result.payloads);
                 }
+                self.drain_ready_force(&mut result.payloads);
             }
         }
         result
