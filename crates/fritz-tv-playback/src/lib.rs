@@ -997,7 +997,8 @@ fn make_video_sink(
     stream_id: u64,
 ) -> gst_app::AppSink {
     let caps = gst::Caps::builder("video/x-raw").field("format", "NV12").build();
-    let appsink = gst_app::AppSink::builder().caps(&caps).build();
+    let appsink = gst_app::AppSink::builder()
+        .caps(&caps).max_buffers(1).drop(true).sync(true).build();
     configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Nv12, stream_id);
     appsink
 }
