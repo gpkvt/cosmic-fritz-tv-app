@@ -149,6 +149,7 @@ pub struct TvApp {
     primary_selected_channel: Option<usize>,
     selected_channel_page: Option<Page>,
     tuner_tabs: Vec<TunerTab>,
+    tuner_capacity: usize,
     active_tuner_tab: usize,
     tv_channels: Vec<ChannelEntry>,
     radio_channels: Vec<ChannelEntry>,
@@ -308,6 +309,7 @@ impl cosmic::Application for TvApp {
             primary_selected_channel: None,
             selected_channel_page: None,
             tuner_tabs: Vec::new(),
+            tuner_capacity: 0,
             active_tuner_tab: 0,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
@@ -624,9 +626,9 @@ impl cosmic::Application for TvApp {
         };
 
         let mut content = widget::column::with_capacity(5).push(toolbar);
-        if self.page == Page::Tv && !self.tuner_tabs.is_empty() {
-            let mut tabs = widget::row::with_capacity(self.tuner_tabs.len() + 2).spacing(6);
-            for index in 0..=self.tuner_tabs.len() {
+        if self.page == Page::Tv && self.tuner_capacity > 0 {
+            let mut tabs = widget::row::with_capacity(self.tuner_capacity * 2).spacing(6);
+            for index in 0..self.tuner_capacity {
                 let channel_name = (if index == 0 { self.primary_selected_channel }
                     else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
                     .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
@@ -1965,6 +1967,7 @@ impl cosmic::Application for TvApp {
                 let discovered_capacity = self.tuner_pools.lock().ok()
                     .and_then(|pools| pools.values().next().map(TunerPool::capacity));
                 if let Some(capacity) = discovered_capacity {
+                    self.tuner_capacity = capacity;
                     while self.tuner_tabs.len() + 1 < capacity {
                         match Player::new() {
                             Ok(player) => self.tuner_tabs.push(TunerTab {
@@ -1972,7 +1975,11 @@ impl cosmic::Application for TvApp {
                                 status: Arc::new(Mutex::new(None)), bitrate: Arc::new(Mutex::new(None)),
                                 quality: Arc::new(Mutex::new(None)), activity: Arc::new(Mutex::new(None)),
                             }),
-                            Err(error) => { self.status = format!("Could not initialize tuner {}: {error}", self.tuner_tabs.len() + 2); break; }
+                            Err(error) => {
+                                self.status = format!("Could not initialize tuner {}: {error}", self.tuner_tabs.len() + 2);
+                                self.tuner_capacity = self.tuner_tabs.len() + 1;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1980,6 +1987,7 @@ impl cosmic::Application for TvApp {
                     if tab.task.as_ref().is_some_and(|task| task.is_finished()) {
                         tab.task = None;
                         tab.stop = None;
+                        tab.selected_channel = None;
                     }
                     if self.active_tuner_tab == index + 1 {
                         let latest = tab.player.latest_frame();
@@ -2020,6 +2028,8 @@ impl cosmic::Application for TvApp {
                 if let Some(index) = self.pip_tuner_tab {
                     self.pip_frame = if index == 0 { self.player.as_ref().and_then(Player::latest_frame) }
                         else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.player.latest_frame()) };
+                    self.pip_channel = if index == 0 { self.primary_selected_channel }
+                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) };
                 } else if let Some(player) = &self.pip_player { self.pip_frame = player.latest_frame(); }
                 let mut frame_tasks = Vec::new();
                 if self.playback_active && !self.playback_paused {
