@@ -66,3 +66,19 @@ The original channel query is preserved in RTSP SETUP, including FRITZ!Box-speci
 3. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
 4. Keep radio now/next programme information refreshed during playback and merge station-provided stream metadata.
 5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
+
+
+## Project policies
+
+- [Contributing](CONTRIBUTING.md)
+- [Support](SUPPORT.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Accessibility](ACCESSIBILITY.md)
+- [Security policy](SECURITY.md)
+- [AI Usage Policy](AI_USAGE.md)
+- [Authors and acknowledgements](AUTHORS.md)
+- [Repository instructions for contributors and coding agents](AGENTS.md)
+
+## License
+
+This project is licensed under the [GNU General Public License v3.0 or later](LICENSE).
