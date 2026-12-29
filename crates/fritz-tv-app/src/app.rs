@@ -4739,17 +4739,25 @@ fn app_data_dir() -> Result<PathBuf, String> {
 
 
 
-pub(crate) fn shared_tuner_pool(
+pub(crate) async fn shared_tuner_pool(
     pools: &Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     server: SocketAddr,
 ) -> Result<TunerPool, String> {
-    let mut pools = pools.lock().map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
-    if let Some(pool) = pools.get(&server) {
-        return Ok(pool.clone());
+    if let Some(pool) = pools.lock()
+        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?
+        .get(&server).cloned()
+    {
+        return Ok(pool);
     }
-    let pool = TunerPool::new(server, 4, 15000).map_err(|error| error.to_string())?;
-    pools.insert(server, pool.clone());
-    Ok(pool)
+
+    // SAT>IP SDP declares the number of frontends for each delivery system.
+    // Use the advertised DVB-C count exactly; do not silently substitute a
+    // fixed/default number when discovery fails.
+    let discovered = TunerPool::discover(server, 15000).await
+        .map_err(|error| format!("Could not discover SAT>IP DVB-C tuner capacity: {error}"))?;
+    let mut registry = pools.lock()
+        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
+    Ok(registry.entry(server).or_insert(discovered).clone())
 }
 
 fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
@@ -4894,7 +4902,7 @@ async fn run_satip_stream(
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
     let server: SocketAddr = addresses.find(|address| address.is_ipv4())
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
-    let pool = shared_tuner_pool(&tuner_pools, server)?;
+    let pool = shared_tuner_pool(&tuner_pools, server).await?;
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
