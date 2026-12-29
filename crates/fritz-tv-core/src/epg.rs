@@ -24,6 +24,65 @@ impl Programme {
     }
 }
 
+
+/// Maximum start-time drift tolerated when identifying the same programme
+/// across XMLTV providers and DVB EIT.
+pub const EPG_DUPLICATE_START_TOLERANCE_SECONDS: i64 = 5 * 60;
+
+fn normalized_programme_text(value: &str) -> String {
+    value.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Return true when two entries describe the same broadcast on the same
+/// channel, allowing small schedule differences between EPG sources.
+pub fn programmes_are_duplicates(left: &Programme, right: &Programme) -> bool {
+    if left.channel_id != right.channel_id
+        || normalized_programme_text(&left.title) != normalized_programme_text(&right.title)
+        || left.start.abs_diff(right.start) > EPG_DUPLICATE_START_TOLERANCE_SECONDS
+    {
+        return false;
+    }
+
+    let left_subtitle = left.subtitle.as_deref().map(normalized_programme_text).unwrap_or_default();
+    let right_subtitle = right.subtitle.as_deref().map(normalized_programme_text).unwrap_or_default();
+    if !left_subtitle.is_empty() && !right_subtitle.is_empty() && left_subtitle != right_subtitle {
+        return false;
+    }
+
+    let overlap = left.end.min(right.end).saturating_sub(left.start.max(right.start));
+    let shorter_duration = left.duration_seconds().min(right.duration_seconds());
+    shorter_duration > 0 && overlap.saturating_mul(2) >= shorter_duration
+}
+
+/// Collapse cross-source duplicates while retaining the entry with the most
+/// useful programme metadata. The earliest reported start is kept on ties.
+pub fn deduplicate_programmes(mut programmes: Vec<Programme>) -> Vec<Programme> {
+    programmes.sort_by(|left, right| {
+        left.channel_id.cmp(&right.channel_id).then(left.start.cmp(&right.start))
+    });
+
+    let mut unique: Vec<Programme> = Vec::with_capacity(programmes.len());
+    for programme in programmes {
+        if let Some(existing) = unique.iter_mut().find(|existing| programmes_are_duplicates(existing, &programme)) {
+            let metadata_score = |entry: &Programme| {
+                usize::from(entry.subtitle.as_deref().is_some_and(|value| !value.trim().is_empty()))
+                    + usize::from(entry.description.as_deref().is_some_and(|value| !value.trim().is_empty())) * 2
+                    + usize::from(entry.category.as_deref().is_some_and(|value| !value.trim().is_empty()))
+            };
+            if metadata_score(&programme) > metadata_score(existing) {
+                *existing = programme;
+            }
+        } else {
+            unique.push(programme);
+        }
+    }
+    unique.sort_by(|left, right| left.start.cmp(&right.start));
+    unique
+}
+
 /// In-memory EPG index. Persistence and XMLTV/DVB ingestion live in separate layers.
 #[derive(Debug, Default, Clone)]
 pub struct EpgGuide {
@@ -38,7 +97,8 @@ impl EpgGuide {
         } else {
             entries.push(programme);
         }
-        entries.sort_by_key(|p| p.start);
+        let deduplicated = deduplicate_programmes(std::mem::take(entries));
+        *entries = deduplicated;
     }
 
     pub fn now(&self, channel_id: &str, timestamp: i64) -> Option<&Programme> {
