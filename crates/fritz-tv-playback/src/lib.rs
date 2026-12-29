@@ -403,16 +403,17 @@ impl Player {
         // need-data/enough-data/seek-data signals. Disable their per-buffer
         // emission overhead on the high-rate SAT>IP receive path.
         appsrc.set_property("emit-signals", false);
-        // Never block the SAT>IP UDP receive loop inside appsrc: doing so stops
-        // draining the kernel socket and makes the watchdog misclassify a
-        // downstream decoder stall as transport silence. Keep a large bounded
-        // handoff and drop the oldest queued RTP only as a last-resort overload
-        // policy; the jitter buffer/demux can then recover on subsequent packets.
-        appsrc.set_property("block", false);
+        // The live RTP receiver must never block on a slow decoder: it needs
+        // to keep draining the UDP socket, so retain its bounded downstream-drop
+        // overload policy. File-backed MPEG-TS playback is different: dropping
+        // appsrc buffers permanently loses recorded frames. Apply back-pressure
+        // to its reader thread instead, allowing it to pause until GStreamer
+        // catches up without losing any transport-stream data.
+        appsrc.set_property("block", !rtp_source);
         appsrc.set_property("max-bytes", 32 * 1024 * 1024u64);
         appsrc.set_property("max-buffers", 32_768u64);
         appsrc.set_property("max-time", 0u64);
-        appsrc.set_property_from_str("leaky-type", "downstream");
+        appsrc.set_property_from_str("leaky-type", if rtp_source { "downstream" } else { "none" });
         let source_caps = if rtp_source {
             gst::Caps::builder("application/x-rtp")
                 .field("media", "video")
