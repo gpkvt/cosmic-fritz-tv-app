@@ -1066,6 +1066,11 @@ impl cosmic::Application for TvApp {
                     stale && (rtp_stalled || receiver_finished) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
+                    // SelectChannel resolves its index against the visible page.
+                    // Restore the page on which playback was started before
+                    // requesting a reconnect; otherwise navigating to Guide or
+                    // Settings makes SelectChannel a no-op.
+                    self.page = self.selected_channel_page.unwrap_or(Page::Tv);
                     self.status = "SAT>IP stream stopped; reconnecting automatically…".into();
                     self.log_entries.push(format!("{}  SAT>IP receiver stopped or transport stalled; reconnecting channel.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                     let task = self.update(Message::SelectChannel(index));
