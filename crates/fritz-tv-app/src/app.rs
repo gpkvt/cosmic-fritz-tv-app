@@ -2581,7 +2581,10 @@ impl TvApp {
                         .on_release(Message::DropChannel(Page::Tv, index))
                         .on_right_press(Message::FavoriteRightPress(Page::Tv, index))
                         .on_right_release(Message::FavoriteRightRelease(Page::Tv, index)),
-                    widget::text::body("Click to tune · drag to reorder · right-click and hold to toggle favourite"),
+                    widget::column::with_capacity(2)
+                        .push(widget::text::body(channel.name.clone()))
+                        .push(widget::text::caption("Click to tune · drag to reorder · right-click and hold to toggle favourite"))
+                        .spacing(4),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 list = list.push(widget::container(draggable_logo)
@@ -3123,7 +3126,10 @@ impl TvApp {
                         .on_release(Message::DropChannel(Page::Radio, index))
                         .on_right_press(Message::FavoriteRightPress(Page::Radio, index))
                         .on_right_release(Message::FavoriteRightRelease(Page::Radio, index)),
-                    widget::text::body("Click to play · drag to reorder · right-click and hold to toggle favourite"),
+                    widget::column::with_capacity(2)
+                        .push(widget::text::body(station.name.clone()))
+                        .push(widget::text::caption("Click to play · drag to reorder · right-click and hold to toggle favourite"))
+                        .spacing(4),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 stations = stations.push(widget::container(selected)
