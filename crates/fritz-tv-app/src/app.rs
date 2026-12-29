@@ -2540,7 +2540,7 @@ impl TvApp {
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(1);
         list = list.push(widget::row::with_capacity(2)
-            .push(widget::text::title3("TV CHANNELS"))
+            .push(widget::text::title3("Choose channel"))
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
                 .on_press(Message::ToggleChannelFilterMenu)
                 .width(Length::Fixed(24.0)))
@@ -2561,8 +2561,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(48.0)).height(Length::Fixed(54.0)))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
+                             .width(Length::Fixed(96.0)).height(Length::Fixed(108.0)))
+                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2572,7 +2572,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
+                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2582,7 +2582,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(88.0))
+                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
