@@ -101,6 +101,38 @@ impl TimeshiftStore {
         Ok(Self { state: Arc::new(Mutex::new(state)) })
     }
 
+    /// Reconfigure this shared store in place. Existing writer handles are
+    /// invalidated by a generation change, preventing old and new channel
+    /// sessions from interleaving even when the directory remains the same.
+    pub fn reconfigure(
+        &self,
+        directory: impl AsRef<Path>,
+        segment_bytes: u64,
+        max_segments: usize,
+    ) -> Result<(), TimeshiftError> {
+        if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "segment size must be a positive multiple of 188 bytes",
+            ));
+        }
+        if max_segments < 2 {
+            return Err(TimeshiftError::InvalidConfig(
+                "at least two segments are required for safe rollover",
+            ));
+        }
+        let directory = directory.as_ref().to_path_buf();
+        fs::create_dir_all(&directory)?;
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        state.generation = state.generation.wrapping_add(1);
+        reset_store_state(&mut state)?;
+        state.directory = directory;
+        state.segment_bytes = segment_bytes;
+        state.max_segments = max_segments;
+        state.current_slot = 0;
+        reset_store_state(&mut state)?;
+        Ok(())
+    }
+
     /// Append transport bytes for callers that manage the store directly.
     pub fn append(&self, bytes: &[u8]) -> Result<u64, TimeshiftError> {
         let generation = self.generation()?;
@@ -583,6 +615,27 @@ mod tests {
         assert_eq!(chunk, vec![2; 188]);
         assert_eq!(cursor.offset(), 188 * 3);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reconfigure_invalidates_old_generation_and_changes_capacity() {
+        let first_dir = temp_dir();
+        let second_dir = temp_dir();
+        let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
+        let first_generation = store.generation().unwrap();
+        store.append_for_generation(first_generation, &vec![1; 188]).unwrap();
+        store.reconfigure(&second_dir, 188 * 4, 3).unwrap();
+        assert!(matches!(
+            store.append_for_generation(first_generation, &vec![2; 188]),
+            Err(TimeshiftError::StaleSession)
+        ));
+        assert_eq!(store.window().unwrap().capacity_bytes, 188 * 12);
+        store.append(&vec![3; 188]).unwrap();
+        let mut output = vec![0; 188];
+        store.read_at(0, &mut output).unwrap();
+        assert_eq!(output, vec![3; 188]);
+        let _ = fs::remove_dir_all(first_dir);
+        let _ = fs::remove_dir_all(second_dir);
     }
 
     #[test]
