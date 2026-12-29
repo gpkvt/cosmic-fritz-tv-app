@@ -4,30 +4,10 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex, OnceLock}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
-
-fn channel_logo_display_size(path: &str) -> (f32, f32) {
-    static DIMENSIONS: OnceLock<Mutex<HashMap<String, (f32, f32)>>> = OnceLock::new();
-    let cache = DIMENSIONS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(cache) = cache.lock() {
-        if let Some(size) = cache.get(path) { return *size; }
-    }
-    let size = image::image_dimensions(path)
-        .ok()
-        .filter(|(width, height)| *width > 0 && *height > 0)
-        .map(|(width, height)| {
-            // Keep logos legible while bounding the channel rail. The
-            // image keeps its aspect ratio and never exceeds the 256px slot.
-            let scale = (256.0 / width as f32).min(256.0 / height as f32);
-            (width as f32 * scale, height as f32 * scale)
-        })
-        .unwrap_or((256.0, 256.0));
-    if let Ok(mut cache) = cache.lock() { cache.insert(path.to_owned(), size); }
-    size
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page { Tv, Radio, Guide, Recordings, Settings, Log }
@@ -2538,64 +2518,108 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        // Size the sidebar to the widest visible logo plus its favourite
-        // control. This gives 256px-minimum artwork real room without letting
-        // the channel rows expand across the video/window.
-        let channel_list_width = channels.iter()
-            .filter(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url))
-            .filter_map(|channel| channel.logo.as_deref())
-            .map(|path| channel_logo_display_size(path).0)
-            .fold(256.0_f32, f32::max) + 56.0)
-            .min(320.0);
+        // The channel rail has one fixed viewport. Wide logos keep their
+        // natural aspect ratio and scroll horizontally inside each row.
+        const CHANNEL_RAIL_WIDTH: f32 = 320.0;
+        const LOGO_SHORT_SIDE: f32 = 256.0;
+        const LOGO_PADDING: f32 = 10.0;
+        const FAVORITE_WIDTH: f32 = 28.0;
+        const ROW_GAP: f32 = 8.0;
+
         let mut list = widget::column::with_capacity(channels.len().max(1))
-            .width(Length::Fixed(channel_list_width))
+            .width(Length::Fixed(CHANNEL_RAIL_WIDTH))
             .spacing(8);
-        list = list.push(widget::row::with_capacity(1)
-            .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
-                .on_press(Message::ToggleChannelFilterMenu)
-                .width(Length::Fixed(24.0))));
+
+        let filter_button = widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
+            .on_press(Message::ToggleChannelFilterMenu)
+            .width(Length::Fixed(28.0))
+            .height(Length::Fixed(28.0))
+            .padding(0);
+        list = list.push(widget::container(filter_button).width(Length::Fixed(CHANNEL_RAIL_WIDTH)));
+
         if self.channel_filter_menu_open {
-            list = list.push(widget::button::text(if self.favorites_only { "Show all channels" } else { "Show favourites" })
-                .on_press(Message::ToggleFavoritesOnly));
+            let filter_label = if self.favorites_only { "Show all channels" } else { "Show favourites" };
+            list = list.push(widget::container(
+                widget::button::text(filter_label)
+                    .on_press(Message::ToggleFavoritesOnly)
+                    .width(Length::Shrink)
+            ).width(Length::Fixed(CHANNEL_RAIL_WIDTH)));
         }
+
         if channels.is_empty() {
-            list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
+            list = list.push(widget::text::body(
+                "No channels loaded. Import an M3U or M3U8 playlist to get started."
+            ));
         } else {
             if self.favorites_only && !channels.iter().any(|channel| self.favorite_urls.contains(&channel.url)) {
-                list = list.push(widget::text::body("No favourite channels yet. Mark channels with ☆ to add them."));
+                list = list.push(widget::text::body(
+                    "No favourite channels yet. Mark channels with ☆ to add them."
+                ));
             }
-            for (index, channel) in channels.iter().enumerate().filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
-                let logo: Element<'_, Message> = channel.logo.as_ref()
-                    .map(|path| {
-                        let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                        let (logo_width, logo_height) = channel_logo_display_size(path);
-                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                        widget::container(widget::image(handle)
-                             .width(Length::Fixed(logo_width)).height(Length::Fixed(logo_height)))
-                            .width(Length::Shrink).height(Length::Fixed(logo_height + 20.0))
-                            .padding(10)
-                            .center_y(Length::Fill)
-                            .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
-                            .into()
+
+            for (index, channel) in channels.iter().enumerate()
+                .filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url))
+            {
+                let (logo_width, logo_height) = channel.logo.as_deref()
+                    .and_then(|path| image::image_dimensions(path).ok())
+                    .filter(|(width, height)| *width > 0 && *height > 0)
+                    .map(|(width, height)| {
+                        let scale = LOGO_SHORT_SIDE / width.min(height) as f32;
+                        (width as f32 * scale, height as f32 * scale)
                     })
-                    .unwrap_or_else(|| {
-                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                        widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(256.0)).height(Length::Fixed(276.0))
-                            .padding(10)
-                            .center_y(Length::Fill)
-                            .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
-                            .into()
-                    });
-                let selected: Element<'_, Message> = widget::tooltip(
+                    .unwrap_or((LOGO_SHORT_SIDE, LOGO_SHORT_SIDE));
+
+                let card_width = logo_width + LOGO_PADDING * 2.0;
+                let card_height = logo_height + LOGO_PADDING * 2.0;
+                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+
+                let logo_card: Element<'_, Message> = if let Some(path) = channel.logo.as_deref() {
+                    let handle = cosmic::iced::widget::image::Handle::from_path(path.to_owned());
+                    widget::container(
+                        widget::image(handle)
+                            .width(Length::Fixed(logo_width))
+                            .height(Length::Fixed(logo_height))
+                            .content_fit(cosmic::iced::ContentFit::Contain)
+                    )
+                    .width(Length::Fixed(card_width))
+                    .height(Length::Fixed(card_height))
+                    .padding(LOGO_PADDING)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .style(move |_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: accent.scale_alpha(0.30),
+                            width: 1.0,
+                            radius: 7.0.into(),
+                        }))
+                    .into()
+                } else {
+                    widget::container(widget::text::title2("▣"))
+                        .width(Length::Fixed(card_width))
+                        .height(Length::Fixed(card_height))
+                        .padding(LOGO_PADDING)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .style(move |_| widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: accent.scale_alpha(0.30),
+                                width: 1.0,
+                                radius: 7.0.into(),
+                            }))
+                        .into()
+                };
+
+                let draggable_logo: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
-                        widget::container(logo)
-                            .width(Length::Shrink).height(Length::Shrink)
-                            .center_y(Length::Fill)
+                        widget::container(logo_card)
+                            .width(Length::Fixed(card_width))
+                            .height(Length::Fixed(card_height))
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
                     .on_enter(Message::HoverChannelDrop(Page::Tv, index))
@@ -2605,38 +2629,59 @@ impl TvApp {
                     widget::text::body("Drag to reorder · right-click and hold 550 ms to toggle favourite"),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
+
                 let favorite = self.favorite_urls.contains(&channel.url);
-                let actions = widget::row::with_capacity(1)
-                    .push(widget::button::text(if favorite { "★" } else { "☆" })
-                        .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(28.0))
-                        .height(Length::Fixed(channel.logo.as_deref().map(|path| channel_logo_display_size(path).1 + 20.0).unwrap_or(276.0)))
-                        .padding(0))
-                    .spacing(8)
-                    .align_y(Alignment::Center);
-                let is_drop_target = self.drag_target == Some((Page::Tv, index)) && self.drag_source.is_some();
+                let favorite_button = widget::button::text(if favorite { "★" } else { "☆" })
+                    .on_press(Message::ToggleFavorite(channel.url.clone()))
+                    .width(Length::Fixed(FAVORITE_WIDTH))
+                    .height(Length::Fixed(card_height))
+                    .padding(0);
+
+                let is_drop_target = self.drag_target == Some((Page::Tv, index))
+                    && self.drag_source.is_some();
                 let is_drag_source = self.drag_source == Some((Page::Tv, index));
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                list = list.push(widget::container(
-                    widget::row::with_capacity(2)
-                        .push(selected)
-                        .push(actions)
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .width(Length::Shrink)
-                )
-                .width(Length::Shrink)
-                .padding(0)
-                .style(move |_| {
-                    let style = widget::container::Style::default();
-                    if is_drop_target {
-                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.22)))
-                            .border(cosmic::iced::Border { color: drop_accent, width: 2.0, radius: 7.0.into() })
-                    } else if is_drag_source {
-                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.08)))
-                            .border(cosmic::iced::Border { color: drop_accent.scale_alpha(0.75), width: 1.5, radius: 7.0.into() })
-                    } else { style }
-                }));
+                let row_width = card_width + ROW_GAP + FAVORITE_WIDTH;
+
+                let row = widget::row::with_capacity(2)
+                    .push(draggable_logo)
+                    .push(favorite_button)
+                    .spacing(ROW_GAP)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fixed(row_width))
+                    .height(Length::Fixed(card_height));
+
+                let horizontal_row = widget::scrollable(row)
+                    .horizontal()
+                    .width(Length::Fixed(CHANNEL_RAIL_WIDTH))
+                    .height(Length::Fixed(card_height));
+
+                list = list.push(
+                    widget::container(horizontal_row)
+                        .width(Length::Fixed(CHANNEL_RAIL_WIDTH))
+                        .height(Length::Fixed(card_height))
+                        .padding(0)
+                        .style(move |_| {
+                            let style = widget::container::Style::default();
+                            if is_drop_target {
+                                style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.22)))
+                                    .border(cosmic::iced::Border {
+                                        color: drop_accent,
+                                        width: 2.0,
+                                        radius: 7.0.into(),
+                                    })
+                            } else if is_drag_source {
+                                style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.08)))
+                                    .border(cosmic::iced::Border {
+                                        color: drop_accent.scale_alpha(0.75),
+                                        width: 1.5,
+                                        radius: 7.0.into(),
+                                    })
+                            } else {
+                                style
+                            }
+                        })
+                );
             }
         }
 
@@ -2772,7 +2817,7 @@ impl TvApp {
         content
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
-                    .width(Length::Fixed(channel_list_width))
+                    .width(Length::Fixed(320.0))
                     .height(Length::Fill))
                 .push(preview)
                 .spacing(20)
