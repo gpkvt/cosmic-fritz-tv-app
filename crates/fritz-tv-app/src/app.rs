@@ -604,7 +604,8 @@ impl cosmic::Application for TvApp {
             let left = widget::row::with_capacity(6)
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
-                .push(widget::text::caption("●  Record unavailable"))
+                .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
+                    .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
@@ -848,7 +849,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_bool_preference("auto-delete-viewed", enabled) {
                     self.status = format!("Could not save watched-recording cleanup preference: {error}");
                 } else {
-                    self.status = if enabled { "Watched recordings will be eligible for automatic deletion when recording support is available.".into() }
+                    self.status = if enabled { "Watched-recording cleanup preference saved; automatic deletion is not active yet.".into() }
                         else { "Automatic deletion of watched recordings is disabled.".into() };
                 }
             }
@@ -857,7 +858,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_bool_preference("auto-delete-older", enabled) {
                     self.status = format!("Could not save recording retention preference: {error}");
                 } else {
-                    self.status = if enabled { format!("Recordings older than {} days will be eligible for automatic deletion when recording support is available.", self.recording_retention_days) }
+                    self.status = if enabled { format!("Age-based cleanup preference saved ({} days); automatic deletion is not active yet.", self.recording_retention_days) }
                         else { "Age-based automatic recording deletion is disabled.".into() };
                 }
             }
@@ -891,9 +892,9 @@ impl cosmic::Application for TvApp {
                     self.status = format!("Could not save recording-list retention preference: {error}");
                 } else {
                     self.status = if enabled {
-                        "Completed recordings will remain in the recordings list until manually removed.".into()
+                        "Completed recording files remain on disk until manually deleted.".into()
                     } else {
-                        format!("Completed recordings will be removed from the list after {} days.", self.recording_list_retention_days)
+                        format!("The {}-day list-retention preference is saved; file cleanup is not active yet.", self.recording_list_retention_days)
                     };
                 }
             }
