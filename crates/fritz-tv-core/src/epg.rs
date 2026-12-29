@@ -148,6 +148,41 @@ mod tests {
     }
 
     #[test]
+    fn filters_same_programme_with_small_start_time_drift() {
+        let first = programme("xmltv", 10_000, 13_600, "Evening News");
+        let mut second = programme("eit", 10_240, 13_840, " evening-news ");
+        second.description = Some("Full programme description".into());
+
+        let filtered = deduplicate_programmes(vec![first, second]);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, "eit");
+        assert_eq!(filtered[0].description.as_deref(), Some("Full programme description"));
+    }
+
+    #[test]
+    fn does_not_merge_different_channels_or_distinct_episode_subtitles() {
+        let first = programme("one", 10_000, 13_600, "Drama");
+        let mut other_channel = programme("two", 10_120, 13_720, "Drama");
+        other_channel.channel_id = "another-channel".into();
+        let mut other_episode = programme("three", 10_120, 13_720, "Drama");
+        other_episode.subtitle = Some("Episode 2".into());
+        let mut first_episode = first.clone();
+        first_episode.subtitle = Some("Episode 1".into());
+
+        assert!(!programmes_are_duplicates(&first, &other_channel));
+        assert!(!programmes_are_duplicates(&first_episode, &other_episode));
+        assert_eq!(deduplicate_programmes(vec![first_episode, other_episode, other_channel]).len(), 3);
+    }
+
+    #[test]
+    fn does_not_merge_same_title_when_start_times_are_too_far_apart() {
+        let first = programme("one", 10_000, 13_600, "News");
+        let second = programme("two", 10_301, 13_901, "News");
+        assert!(!programmes_are_duplicates(&first, &second));
+        assert_eq!(deduplicate_programmes(vec![first, second]).len(), 2);
+    }
+
+    #[test]
     fn programme_end_is_exclusive() {
         assert!(!programme("1", 100, 200, "Test").contains(200));
     }
