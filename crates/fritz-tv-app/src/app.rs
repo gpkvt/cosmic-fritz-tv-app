@@ -2242,11 +2242,15 @@ impl TvApp {
         let mut content = widget::column::with_capacity(12)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::title3("Live recording"))
-            .push(widget::row::with_capacity(2)
-                .push(widget::text::body(recording_status).width(Length::Fill))
-                .push(widget::button::text("■  Stop recording")
-                    .on_press(Message::StopRecording))
-                .align_y(Alignment::Center))
+            .push(if self.recording_active {
+                widget::row::with_capacity(2)
+                    .push(widget::text::body(recording_status).width(Length::Fill))
+                    .push(widget::button::text("■  Stop recording").on_press(Message::StopRecording))
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                widget::text::body(recording_status).into()
+            })
             .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. Recording uses a separate tuner and continues when you change or stop live playback."))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
@@ -2777,7 +2781,7 @@ impl TvApp {
             .push(widget::text::caption(if self.keep_recordings_forever {
                 "Housekeeping will not remove completed recordings from the list. You can remove entries manually."
             } else {
-                "Default: 14 days after a recording finishes. Housekeeping removes the list entry, not the video file."
+                "Default: 14 days after a recording finishes. Automatic cleanup is not active yet; files remain on disk until you delete them manually."
             }))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
@@ -2800,7 +2804,7 @@ impl TvApp {
                     .width(Length::Fixed(100.0)))
                 .push(widget::text::body("days"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("Retention preferences are saved now. Automatic cleanup will take effect when local recording and watched-status tracking are implemented."))
+            .push(widget::text::caption("Retention preferences are saved, but automatic deletion by age or watched status is not active yet."))
             .push(widget::text::title3("Channel logos"))
             .push(widget::button::text(if self.logo_download_active { "Downloading logos…" } else { "Download all channel logos" }).on_press(Message::DownloadAllChannelLogos))
             .push(widget::text::caption(if self.logo_download_active {
