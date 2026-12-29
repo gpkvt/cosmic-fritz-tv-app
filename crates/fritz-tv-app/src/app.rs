@@ -3239,9 +3239,7 @@ impl TvApp {
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
-        widget::scrollable(widget::column::with_capacity(20)
-            .push(widget::text::title1("Settings"))
-            .push(widget::text::title3("Interface"))
+        let interface = widget::column::with_capacity(3)
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.log_tab_visible).on_toggle(Message::SetLogTabVisible))
                 .push(widget::text::body("Show Log tab in the navigation bar"))
@@ -3249,14 +3247,14 @@ impl TvApp {
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.teletext_enabled).on_toggle(Message::SetTeletextEnabled))
                 .push(widget::text::body("Show Teletext controls and navigation options"))
-                .spacing(8)
-                .align_y(Alignment::Center))
+                .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.status_bar_visible).on_toggle(Message::SetStatusBarVisible))
                 .push(widget::text::body("Show status bar at the bottom of the window"))
-                .spacing(8)
-                .align_y(Alignment::Center))
-            .push(widget::text::title3("Playback"))
+                .spacing(8).align_y(Alignment::Center))
+            .spacing(10);
+
+        let playback = widget::column::with_capacity(2)
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
@@ -3267,8 +3265,10 @@ impl TvApp {
                     .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
-            .push(widget::text::title3("Recording storage"))
-            .push(widget::text::title3("Recordings list housekeeping"))
+            .spacing(8);
+
+        let recordings = widget::column::with_capacity(8)
+            .push(widget::text::title3("Recording list"))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.keep_recordings_forever).on_toggle(Message::SetKeepRecordingsForever))
                 .push(widget::text::body("Keep completed recordings in the list forever"))
@@ -3284,6 +3284,8 @@ impl TvApp {
             } else {
                 "Default: 14 days after a recording finishes. Automatic cleanup is not active yet; files remain on disk until you delete them manually."
             }))
+            .push(widget::divider::horizontal())
+            .push(widget::text::title3("Recording estimates and cleanup"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
                     .on_input(Message::RecordingBitrateChanged)
@@ -3306,13 +3308,19 @@ impl TvApp {
                 .push(widget::text::body("days"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("Retention preferences are saved, but automatic deletion by age or watched status is not active yet."))
-            .push(widget::text::title3("Channel logos"))
-            .push(widget::button::text(if self.logo_download_active { "Downloading logos…" } else { "Download all channel logos" }).on_press(Message::DownloadAllChannelLogos))
+            .spacing(10);
+
+        let artwork = widget::column::with_capacity(3)
+            .push(widget::button::text(if self.logo_download_active { "Downloading logos…" } else { "Download all channel logos" })
+                .on_press(Message::DownloadAllChannelLogos))
             .push(widget::text::caption(if self.logo_download_active {
                 let (done, total) = self.logo_download_progress.lock().map(|progress| *progress).unwrap_or((0, 0));
                 format!("Downloading and caching logos: {done} of {total} channels checked ({}%).", if total > 0 { done.saturating_mul(100) / total } else { 0 })
             } else { "Downloads and caches available logos for all imported TV channels.".into() }))
-            .push(widget::text::title3("TV sources"))
+            .push(widget::text::caption("Logos are reused in the channel list, guide and on-screen programme information."))
+            .spacing(8);
+
+        let sources = widget::column::with_capacity(10)
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD and SD channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
@@ -3323,6 +3331,7 @@ impl TvApp {
             } else {
                 "Discovery checks the local network using SSDP, then tries fritz.box DNS if no SAT>IP response is found."
             }))
+            .push(widget::divider::horizontal())
             .push(widget::text::title3("Manual FRITZ!Box address"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("192.168.178.1", &self.fritzbox_address)
@@ -3345,22 +3354,66 @@ impl TvApp {
                 .push(widget::checkbox(self.clear_channels_on_import)
                     .on_toggle(Message::ClearChannelsOnImportChanged))
                 .push(widget::text::body("Clear existing channel imports before importing"))
-                .spacing(8)
-                .align_y(Alignment::Center))
+                .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("When enabled, a successful FRITZ!Box or M3U import replaces all imported channel sources. If disabled, imports are added or updated by source."))
             .push(widget::button::text("Clear all channel imports")
                 .on_press(Message::ClearChannelImports))
             .push(widget::text::caption("Removes every imported channel source and its channels from the local library. EPG data and reminders are retained."))
-            .push(widget::text::title3("Programme guide"))
+            .spacing(10);
+
+        let guide = widget::column::with_capacity(3)
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
-            .push(widget::text::title3("Channel artwork"))
-            .push(widget::text::body("Channel logos are read from tvg-logo / logo metadata in imported M3U playlists, downloaded and cached locally, then reused in the channel list, guide and on-screen programme information. FRITZ!Box does not document a separate public logo API. Logos are imported only when the channel list supplies tvg-logo / logo URLs."))
+            .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
+            .spacing(8);
+
+        let sections = widget::column::with_capacity(6)
+            .push(settings_section("INTERFACE", "Navigation, accessibility and on-screen controls", interface.into()))
+            .push(settings_section("PLAYBACK", "Network buffering and stream stability", playback.into()))
+            .push(settings_section("RECORDING STORAGE", "Recording list behaviour, estimates and retention preferences", recordings.into()))
+            .push(settings_section("CHANNEL ARTWORK", "Logos and cached channel images", artwork.into()))
+            .push(settings_section("TV SOURCES", "FRITZ!Box SAT>IP servers and M3U playlists", sources.into()))
+            .push(settings_section("PROGRAMME GUIDE", "EPG imports and background guide collection", guide.into()))
+            .spacing(14);
+
+        widget::scrollable(widget::column::with_capacity(2)
+            .push(widget::text::title1("Settings"))
+            .push(sections.spacing(14))
             .spacing(16))
             .height(Length::Fill)
             .into()
     }
 
+}
+
+fn settings_section<'a>(
+    label: &'static str,
+    description: &'static str,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let heading = widget::column::with_capacity(2)
+        .push(widget::text::title3(label))
+        .push(widget::text::caption(description))
+        .spacing(3);
+    widget::container(
+        widget::column::with_capacity(2)
+            .push(heading)
+            .push(widget::divider::horizontal())
+            .push(content)
+            .spacing(12)
+    )
+    .width(Length::Fill)
+    .padding([14, 16])
+    .style(|_| widget::container::Style::default()
+        .background(cosmic::iced::Background::Color(
+            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.46)
+        ))
+        .border(cosmic::iced::Border {
+            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.28),
+            width: 1.0,
+            radius: 12.0.into(),
+        }))
+    .into()
 }
 
 /// Render decoded broadcast frames directly into a persistent WGPU texture.
