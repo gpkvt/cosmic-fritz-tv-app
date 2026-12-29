@@ -3310,10 +3310,12 @@ impl TvApp {
         let saved_recording_count = saved_recordings.len();
         let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(10);
         if saved_recordings.is_empty() {
-            saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
+            saved_rows = saved_rows.push(widget::text::caption("No saved recordings yet."));
         } else {
             for (filename, bytes) in saved_recordings {
-                let title = filename.strip_suffix(".ts").unwrap_or(&filename);
+                let partial = filename.ends_with(".partial.ts");
+                let title = filename.strip_suffix(".partial.ts")
+                    .or_else(|| filename.strip_suffix(".ts")).unwrap_or(&filename);
                 let row: Element<'_, Message> = if self.recording_editing.as_deref() == Some(filename.as_str()) {
                     widget::column::with_capacity(2)
                         .push(widget::text_input("Recording title", &self.recording_edit_title)
@@ -3324,13 +3326,20 @@ impl TvApp {
                             .spacing(8))
                         .spacing(6).into()
                 } else {
-                    widget::row::with_capacity(4)
-                        .push(widget::column::with_capacity(2)
+                    let mut actions = widget::row::with_capacity(2).spacing(8);
+                    if !partial {
+                        actions = actions.push(widget::button::text("Edit")
+                            .on_press(Message::EditRecording(filename.clone())));
+                    }
+                    actions = actions.push(widget::button::text("Delete")
+                        .on_press(Message::DeleteRecording(filename.clone())));
+                    widget::row::with_capacity(2)
+                        .push(widget::column::with_capacity(3)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
+                            .push(widget::text::caption(if partial { "Partial recording" } else { "Completed" }))
                             .width(Length::Fill).spacing(3))
-                        .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
-                        .push(widget::button::text("Delete").on_press(Message::DeleteRecording(filename.clone())))
+                        .push(actions)
                         .spacing(8).align_y(Alignment::Center).into()
                 };
                 saved_rows = saved_rows.push(widget::container(row)
@@ -3371,7 +3380,7 @@ impl TvApp {
             .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
             .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
             .push(widget::text::title3("Recording library"))
-            .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
+            .push(widget::text::caption("Rename completed recordings or delete completed and preserved partial recordings. Active recordings are protected."))
             .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
