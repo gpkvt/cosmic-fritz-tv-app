@@ -2,7 +2,7 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
+use fritz_tv_playback::{PlaybackStats, Player, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
@@ -148,6 +148,7 @@ pub struct TvApp {
     drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, String, Instant)>,
     player: Option<Player>,
+    timeshift_store: Option<TimeshiftStore>,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -283,6 +284,11 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
+        // Keep a bounded on-disk window for SAT>IP timeshift. The cap is
+        // deliberately finite (2 GiB); storage location/capacity become
+        // user-configurable in the settings step.
+        let timeshift_store = app_data_dir().ok()
+            .and_then(|dir| TimeshiftStore::open(dir.join("timeshift"), 16 * 1024 * 1024, 128).ok());
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
@@ -300,6 +306,7 @@ impl cosmic::Application for TvApp {
             drag_target: None,
             favorite_right_press: None,
             player,
+            timeshift_store,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -1771,8 +1778,10 @@ impl cosmic::Application for TvApp {
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
+                                        let timeshift_writer = self.timeshift_store.as_ref()
+                                            .and_then(|store| TimeshiftWriter::spawn(store.clone(), 2048).ok());
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -5007,6 +5016,7 @@ async fn run_satip_stream(
     watch_ready: Arc<AtomicBool>,
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
+    timeshift_writer: Option<TimeshiftWriter>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5061,6 +5071,7 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
+    let mut timeshift_sequence = 0u64;
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
     let mut last_rate_update = Instant::now();
@@ -5247,6 +5258,23 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
+                // Persist the validated MPEG-TS payload on a dedicated bounded
+                // worker. A slow disk or full queue never blocks RTP reception;
+                // queue overflow invalidates the old timeshift window on the
+                // next accepted sequence rather than corrupting playback.
+                if let Some(writer) = &timeshift_writer {
+                    let sequence = timeshift_sequence;
+                    timeshift_sequence = timeshift_sequence.wrapping_add(1);
+                    match writer.try_append(sequence, transport_stream) {
+                        Ok(true) => {}
+                        Ok(false) => {}
+                        Err(error) => {
+                            if let Ok(mut entries) = satip_log.lock() {
+                                entries.push(format!("Timeshift capture unavailable: {error}"));
+                            }
+                        }
+                    }
+                }
                 if let Err(error) = input.push_rtp(&buffer[..length]) {
                     // Channel changes stop the receiver and replace the shared
                     // GStreamer pipeline immediately. The old appsrc can therefore
