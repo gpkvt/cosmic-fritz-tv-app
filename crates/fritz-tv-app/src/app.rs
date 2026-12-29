@@ -446,14 +446,16 @@ impl cosmic::Application for TvApp {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
             cosmic::iced::time::every(Duration::from_secs(10)).map(|_| Message::EpgTick),
-            cosmic::iced::time::every(Duration::from_millis(250)).map(|_| Message::FritzBoxDiscoveryTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
+        if self.fritzbox_discovery_active {
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
+                .map(|_| Message::FritzBoxDiscoveryTick));
+        }
         if self.playback_active {
-            // Refresh at the negotiated decoded frame cadence. DVB 25i sources
-            // are normally deinterlaced by GStreamer to 50 progressive frames/s.
-            // Avoid an unrelated fixed 60 Hz polling loop.
-            let frame_interval = if self.page == Page::Guide {
+            // Only refresh video at its decoded frame cadence while the TV page
+            // is visible. Other pages need only a low-rate watchdog/metadata tick.
+            let frame_interval = if self.page != Page::Tv {
                 Duration::from_secs(1)
             } else { self.player.as_ref()
                 .and_then(Player::latest_frame)
@@ -1204,7 +1206,6 @@ impl cosmic::Application for TvApp {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
-                if let Some(task) = self.persist_incoming_eit() { frame_tasks.push(task); }
                 if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
