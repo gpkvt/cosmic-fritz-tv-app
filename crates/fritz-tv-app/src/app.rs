@@ -19,9 +19,9 @@ fn channel_logo_display_size(path: &str) -> (f32, f32) {
         .ok()
         .filter(|(width, height)| *width > 0 && *height > 0)
         .map(|(width, height)| {
-            // Keep the source aspect ratio and scale until its shorter
-            // dimension is at least 256 px.
-            let scale = 256.0 / width.min(height) as f32;
+            // Keep logos legible while bounding the channel rail. The
+            // image keeps its aspect ratio and never exceeds the 256px slot.
+            let scale = (256.0 / width as f32).min(256.0 / height as f32);
             (width as f32 * scale, height as f32 * scale)
         })
         .unwrap_or((256.0, 256.0));
@@ -2545,8 +2545,11 @@ impl TvApp {
             .filter(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url))
             .filter_map(|channel| channel.logo.as_deref())
             .map(|path| channel_logo_display_size(path).0)
-            .fold(256.0_f32, f32::max) + 56.0;
-        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(8);
+            .fold(256.0_f32, f32::max) + 56.0)
+            .min(320.0);
+        let mut list = widget::column::with_capacity(channels.len().max(1))
+            .width(Length::Fixed(channel_list_width))
+            .spacing(8);
         list = list.push(widget::row::with_capacity(1)
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
                 .on_press(Message::ToggleChannelFilterMenu)
