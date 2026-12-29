@@ -6325,6 +6325,9 @@ async fn run_satip_stream(
     let mut diagnostic_valid_rtp = 0u64;
     let mut diagnostic_bytes = 0u64;
     let mut last_rtp_sequence: Option<u16> = None;
+    // The watchdog needs freshness, not a mutex write for every datagram.
+    // Publish activity at 4 Hz while keeping first-packet detection immediate.
+    let mut last_rtp_activity_publish: Option<Instant> = None;
     let mut rtp_sequence_gaps = 0u64;
     let mut rtp_sequence_reordered = 0u64;
     let mut timeshift_sequence = 0u64;
@@ -6623,10 +6626,13 @@ async fn run_satip_stream(
                 // Publish valid RTP immediately. MPEG-TS inspection, timeshift
                 // capture and EIT extraction are optional consumers and must not
                 // sit in front of the live media path.
-                if packet.payload_type == 33 {
+                if packet.payload_type == 33
+                    && last_rtp_activity_publish.map_or(true, |last| last.elapsed() >= Duration::from_millis(250))
+                {
                     if let Ok(mut activity) = rtp_activity.lock() {
                         *activity = Some(Instant::now());
                     }
+                    last_rtp_activity_publish = Some(Instant::now());
                 }
                 if let Err(error) = input.push_rtp(&buffer[..length]) {
                     match stop.try_recv() {
