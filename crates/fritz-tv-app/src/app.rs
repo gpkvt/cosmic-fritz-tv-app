@@ -2095,7 +2095,7 @@ impl cosmic::Application for TvApp {
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
                     // Do not tear down a healthy SAT>IP transport just because
                     // the decoder has not produced a frame yet. Re-tuning while RTP
-                    // is still arriving repeatedly resets the 60-second reserve and
+                    // is still arriving repeatedly resets the rolling live-edge queue and
                     // prevents the demuxer/decoder from recovering. Only reconnect
                     // when the RTP transport itself is idle or its receiver task ended.
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
@@ -3242,7 +3242,7 @@ impl TvApp {
                     .width(Length::Fixed(110.0)))
                 .push(widget::text::body("SAT>IP RTP jitter delay (milliseconds)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("A 60-second compressed transport-stream prebuffer holds data during decoder stalls. Playback starts as soon as 200 ms is queued; it does not wait for the full minute. The queue refills continuously during normal playback and can grow toward 60 seconds when downstream decoding falls behind. RTP jitter delay defaults to 200 ms and can be raised independently."))
+            .push(widget::text::caption("Live TV is consumed continuously. A short rolling transport queue absorbs brief scheduling stalls and drops old data if playback falls behind, keeping the stream near the live edge. RTP jitter delay is configured independently and absorbs packet reordering and network jitter."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
