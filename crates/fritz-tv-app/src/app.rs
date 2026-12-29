@@ -3020,7 +3020,7 @@ async fn run_satip_stream(
             // tying OPTIONS to an RTP receive timeout lets RTCP traffic starve
             // keepalives until the FRITZ!Box's 60-second session expires.
             _ = keepalive.tick() => {
-                if let Err(error) = lease.session().keep_alive_connection().await {
+                if let Err(error) = lease.session().keep_alive().await {
                     break Err(format!("SAT>IP keepalive failed: {error}"));
                 }
                 continue;
