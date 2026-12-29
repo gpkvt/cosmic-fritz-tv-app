@@ -1558,57 +1558,7 @@ impl cosmic::Application for TvApp {
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
-                            if let Some(player) = &self.player {
-                    for entry in player.take_diagnostics() {
-                        self.log_entries.push(format!(
-                            "{}  Watching tuner: {}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), entry
-                        ));
-                    }
-                    if let Some((title, artist)) = player.poll_metadata() {
-                        if let Some(artist) = artist { self.radio_now_playing.artist = Some(artist); }
-                        if let Some(title) = title {
-                            if self.radio_now_playing.artist.is_none() {
-                                if let Some((artist, track)) = title.split_once(" - ") {
-                                    self.radio_now_playing.artist = Some(artist.trim().to_owned());
-                                    self.radio_now_playing.title = Some(track.trim().to_owned());
-                                } else { self.radio_now_playing.title = Some(title); }
-                            } else { self.radio_now_playing.title = Some(title); }
-                        }
-                    }
-                    if let Some(error) = player.poll_error() {
-                        self.status = format!("Playback error: {error}");
-                        self.log_entries.push(format!(
-                            "{}  GStreamer playback error: {error}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                        ));
-                    } else if let Some(frame) = player.latest_frame() {
-                        let is_new = self.video_frame.as_ref()
-                            .map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new {
-                            let first_frame = self.video_frame.is_none();
-                            self.video_frame = Some(frame);
-                            self.last_video_frame_at = Some(Instant::now());
-                            if first_frame { self.status = "Live video received and decoded.".into(); }
-                        }
-                    }
-                    if let Some(frame) = player.latest_teletext_frame() {
-                        let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new && self.pending_teletext_frame.is_none() {
-                            self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
-                            let sequence = self.teletext_upload_generation;
-                            self.pending_teletext_frame = Some(frame.clone());
-                            frame_tasks.push(Task::perform(
-                                async move {
-                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
-                                        .await.ok().flatten()
-                                },
-                                move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
-                            ));
-                        }
-                    }
-                }
-                if self.log_entries.len() > 500 {
+                            if self.log_entries.len() > 500 {
                                 self.log_entries.drain(..self.log_entries.len() - 500);
                             }
                         }
@@ -1690,8 +1640,9 @@ impl cosmic::Application for TvApp {
             Message::StartRecording => {
                 if self.recording_active {
                     self.status = "A recording is already active.".into();
-                } else if self.satip_tuner_ready.load(Ordering::Acquire) {
-                    if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
+                } else if !self.satip_tuner_ready.load(Ordering::Acquire) {
+                    self.status = "Wait until the live SAT>IP stream has acquired its tuner before recording.".into();
+                } else if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
                     if let Some(channel) = self.tv_channels.get(index) {
                         let raw_url = if self.prefer_hd {
                             channel.hd_url.as_deref().unwrap_or(&channel.url)
@@ -1720,11 +1671,8 @@ impl cosmic::Application for TvApp {
                     } else {
                         self.status = "Select a TV channel before recording.".into();
                     }
-                    } else {
-                        self.status = "Select a SAT>IP TV channel before recording.".into();
-                    }
                 } else {
-                    self.status = "Wait until the live SAT>IP stream has acquired its tuner before recording.".into();
+                    self.status = "Select a SAT>IP TV channel before recording.".into();
                 }
             }
             Message::StopRecording => {
