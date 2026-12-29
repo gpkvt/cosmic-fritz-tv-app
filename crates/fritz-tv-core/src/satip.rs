@@ -444,6 +444,7 @@ impl<'a> RtpPacket<'a> {
 struct PortReservation {
     port: Option<u16>,
     available_ports: Arc<Mutex<Vec<u16>>>,
+    capacity: usize,
 }
 
 impl PortReservation {
@@ -503,12 +504,13 @@ impl TunerPool {
             timeout: Duration::from_secs(5),
             permits: Arc::new(Semaphore::new(max_tuners)),
             available_ports: Arc::new(Mutex::new(ports)),
+            capacity: max_tuners,
         })
     }
 
     /// Number of independently tunable frontends discovered from SAT>IP SDP.
     pub fn capacity(&self) -> usize {
-        self.permits.available_permits() + self.available_ports.lock().map(|ports| ports.len()).unwrap_or(0)
+        self.capacity
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
