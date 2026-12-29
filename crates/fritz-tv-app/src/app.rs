@@ -95,6 +95,8 @@ pub enum Message {
     SetAutoDeleteOlder(bool),
     RecordingRetentionDaysChanged(String),
     RecordingBitrateChanged(String),
+    SetKeepRecordingsForever(bool),
+    RecordingListRetentionDaysChanged(String),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -175,6 +177,8 @@ pub struct TvApp {
     auto_delete_older: bool,
     recording_retention_days: String,
     recording_bitrate_mbps: String,
+    keep_recordings_forever: bool,
+    recording_list_retention_days: String,
     logo_download_active: bool,
     logo_download_progress: Arc<Mutex<(usize, usize)>>,
     log_entries: Vec<String>,
@@ -307,6 +311,8 @@ impl cosmic::Application for TvApp {
             auto_delete_older: load_bool_preference("auto-delete-older", false),
             recording_retention_days: load_recording_retention_days(),
             recording_bitrate_mbps: load_recording_bitrate_mbps(),
+            keep_recordings_forever: load_bool_preference("keep-recordings-forever", false),
+            recording_list_retention_days: load_recording_list_retention_days(),
             status,
         };
         let title_task = app.core.main_window_id()
@@ -658,6 +664,30 @@ impl cosmic::Application for TvApp {
                         if (0.5..=100.0).contains(&rate) {
                             if let Err(error) = save_recording_bitrate_mbps(rate) {
                                 self.status = format!("Could not save estimated recording bitrate: {error}");
+                            }
+                        }
+                    }
+                }
+            }
+            Message::SetKeepRecordingsForever(enabled) => {
+                self.keep_recordings_forever = enabled;
+                if let Err(error) = save_bool_preference("keep-recordings-forever", enabled) {
+                    self.status = format!("Could not save recording-list retention preference: {error}");
+                } else {
+                    self.status = if enabled {
+                        "Completed recordings will remain in the recordings list until manually removed.".into()
+                    } else {
+                        format!("Completed recordings will be removed from the list after {} days.", self.recording_list_retention_days)
+                    };
+                }
+            }
+            Message::RecordingListRetentionDaysChanged(value) => {
+                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
+                    self.recording_list_retention_days = value.clone();
+                    if let Ok(days) = value.parse::<u32>() {
+                        if (1..=3650).contains(&days) {
+                            if let Err(error) = save_recording_list_retention_days(days) {
+                                self.status = format!("Could not save recordings-list retention period: {error}");
                             }
                         }
                     }
@@ -2128,6 +2158,22 @@ impl TvApp {
                 .spacing(8)
                 .align_y(Alignment::Center))
             .push(widget::text::title3("Recording storage"))
+            .push(widget::text::title3("Recordings list housekeeping"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.keep_recordings_forever).on_toggle(Message::SetKeepRecordingsForever))
+                .push(widget::text::body("Keep completed recordings in the list forever"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("14", &self.recording_list_retention_days)
+                    .on_input(Message::RecordingListRetentionDaysChanged)
+                    .width(Length::Fixed(100.0)))
+                .push(widget::text::body("Days before housekeeping removes list entries"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption(if self.keep_recordings_forever {
+                "Housekeeping will not remove completed recordings from the list. You can remove entries manually."
+            } else {
+                "Default: 14 days after a recording finishes. Housekeeping removes the list entry, not the video file."
+            }))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
                     .on_input(Message::RecordingBitrateChanged)
@@ -3332,6 +3378,25 @@ fn format_storage_size(bytes: u64) -> String {
     if size >= TB { format!("{:.2} TB", size / TB) }
     else if size >= GB { format!("{:.2} GB", size / GB) }
     else { format!("{:.0} MB", size / 1_000_000.0) }
+}
+
+fn load_recording_list_retention_days() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("recording-list-retention-days")).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|days| (1..=3650).contains(days))
+        .unwrap_or(14)
+        .to_string()
+}
+
+fn save_recording_list_retention_days(days: u32) -> Result<(), String> {
+    if !(1..=3650).contains(&days) {
+        return Err("Recordings-list retention must be between 1 and 3650 days.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("recording-list-retention-days"), days.to_string())
+        .map_err(|error| error.to_string())
 }
 
 fn load_status_bar_visible() -> bool {
