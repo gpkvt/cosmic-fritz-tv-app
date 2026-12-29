@@ -5428,6 +5428,7 @@ async fn run_satip_stream(
         let reader_input = input.clone();
         let reader_stop_thread = reader_stop.clone();
         let reader_cursor = timeshift_cursor.clone();
+        let reader_bitrate = bitrate.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
@@ -5436,10 +5437,34 @@ async fn run_satip_stream(
                         .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(7 * 188)));
                     match next {
                         Some(Ok(Some(bytes))) => {
+                            let byte_count = bytes.len();
                             if reader_input.push_ts(&bytes).is_err() {
                                 if reader_stop_thread.load(Ordering::Acquire) { break; }
                                 std::thread::sleep(Duration::from_millis(10));
+                                continue;
                             }
+
+                            // Disk reads can run much faster than the broadcast.
+                            // Pace MPEG-TS into GStreamer at the measured transport
+                            // bitrate so a rewind remains rewound instead of racing
+                            // through the ring and snapping back to the live edge.
+                            let bits_per_second = reader_bitrate.lock().ok()
+                                .and_then(|slot| slot.as_ref().and_then(|value| {
+                                    let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
+                                    if value.contains("Mbit/s") {
+                                        Some((number * 1_000_000.0) as u64)
+                                    } else if value.contains("kbit/s") {
+                                        Some((number * 1_000.0) as u64)
+                                    } else {
+                                        None
+                                    }
+                                }))
+                                .filter(|rate| *rate > 0)
+                                .unwrap_or(8_000_000);
+                            let pacing = Duration::from_secs_f64(
+                                (byte_count as f64 * 8.0 / bits_per_second as f64).clamp(0.0005, 1.0)
+                            );
+                            std::thread::sleep(pacing);
                         }
                         Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
                         Some(Err(_)) => {
