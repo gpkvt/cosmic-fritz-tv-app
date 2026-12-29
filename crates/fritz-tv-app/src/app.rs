@@ -3063,7 +3063,7 @@ impl TvApp {
                     .width(Length::Fixed(110.0)))
                 .push(widget::text::body("SAT>IP RTP jitter delay (milliseconds)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("Live TV is consumed continuously. A short rolling transport queue absorbs brief scheduling stalls and drops old data if playback falls behind, keeping the stream near the live edge. RTP jitter delay is configured independently and absorbs packet reordering and network jitter."))
+            .push(widget::text::caption("SAT>IP playback uses a large kernel receive queue, bounded GStreamer input and decoder queues, and an RTP jitter buffer to absorb short network and scheduling bursts. The receiver applies back-pressure instead of intentionally discarding transport packets. Larger jitter delays improve tolerance of packet reordering but add live-playback delay."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
