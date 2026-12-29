@@ -62,7 +62,7 @@ pub async fn record(
         .map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
     let server = addresses.find(SocketAddr::is_ipv4)
         .ok_or("SAT>IP server has no IPv4 address")?;
-    let pool = crate::app::shared_tuner_pool(&pools, server)?;
+    let pool = crate::app::shared_tuner_pool(&pools, server).await?;
     let lease = tokio::select! {
         result = pool.try_tune(&params) => result
             .map_err(|error| format!("Could not acquire recording tuner: {error}"))?
