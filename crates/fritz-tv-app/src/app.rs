@@ -4,7 +4,7 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
@@ -44,6 +44,9 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
+    ToggleFavorite(String),
+    MoveChannel(Page, usize, i32),
+    ToggleFavoritesOnly,
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
@@ -116,6 +119,8 @@ pub struct TvApp {
     selected_channel_page: Option<Page>,
     tv_channels: Vec<ChannelEntry>,
     radio_channels: Vec<ChannelEntry>,
+    favorite_urls: HashSet<String>,
+    favorites_only: bool,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
@@ -243,6 +248,8 @@ impl cosmic::Application for TvApp {
             selected_channel_page: None,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
+            favorite_urls: load_favorite_urls(),
+            favorites_only: false,
             player,
             video_frame: None,
             teletext_frame: None,
@@ -650,6 +657,30 @@ impl cosmic::Application for TvApp {
             Message::SelectPage(page) => {
                 self.page = page;
             }
+            Message::ToggleFavorite(url) => {
+                if !self.favorite_urls.insert(url.clone()) { self.favorite_urls.remove(&url); }
+                match save_favorite_urls(&self.favorite_urls) {
+                    Ok(()) => self.status = if self.favorite_urls.contains(&url) { "Channel added to favourites.".into() } else { "Channel removed from favourites.".into() },
+                    Err(error) => self.status = format!("Could not save favourites: {error}"),
+                }
+            }
+            Message::ToggleFavoritesOnly => { self.favorites_only = !self.favorites_only; }
+            Message::MoveChannel(page, index, direction) => {
+                let channels = if page == Page::Radio { &mut self.radio_channels } else { &mut self.tv_channels };
+                let target = index as isize + direction as isize;
+                if target >= 0 && (target as usize) < channels.len() {
+                    channels.swap(index, target as usize);
+                    let urls: Vec<String> = channels.iter().map(|channel| channel.url.clone()).collect();
+                    match save_channel_order(page, &urls) {
+                        Ok(()) => self.status = "Channel order saved.".into(),
+                        Err(error) => self.status = format!("Could not save channel order: {error}"),
+                    }
+                    if self.selected_channel_page == Some(page) {
+                        if self.selected_channel == Some(index) { self.selected_channel = Some(target as usize); }
+                        else if self.selected_channel == Some(target as usize) { self.selected_channel = Some(index); }
+                    }
+                }
+            }
             Message::FritzBoxAddressChanged(address) => {
                 self.fritzbox_address = address;
             }
@@ -884,6 +915,7 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, downloaded, total)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.apply_saved_channel_order();
                     self.status = format!("Channel logo download finished: {downloaded} of {total} logos available.");
                     self.record_status();
                 }
@@ -894,6 +926,7 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.apply_saved_channel_order();
                     self.start_background_epg_scan();
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
@@ -905,6 +938,7 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, source)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.apply_saved_channel_order();
                     self.start_background_epg_scan();
                     self.status = format!("Automatically synchronized {} TV and {} radio channels from {}.", self.tv_channels.len(), self.radio_channels.len(), source);
                     self.record_status();
@@ -934,6 +968,7 @@ impl cosmic::Application for TvApp {
                     }
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
+                    self.apply_saved_channel_order();
                     self.start_background_epg_scan();
                     self.status = format!("Imported {} TV and {} radio channels from {}", self.tv_channels.len(), self.radio_channels.len(), source);
                 }
@@ -1778,40 +1813,41 @@ impl TvApp {
         }
     }
 
+    fn apply_saved_channel_order(&mut self) {
+        apply_channel_order(&mut self.tv_channels, Page::Tv);
+        apply_channel_order(&mut self.radio_channels, Page::Radio);
+    }
+
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(6);
+        list = list.push(widget::row::with_capacity(2)
+            .push(widget::text::title3("TV CHANNELS"))
+            .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
+            .spacing(10));
         if channels.is_empty() {
             list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
         } else {
-            for (index, channel) in channels.iter().enumerate() {
-                let item: Element<'_, Message> = if let Some(path) = &channel.logo {
+            for (index, channel) in channels.iter().enumerate().filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
+                let selected: Element<'_, Message> = if let Some(path) = &channel.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                     widget::button::custom(
-                        widget::container(
-                            widget::row::with_capacity(2)
-                                .push(widget::image(handle)
-                                    .width(Length::Fixed(104.0))
-                                    .height(Length::Fixed(58.0)))
-                                .push(widget::text::body(&channel.name).width(Length::Fill))
-                                .spacing(10)
-                                .align_y(Alignment::Center)
-                        )
-                        .width(Length::Fill)
-                        .height(Length::Fixed(72.0))
-                        .center_y(Length::Fill)
-                    )
-                    .on_press(Message::SelectChannel(index))
-                    .width(Length::Fill)
-                    .height(Length::Fixed(76.0))
-                    .into()
+                        widget::container(widget::row::with_capacity(2)
+                            .push(widget::image(handle).width(Length::Fixed(104.0)).height(Length::Fixed(58.0)))
+                            .push(widget::text::body(&channel.name).width(Length::Fill))
+                            .spacing(10).align_y(Alignment::Center))
+                            .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
+                        .on_press(Message::SelectChannel(index)).width(Length::Fill).into()
                 } else {
-                    widget::button::text(&channel.name)
-                        .on_press(Message::SelectChannel(index))
-                        .width(Length::Fill)
-                        .into()
+                    widget::button::text(&channel.name).on_press(Message::SelectChannel(index)).width(Length::Fill).into()
                 };
-                list = list.push(item);
-            }
+                let favorite = self.favorite_urls.contains(&channel.url);
+                list = list.push(widget::row::with_capacity(4)
+                    .push(selected)
+                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)))
+                    .spacing(4).align_y(Alignment::Center));
+            }            }
         }
 
         let preview_content: Element<'_, Message> = if self.teletext_visible {
@@ -2133,31 +2169,35 @@ impl TvApp {
 
     fn radio_page(&self) -> Element<'_, Message> {
         let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(6);
-        stations = stations.push(widget::text::title3("YOUR STATIONS"));
+        stations = stations.push(widget::row::with_capacity(2)
+            .push(widget::text::title3("YOUR STATIONS"))
+            .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
+            .spacing(10));
         if self.radio_channels.is_empty() {
             stations = stations.push(widget::text::body(
                 "No stations yet. Discover your FRITZ!Box or import an M3U/M3U8 playlist.",
             ));
         } else {
-            for (index, station) in self.radio_channels.iter().enumerate() {
-                let item: Element<'_, Message> = if let Some(path) = &station.logo {
+            for (index, station) in self.radio_channels.iter().enumerate().filter(|(_, station)| !self.favorites_only || self.favorite_urls.contains(&station.url)) {
+                let selected: Element<'_, Message> = if let Some(path) = &station.logo {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    widget::button::custom(
-                        widget::container(widget::image(handle).width(56).height(56))
-                            .width(Length::Fill)
-                            .center_x(Length::Fill)
-                    )
-                    .on_press(Message::SelectChannel(index))
-                    .width(Length::Fill)
-                    .into()
+                    widget::button::custom(widget::container(widget::row::with_capacity(2)
+                        .push(widget::image(handle).width(56).height(56))
+                        .push(widget::text::body(&station.name).width(Length::Fill))
+                        .spacing(10).align_y(Alignment::Center))
+                        .width(Length::Fill).center_y(Length::Fill))
+                        .on_press(Message::SelectChannel(index)).width(Length::Fill).into()
                 } else {
-                    widget::button::text(&station.name)
-                        .on_press(Message::SelectChannel(index))
-                        .width(Length::Fill)
-                        .into()
+                    widget::button::text(&station.name).on_press(Message::SelectChannel(index)).width(Length::Fill).into()
                 };
-                stations = stations.push(item);
-            }
+                let favorite = self.favorite_urls.contains(&station.url);
+                stations = stations.push(widget::row::with_capacity(4)
+                    .push(selected)
+                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)))
+                    .spacing(4).align_y(Alignment::Center));
+            }            }
         }
 
         let station = self.radio_now_playing.station.as_deref().unwrap_or("Choose a station");
@@ -3161,6 +3201,33 @@ fn save_fritzbox_address(address: &str) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("fritzbox-address"), address).map_err(|error| error.to_string())
+}
+
+fn load_favorite_urls() -> HashSet<String> {
+    app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("favorite-channels")).ok())
+        .map(|contents| contents.lines().map(str::to_owned).collect()).unwrap_or_default()
+}
+
+fn save_favorite_urls(urls: &HashSet<String>) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let mut entries: Vec<_> = urls.iter().cloned().collect();
+    entries.sort();
+    std::fs::write(dir.join("favorite-channels"), entries.join("\n")).map_err(|error| error.to_string())
+}
+
+fn save_channel_order(page: Page, urls: &[String]) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let name = if page == Page::Radio { "radio-channel-order" } else { "tv-channel-order" };
+    std::fs::write(dir.join(name), urls.join("\n")).map_err(|error| error.to_string())
+}
+
+fn apply_channel_order(channels: &mut Vec<ChannelEntry>, page: Page) {
+    let name = if page == Page::Radio { "radio-channel-order" } else { "tv-channel-order" };
+    let Some(contents) = app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join(name)).ok()) else { return; };
+    let positions: HashMap<String, usize> = contents.lines().enumerate().map(|(index, url)| (url.to_owned(), index)).collect();
+    channels.sort_by_key(|channel| positions.get(&channel.url).copied().unwrap_or(usize::MAX));
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
