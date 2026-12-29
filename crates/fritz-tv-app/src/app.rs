@@ -6409,7 +6409,9 @@ async fn run_satip_stream(
     let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
     let mut service_names = HashMap::<u16, String>::new();
-    let mut keepalive = tokio::time::interval(Duration::from_secs(25));
+    let mut requested_stop = false;
+    let receive_result = {
+        let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
     let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
     transport_diagnostics.tick().await;
@@ -6435,8 +6437,7 @@ async fn run_satip_stream(
         Ok::<(), String>(())
     };
     tokio::pin!(keepalive_task);
-    let mut requested_stop = false;
-    let receive_result = loop {
+        loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
             // RTCP status packets can arrive continuously even when RTP has
@@ -6756,6 +6757,7 @@ async fn run_satip_stream(
                 // useful for reporting an idle transport stream.
             }
             Err(error) => break Err(format!("SAT>IP receive failed: {error}")),
+        }
         }
     };
     reader_stop.store(true, Ordering::Release);
