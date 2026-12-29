@@ -381,6 +381,20 @@ impl Store {
         Ok(())
     }
 
+    /// Insert a series-rule occurrence only when it has not already been
+    /// scheduled. Repeated EPG refreshes must never reset a recording that is
+    /// already starting, recording, completed, failed, or missed.
+    pub fn schedule_recording_if_absent(&self, job: &ScheduledRecording) -> Result<bool, StoreError> {
+        Ok(self.connection.execute(
+            "INSERT OR IGNORE INTO scheduled_recordings
+             (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+              pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url,
+                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+        )? > 0)
+    }
+
     /// Atomically claim due jobs so one scheduler tick cannot launch them twice.
     pub fn claim_due_recordings(&self, now: i64) -> Result<Vec<ScheduledRecording>, StoreError> {
         let tx = self.connection.unchecked_transaction()?;
@@ -583,6 +597,24 @@ mod tests {
         assert_eq!(rules[0].title, "Evening News");
         store.remove_recording_rule("NPO 1", "Evening News").unwrap();
         assert!(store.load_recording_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn series_occurrence_insert_is_idempotent_and_preserves_terminal_state() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "series-1".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600,
+            ends_at: now + 2400, pre_roll_seconds: 300, post_roll_seconds: 600,
+            status: "pending".into(), recording_path: None, error: None,
+        };
+        assert!(store.schedule_recording_if_absent(&job).unwrap());
+        store.update_scheduled_recording("series-1", "completed", Some("/news.ts"), None).unwrap();
+        assert!(!store.schedule_recording_if_absent(&job).unwrap());
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "completed");
+        assert_eq!(loaded[0].recording_path.as_deref(), Some("/news.ts"));
     }
 
     #[test]
