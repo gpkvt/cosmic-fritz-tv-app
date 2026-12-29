@@ -507,11 +507,11 @@ impl cosmic::Application for TvApp {
                     .spacing(4)
             ).padding(6).style(|_| widget::container::Style::default()
                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.035,0.045,0.055,0.88)))
-                .border(cosmic::iced::Border { color: cosmic::iced::Color::from_rgba(1.0,1.0,1.0,0.30), width: 1.0, radius: 10.0.into() }));
+                .border(cosmic::iced::Border { color: cosmic::iced::Color::from_rgba(1.0,1.0,1.0,0.30), width: 1.0, radius: 10.0.into() })).into();
             let pip_overlay: Element<'_, Message> = widget::container(pip_panel)
                 .width(Length::Fill).height(Length::Fill)
                 .align_x(Alignment::End).align_y(Alignment::Start).padding(12).into();
-            preview_stack = preview_stack.push(pip_overlay);
+            fullscreen = fullscreen.push(pip_overlay);
         }
         if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
                 let percent = (self.volume * 100.0).round() as u32;
@@ -2354,6 +2354,8 @@ impl cosmic::Application for TvApp {
                 // Recover the channel actually playing on the selected tuner.
                 // The primary channel selection is independent of secondary tabs.
                 let active_channel = self.selected_channel;
+                let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
+                let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                 let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
@@ -2372,8 +2374,6 @@ impl cosmic::Application for TvApp {
                     // instead identifies a decoder/demux stall. Both can leave the
                     // user without a picture, so the latter gets delayed recovery
                     // rather than being mistaken for a healthy stream.
-                    let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
-                    let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
                     // Keep a long cooldown so a channel with a persistent
@@ -4387,7 +4387,7 @@ fn status_row(
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     primary = primary
-        .push(widget::text::caption(compact_status).width(Length::Fill))
+        .push(widget::text::caption(compact_status.clone()).width(Length::Fill))
         .push(widget::text::caption(bitrate.to_owned()))
          .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
