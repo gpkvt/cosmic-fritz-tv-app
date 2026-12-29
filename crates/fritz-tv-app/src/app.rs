@@ -2569,9 +2569,9 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(96.0)).height(Length::Fixed(108.0)))
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
-                            .padding(8)
+                             .width(Length::Fixed(144.0)).height(Length::Fixed(162.0)))
+                            .width(Length::Fixed(180.0)).height(Length::Fixed(198.0))
+                            .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2581,8 +2581,8 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
-                            .padding(8)
+                            .width(Length::Fixed(180.0)).height(Length::Fixed(198.0))
+                            .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2592,7 +2592,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(176.0))
+                            .width(Length::Fixed(180.0)).height(Length::Fixed(198.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
