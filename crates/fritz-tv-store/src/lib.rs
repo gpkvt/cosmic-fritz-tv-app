@@ -519,6 +519,22 @@ mod tests {
     }
 
     #[test]
+    fn loading_epg_collapses_near_duplicate_rows_and_keeps_reminders() {
+        let store = Store::in_memory().unwrap();
+        let first = recent_programme("epg-a", "news", "Evening News", 600, 1800);
+        let second = recent_programme("epg-b", "news", "evening-news", 720, 1800);
+        store.upsert_programme(&first).unwrap();
+        store.upsert_programme(&second).unwrap();
+        store.set_reminder("epg-a", "news", now_unix() - 1).unwrap();
+
+        let programmes = store.load_programmes().unwrap();
+        assert_eq!(programmes.len(), 1);
+        assert!(store.has_reminder("epg-a").unwrap());
+        assert!(!store.has_reminder("epg-b").unwrap());
+        assert_eq!(store.due_reminders(now_unix()).unwrap().len(), 1);
+    }
+
+    #[test]
     fn rejects_programmes_ending_more_than_four_hours_ago() {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
