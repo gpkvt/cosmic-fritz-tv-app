@@ -4991,6 +4991,22 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
+                if let Err(error) = input.push_rtp(&buffer[..length]) {
+                    // Channel changes stop the receiver and replace the shared
+                    // GStreamer pipeline immediately. The old appsrc can therefore
+                    // return "Pad is flushing" before the stop branch wins the
+                    // select above. That is an expected teardown race, not a
+                    // playback failure for the newly selected channel.
+                    match stop.try_recv() {
+                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                            requested_stop = true;
+                            break Ok(());
+                        }
+                        Err(oneshot::error::TryRecvError::Empty) => {
+                            break Err(error.to_string());
+                        }
+                    }
+                }
                 for ts_packet in transport_stream.chunks_exact(188) {
                     // DVB SDT and EIT are carried on dedicated PIDs. Avoid
                     // invoking either section assembler for every video/audio
@@ -5021,22 +5037,6 @@ async fn run_satip_stream(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-                if let Err(error) = input.push_rtp(&buffer[..length]) {
-                    // Channel changes stop the receiver and replace the shared
-                    // GStreamer pipeline immediately. The old appsrc can therefore
-                    // return "Pad is flushing" before the stop branch wins the
-                    // select above. That is an expected teardown race, not a
-                    // playback failure for the newly selected channel.
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
                         }
                     }
                 }
