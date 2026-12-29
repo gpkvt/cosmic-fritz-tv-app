@@ -405,6 +405,7 @@ impl cosmic::Application for TvApp {
             {
                 let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 let mut indicator = widget::column::with_capacity(2).spacing(8)
+                    .align_x(Alignment::Center)
                     .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
                 if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                     indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
@@ -2640,6 +2641,7 @@ impl TvApp {
         {
             let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
             let mut indicator = widget::column::with_capacity(2).spacing(8)
+                .align_x(Alignment::Center)
                 .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
             if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                 indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
@@ -2663,7 +2665,7 @@ impl TvApp {
                 });
             let overlay: Element<'_, Message> = widget::container(logo_panel)
                 .width(Length::Fill).height(Length::Fill)
-                .center_y(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Fill)
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
