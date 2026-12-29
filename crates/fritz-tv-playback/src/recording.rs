@@ -1,0 +1,169 @@
+use std::{fs::File, io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}};
+
+const TS_PACKET_SIZE: u64 = 188;
+const RANDOM_ACCESS_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Read-only cursor for a transport-stream recording that may still be growing.
+///
+/// The cursor re-checks file length on every read, so a reader can wait at the
+/// current end while the independent recording task continues appending data.
+/// Seeking is byte-rate based and prefers a preceding MPEG-TS random-access
+/// indicator when the broadcaster supplies one.
+pub struct RecordingCursor {
+    file: File,
+    path: PathBuf,
+    offset: u64,
+    bitrate_bits_per_second: u64,
+}
+
+impl RecordingCursor {
+    pub fn open(path: impl AsRef<Path>, bitrate_bits_per_second: u64) -> io::Result<Self> {
+        let path = path.as_ref();
+        let metadata = std::fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recording path is not a regular file"));
+        }
+        let file = File::open(path)?;
+        Ok(Self {
+            file,
+            path: path.to_path_buf(),
+            offset: 0,
+            bitrate_bits_per_second: bitrate_bits_per_second.max(1),
+        })
+    }
+
+    pub fn path(&self) -> &Path { &self.path }
+
+    pub fn offset(&self) -> u64 { self.offset }
+
+    /// Read up to max_bytes of complete 188-byte transport packets.
+    /// Returns None at the current end; a later call can see newly appended data.
+    pub fn read_next(&mut self, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
+        let capacity = (max_bytes as u64 / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        if capacity == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "read size must fit one 188-byte TS packet"));
+        }
+        let length = self.file.metadata()?.len();
+        if self.offset >= length { return Ok(None); }
+        let available = ((length - self.offset).min(capacity) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        if available == 0 { return Ok(None); }
+        let mut bytes = vec![0; available as usize];
+        self.file.seek(SeekFrom::Start(self.offset))?;
+        self.file.read_exact(&mut bytes)?;
+        if bytes.chunks_exact(TS_PACKET_SIZE as usize).any(|packet| packet[0] != 0x47) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "recording lost MPEG-TS packet alignment"));
+        }
+        self.offset = self.offset.saturating_add(available);
+        Ok(Some(bytes))
+    }
+
+    /// Seek relative to the current cursor, clamped to the bytes currently recorded.
+    pub fn seek_seconds(&mut self, seconds: i64) -> io::Result<u64> {
+        let length = self.file.metadata()?.len();
+        let bytes_per_second = self.bitrate_bits_per_second / 8;
+        let delta = bytes_per_second.saturating_mul(seconds.unsigned_abs());
+        let requested = if seconds < 0 {
+            self.offset.saturating_sub(delta)
+        } else {
+            self.offset.saturating_add(delta)
+        }.min(length);
+        self.seek_to(requested)
+    }
+
+    pub fn seek_to(&mut self, requested: u64) -> io::Result<u64> {
+        let length = self.file.metadata()?.len();
+        let aligned = (requested.min(length) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        let scan_start = aligned.saturating_sub(RANDOM_ACCESS_SCAN_BYTES);
+        let mut candidate = aligned;
+        let mut packet = [0u8; TS_PACKET_SIZE as usize];
+        let mut position = aligned;
+        while position >= scan_start.saturating_add(TS_PACKET_SIZE) {
+            position -= TS_PACKET_SIZE;
+            self.file.seek(SeekFrom::Start(position))?;
+            if self.file.read_exact(&mut packet).is_ok() && has_random_access_indicator(&packet) {
+                candidate = position;
+                break;
+            }
+        }
+        self.offset = candidate;
+        Ok(self.offset)
+    }
+
+    /// Move to the latest complete transport packet currently on disk.
+    pub fn go_live(&mut self) -> io::Result<u64> {
+        let length = self.file.metadata()?.len();
+        self.offset = (length / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        Ok(self.offset)
+    }
+
+    pub fn behind_live_seconds(&self) -> io::Result<u64> {
+        let live = (self.file.metadata()?.len() / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        Ok(live.saturating_sub(self.offset).saturating_mul(8) / self.bitrate_bits_per_second)
+    }
+
+    pub fn recorded_bytes(&self) -> io::Result<u64> {
+        Ok(self.file.metadata()?.len())
+    }
+}
+
+fn has_random_access_indicator(packet: &[u8; TS_PACKET_SIZE as usize]) -> bool {
+    if packet[0] != 0x47 { return false; }
+    let adaptation_control = (packet[3] >> 4) & 0x03;
+    if adaptation_control != 2 && adaptation_control != 3 { return false; }
+    let adaptation_length = packet[4] as usize;
+    adaptation_length >= 1 && 5 + adaptation_length <= packet.len() && packet[5] & 0x40 != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    fn temp_path() -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("fritz-tv-recording-cursor-{}-{nonce}.ts", std::process::id()))
+    }
+
+    fn packet(random_access: bool, fill: u8) -> [u8; 188] {
+        let mut packet = [fill; 188];
+        packet[0] = 0x47;
+        packet[3] = if random_access { 0x30 } else { 0x10 };
+        if random_access { packet[4] = 1; packet[5] = 0x40; }
+        packet
+    }
+
+    #[test]
+    fn follows_data_appended_after_reader_reaches_end() {
+        let path = temp_path();
+        fs::write(&path, packet(false, 0xff)).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap().len(), 188);
+        assert!(cursor.read_next(188).unwrap().is_none());
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&packet(false, 0xfe)).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap().len(), 188);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn seek_prefers_preceding_random_access_packet() {
+        let path = temp_path();
+        let mut data = Vec::new();
+        data.extend_from_slice(&packet(true, 0xff));
+        data.extend_from_slice(&packet(false, 0xfe));
+        data.extend_from_slice(&packet(false, 0xfd));
+        fs::write(&path, data).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.seek_to(3 * 188).unwrap(), 0);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_non_transport_stream_data() {
+        let path = temp_path();
+        fs::write(&path, [0u8; 188]).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        fs::remove_file(path).unwrap();
+    }
+}
