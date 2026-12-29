@@ -70,6 +70,7 @@ pub enum Message {
     ChannelFirst,
     ChannelLast,
     StopPlayback,
+    TogglePip,
     StartRecording,
     StopRecording,
     ToggleMute,
@@ -156,6 +157,7 @@ pub struct TvApp {
     playback_paused: bool,
     prefer_hd: bool,
     fullscreen_video: bool,
+    pip_mode: bool,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     last_current_programme_id: Option<String>,
@@ -300,6 +302,7 @@ impl cosmic::Application for TvApp {
             playback_paused: false,
             prefer_hd: true,
             fullscreen_video: false,
+            pip_mode: false,
             programme_info_visible: true,
             programme_info_until: None,
             last_current_programme_id: None,
@@ -482,8 +485,11 @@ impl cosmic::Application for TvApp {
                     right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                         .on_press(Message::ToggleChannelQuality));
                 }
-                right = right.push(widget::button::text("Exit fullscreen")
-                    .on_press(Message::ExitFullscreen)).spacing(8);
+                right = right
+                    .push(widget::button::text(if self.pip_mode { "Close PiP" } else { "PiP" })
+                        .on_press(Message::TogglePip))
+                    .push(widget::button::text("Exit fullscreen")
+                        .on_press(Message::ExitFullscreen)).spacing(8);
                 let controls = widget::row::with_capacity(3)
                     .push(left)
                     .push(cosmic::iced::widget::Space::new().width(Length::Fill))
@@ -618,7 +624,10 @@ impl cosmic::Application for TvApp {
                 right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                     .on_press(Message::ToggleChannelQuality));
             }
-            right = right.push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
+            right = right
+                .push(widget::button::text(if self.pip_mode { "Close PiP" } else { "PiP" })
+                    .on_press(Message::TogglePip))
+                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
             let controls = widget::row::with_capacity(3)
                 .push(left)
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
@@ -661,9 +670,33 @@ impl cosmic::Application for TvApp {
                 .padding([6, 12])
                 .width(Length::Fill));
         }
-        let content = content.spacing(8).height(Length::Fill);
+        let content: Element<'_, Message> = content.spacing(8).height(Length::Fill).into();
+        let mut window_stack = cosmic::iced::widget::Stack::new()
+            .push(content)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.pip_mode && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            let mini_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                video_shader_view(frame)
+            } else {
+                widget::container(widget::text::body("Buffering…"))
+                    .width(Length::Fill).height(Length::Fill)
+                    .center_x(Length::Fill).center_y(Length::Fill).into()
+            };
+            let mini = cosmic::iced::widget::Stack::new()
+                .push(widget::container(mini_video)
+                    .width(Length::Fixed(360.0)).height(Length::Fixed(203.0)))
+                .push(widget::container(widget::button::text("×").on_press(Message::TogglePip))
+                    .width(Length::Fixed(360.0)).align_x(Alignment::End).padding(6))
+                .width(Length::Fixed(360.0)).height(Length::Fixed(203.0));
+            let floating: Element<'_, Message> = widget::container(mini)
+                .width(Length::Fill).height(Length::Fill)
+                .align_x(Alignment::End).align_y(Alignment::End)
+                .padding(20).into();
+            window_stack = window_stack.push(floating);
+        }
 
-        widget::container(content)
+        widget::container(window_stack)
             .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -742,6 +775,29 @@ impl cosmic::Application for TvApp {
                     }
                 }
                 return Task::none();
+            }
+            Message::TogglePip => {
+                if self.pip_mode {
+                    self.pip_mode = false;
+                    self.status = "Picture-in-picture closed.".into();
+                } else if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    self.pip_mode = true;
+                    self.page = Page::Guide;
+                    self.status = "Picture-in-picture enabled. The current live stream stays in a floating preview while you browse.".into();
+                    if self.fullscreen_video {
+                        self.fullscreen_video = false;
+                        if let Some(id) = self.core.main_window_id() {
+                            return Task::batch([
+                                cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
+                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                                cosmic::iced::window::toggle_decorations(id)
+                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                            ]);
+                        }
+                    }
+                } else {
+                    self.status = "Start a live TV channel before enabling picture-in-picture.".into();
+                }
             }
             Message::ToggleFullscreen => {
                 return self.update(if self.fullscreen_video {
@@ -2404,8 +2460,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                            .width(Length::Fixed(88.0)).height(Length::Fixed(50.0)))
-                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
+                             .width(Length::Fixed(68.0)).height(Length::Fixed(38.0)))
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2425,18 +2481,17 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
+                             .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
                             .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&channel.name),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
-                let actions = widget::row::with_capacity(3)
-                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(8)
+                let actions = widget::row::with_capacity(1)
+                    .push(widget::button::text(if favorite { "★" } else { "☆" })
+                        .on_press(Message::ToggleFavorite(channel.url.clone()))
+                        .width(Length::Fixed(26.0)))
                     .align_y(Alignment::Center);
                 list = list.push(widget::container(
                     widget::row::with_capacity(2)
@@ -2586,7 +2641,7 @@ impl TvApp {
             .push(teletext_controls)
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
-                    .width(Length::Fixed(360.0))
+                     .width(Length::Fixed(320.0))
                     .height(Length::Fill))
                 .push(preview)
                 .spacing(20)
@@ -3448,7 +3503,8 @@ fn status_row(
     primary = primary
         .push(widget::text::caption(compact_status).width(Length::Fill))
         .push(widget::text::caption(bitrate.to_owned()))
-        .push(widget::button::text("Copy").on_press(Message::CopyStatus))
+         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
+        .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
         .spacing(8)
         .align_y(Alignment::Center);
     let diagnostics = widget::row::with_capacity(3)
