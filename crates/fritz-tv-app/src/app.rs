@@ -4646,6 +4646,11 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
         if let Some(channel) = by_tvg_id.or(by_display_name) {
             programme.channel_id = channel.name.clone();
         }
+    }
+    // Normalize channel identity first, then collapse entries whose providers
+    // disagree by only a few minutes on the same programme's start time.
+    guide.programmes = fritz_tv_core::deduplicate_programmes(guide.programmes);
+    for programme in &guide.programmes {
         store.replace_xmltv_programme(programme).map_err(|e| e.to_string())?;
     }
     Ok(store.load_programmes().map_err(|e| e.to_string())?)
