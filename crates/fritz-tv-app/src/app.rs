@@ -1738,7 +1738,7 @@ impl TvApp {
                     .push(widget::text::caption("Scheduled"))
                     .push(widget::button::text("Remove series")
                         .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
-                    .spacing(12).align_y(Alignment::Center));
+                    .spacing(16).align_y(Alignment::Center));
             }
         }
         let mut content = widget::column::with_capacity(5)
@@ -1851,7 +1851,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(12).align_y(Alignment::Center));
+                    .spacing(16).align_y(Alignment::Center));
             }
         }
 
@@ -2207,7 +2207,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(12).align_y(Alignment::Center));
+                    .spacing(16).align_y(Alignment::Center));
             }
         }
 
