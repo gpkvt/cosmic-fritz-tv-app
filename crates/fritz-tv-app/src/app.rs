@@ -1806,8 +1806,8 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ScheduleRecording(index, pre_roll_seconds) => {
-                if !matches!(pre_roll_seconds, 300 | 600) {
-                    self.status = "Choose a 5- or 10-minute recording lead-in.".into();
+                if pre_roll_seconds != 300 {
+                    self.status = "Scheduled recordings use a 5-minute pre-roll and 10-minute post-roll.".into();
                 } else if let Some(programme) = self.programmes.get(index).cloned() {
                     let now = chrono::Utc::now().timestamp();
                     if programme.end <= now {
@@ -1826,7 +1826,7 @@ impl cosmic::Application for TvApp {
                         let job = ScheduledRecording {
                             programme_id: programme.id.clone(), channel_id: programme.channel_id.clone(),
                             title: programme.title.clone(), raw_url, starts_at: programme.start, ends_at: programme.end,
-                            pre_roll_seconds, post_roll_seconds: 0, status: "pending".into(),
+                            pre_roll_seconds: 300, post_roll_seconds: 600, status: "pending".into(),
                             recording_path: None, error: None,
                         };
                         let result = app_data_dir().and_then(|dir| {
@@ -4227,10 +4227,8 @@ impl TvApp {
                         widget::row::with_capacity(3)
                             .push(widget::button::text("Remind")
                                 .on_press(Message::SetReminder(programme_index)))
-                            .push(widget::button::text("Record −5m")
+                            .push(widget::button::text("Record · −5m / +10m")
                                 .on_press(Message::ScheduleRecording(programme_index, 300)))
-                            .push(widget::button::text("Record −10m")
-                                .on_press(Message::ScheduleRecording(programme_index, 600)))
                             .spacing(4).into()
                     };
                     let mut card = widget::column::with_capacity(4)
