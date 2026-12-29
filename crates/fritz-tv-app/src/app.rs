@@ -497,10 +497,10 @@ impl cosmic::Application for TvApp {
                 .padding([8, 12])
                 .width(Length::Fill));
         }
-        let content = content.spacing(12).height(Length::Fill);
+        let content = content.spacing(8).height(Length::Fill);
 
         widget::container(content)
-            .padding(16)
+            .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -2097,7 +2097,7 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(6);
+        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(3);
         list = list.push(widget::row::with_capacity(2)
             .push(widget::text::title3("TV CHANNELS"))
             .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
@@ -2114,8 +2114,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                            .width(Length::Fixed(104.0)).height(Length::Fixed(58.0)))
-                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(88.0)).height(Length::Fixed(50.0)))
+                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2125,7 +2125,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2281,7 +2281,7 @@ impl TvApp {
                 .push(preview)
                 .spacing(20)
                 .height(Length::Fill))
-            .spacing(16)
+            .spacing(8)
             .height(Length::Fill)
             .into()
     }
@@ -2515,7 +2515,7 @@ impl TvApp {
     }
 
     fn radio_page(&self) -> Element<'_, Message> {
-        let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(6);
+        let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(3);
         stations = stations.push(widget::row::with_capacity(2)
             .push(widget::text::title3("YOUR STATIONS"))
             .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
@@ -2534,8 +2534,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                            .width(Length::Fixed(56.0)).height(Length::Fixed(56.0)))
-                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(44.0)).height(Length::Fixed(44.0)))
+                            .width(Length::Fixed(52.0)).height(Length::Fixed(52.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2545,7 +2545,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("♫"))
-                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(52.0)).height(Length::Fixed(52.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2659,9 +2659,9 @@ impl TvApp {
                     .push(details)
                     .spacing(16)
                     .width(Length::Fill))
-                .spacing(24)
+                .spacing(12)
                 .height(Length::Fill))
-            .spacing(16)
+            .spacing(8)
             .height(Length::Fill)
             .into()
     }
