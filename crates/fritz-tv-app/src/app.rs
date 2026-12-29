@@ -1072,7 +1072,7 @@ impl cosmic::Application for TvApp {
                             // An explicit receiver/RTSP error means this session is
                             // no longer trustworthy. Make the watchdog eligible to
                             // reconnect as soon as transport activity is also gone.
-                            self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(10));
+                            self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(3));
                             self.log_entries.push(format!("{}  SAT>IP stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
@@ -1088,11 +1088,11 @@ impl cosmic::Application for TvApp {
                     // If decoded video and transport packets both stop, reconnect
                     // without requiring a good RTCP quality reading: the status
                     // packet itself can be stale or missing after a stream failure.
-                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(10));
+                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3));
                     let rtp_stalled = self.satip_rtp_activity.lock().ok()
                         .and_then(|activity| *activity)
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(4));
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(15));
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     stale && (rtp_stalled || receiver_finished) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
