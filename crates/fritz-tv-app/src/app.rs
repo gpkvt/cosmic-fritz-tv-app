@@ -725,13 +725,21 @@ impl cosmic::Application for TvApp {
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
                 else if self.video_frame.is_none() { "Buffering" }
                 else { "Live" };
-            let stats = self.player.as_ref().and_then(Player::playback_stats);
+            let active_player = if self.active_tuner_tab == 0 { self.player.as_ref() }
+                else { self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| &tab.player) };
+            let stats = active_player.and_then(Player::playback_stats);
             let buffer_detail = stats.as_ref().map(format_playback_buffer)
                 .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
                 .unwrap_or_else(|| "Frames: n/a".to_owned());
-            let status_text = self.status.clone();
-            let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
+            let status_text = if self.active_tuner_tab == 0 { self.status.clone() }
+                else { self.tuner_tabs.get(self.active_tuner_tab - 1)
+                    .and_then(|tab| tab.status.lock().ok().and_then(|status| status.clone()))
+                    .unwrap_or_else(|| self.status.clone()) };
+            let bitrate = if self.active_tuner_tab == 0 { self.playback_bitrate.clone() }
+                else { self.tuner_tabs.get(self.active_tuner_tab - 1)
+                    .and_then(|tab| tab.bitrate.lock().ok().and_then(|bitrate| bitrate.clone())) }
+                .unwrap_or_else(|| "Unavailable".to_owned());
             let buffer_state = buffer_state.to_owned();
             let buffer_detail = buffer_detail;
             let frame_detail = frame_detail;
