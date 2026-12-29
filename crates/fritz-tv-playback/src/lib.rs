@@ -350,12 +350,12 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            // Frames are copied out of appsink and presented by the COSMIC
-            // UI, not rendered by a clocked GStreamer video sink. Do not let
-            // potentially discontinuous SAT>IP RTP/PCR timestamps hold decoded
-            // frames in appsink: audio remains clocked by its own audio sink,
-            // while the UI displays the newest decoded video frame.
-            .max_buffers(1).drop(true).sync(false).build();
+            // Keep video on the same GStreamer pipeline clock as audio.
+            // The appsink callback publishes each frame only when its decoded
+            // PTS is due, preventing the UI's latest-frame display from running
+            // ahead of (or drifting behind) the clocked audio sink. A one-frame
+            // dropping queue bounds UI latency without changing stream timing.
+            .max_buffers(1).drop(true).sync(true).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep audio independently buffered so brief sink scheduling delays
         // do not immediately stall demuxing and starve the video branch.
