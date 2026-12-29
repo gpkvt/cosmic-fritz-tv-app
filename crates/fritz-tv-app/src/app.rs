@@ -1679,12 +1679,17 @@ impl TvApp {
                         // the EPG remains readable without becoming a solid
                         // black block over the video.
                         let background = if is_current {
-                            cosmic::iced::Color::from_rgba(0.055, 0.06, 0.07, 0.76)
+                            accent.scale_alpha(0.24)
                         } else {
-                            cosmic::iced::Color::from_rgba(0.035, 0.04, 0.05, 0.48)
+                            cosmic::iced::Color::from_rgba(0.12, 0.14, 0.16, 0.34)
                         };
                         widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(background))
+                            .border(cosmic::iced::Border {
+                                color: accent.scale_alpha(if is_current { 0.52 } else { 0.20 }),
+                                width: 1.0,
+                                radius: 8.0.into(),
+                            })
                     }));
             }
         }
@@ -1815,11 +1820,15 @@ impl TvApp {
         .padding([10, 14])
         .width(Length::Fill)
         .style(move |_| {
-            widget::container::Style::default().background(
-                cosmic::iced::Background::Color(
-                    cosmic::iced::Color::from_rgba(0.045, 0.05, 0.06, 0.78)
-                )
-            )
+            widget::container::Style::default()
+                .background(cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)
+                ))
+                .border(cosmic::iced::Border {
+                    color: accent.scale_alpha(0.28),
+                    width: 1.0,
+                    radius: 12.0.into(),
+                })
         });
 
         details = details.push(next_card);
@@ -1828,11 +1837,15 @@ impl TvApp {
             .padding([18, 22])
             .width(Length::Fill)
             .style(move |_| {
-                widget::container::Style::default().background(
-                    cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.025, 0.03, 0.04, 0.84)
-                    )
-                )
+                widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.66)
+                    ))
+                    .border(cosmic::iced::Border {
+                        color: accent.scale_alpha(0.34),
+                        width: 1.0,
+                        radius: 18.0.into(),
+                    })
             })
             .into()
     }
