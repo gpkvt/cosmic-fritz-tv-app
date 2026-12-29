@@ -987,7 +987,7 @@ fn make_video_sink(
 ) -> gst_app::AppSink {
     let caps = gst::Caps::builder("video/x-raw").field("format", "NV12").build();
     let appsink = gst_app::AppSink::builder().caps(&caps).build();
-    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Rgba);
+    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Nv12);
     appsink
 }
 
@@ -1011,30 +1011,66 @@ fn configure_video_sink(
                 let info = gst_video::VideoInfo::from_caps(caps)
                     .map_err(|_| gst::FlowError::NotNegotiated)?;
                 let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
-                let offset = info.offset()[0];
                 let width = info.width();
                 let height = info.height();
-                let row_bytes = width as usize * 4;
-                if stride < row_bytes { return Err(gst::FlowError::Error); }
                 let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                let plane = mapped.as_slice();
-                let pixel_bytes = row_bytes * height as usize;
-                let pixels = if stride == row_bytes {
-                    let end = offset + pixel_bytes;
-                    if end > plane.len() { return Err(gst::FlowError::Error); }
-                    // The common tightly packed RGBA case needs one allocation
-                    // and one contiguous copy rather than a copy per scanline.
-                    plane[offset..end].to_vec()
-                } else {
-                    let mut pixels = Vec::with_capacity(pixel_bytes);
-                    for row in 0..height as usize {
-                        let start = offset + row * stride;
-                        let end = start + row_bytes;
-                        if end > plane.len() { return Err(gst::FlowError::Error); }
-                        pixels.extend_from_slice(&plane[start..end]);
+                let source = mapped.as_slice();
+                let (pixels, color_matrix, full_range) = match pixel_format {
+                    VideoPixelFormat::Rgba => {
+                        let row_bytes = width as usize * 4;
+                        let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
+                        let offset = info.offset()[0];
+                        if stride < row_bytes { return Err(gst::FlowError::Error); }
+                        let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+                        for row in 0..height as usize {
+                            let start = offset + row * stride;
+                            let end = start + row_bytes;
+                            if end > source.len() { return Err(gst::FlowError::Error); }
+                            pixels.extend_from_slice(&source[start..end]);
+                        }
+                        (pixels, VideoColorMatrix::Bt709, false)
                     }
-                    pixels
+                    VideoPixelFormat::Nv12 => {
+                        if width % 2 != 0 || height % 2 != 0 {
+                            return Err(gst::FlowError::NotNegotiated);
+                        }
+                        let y_stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
+                        let uv_stride = usize::try_from(info.stride()[1]).map_err(|_| gst::FlowError::Error)?;
+                        let y_offset = info.offset()[0];
+                        let uv_offset = info.offset()[1];
+                        let row_bytes = width as usize;
+                        if y_stride < row_bytes || uv_stride < row_bytes {
+                            return Err(gst::FlowError::Error);
+                        }
+                        let y_bytes = row_bytes * height as usize;
+                        let uv_bytes = row_bytes * (height as usize / 2);
+                        let mut pixels = Vec::with_capacity(y_bytes + uv_bytes);
+                        for row in 0..height as usize {
+                            let start = y_offset + row * y_stride;
+                            let end = start + row_bytes;
+                            if end > source.len() { return Err(gst::FlowError::Error); }
+                            pixels.extend_from_slice(&source[start..end]);
+                        }
+                        for row in 0..height as usize / 2 {
+                            let start = uv_offset + row * uv_stride;
+                            let end = start + row_bytes;
+                            if end > source.len() { return Err(gst::FlowError::Error); }
+                            pixels.extend_from_slice(&source[start..end]);
+                        }
+                        let colorimetry = caps.structure(0)
+                            .and_then(|structure| structure.get::<String>("colorimetry").ok())
+                            .unwrap_or_default()
+                            .to_ascii_lowercase();
+                        let matrix = if colorimetry.contains("bt2020") {
+                            VideoColorMatrix::Bt2020
+                        } else if colorimetry.contains("bt709") || (width >= 1280 || height >= 720) {
+                            VideoColorMatrix::Bt709
+                        } else {
+                            VideoColorMatrix::Bt601
+                        };
+                        let full_range = colorimetry == "jpeg" || colorimetry.contains("full");
+                        (pixels, matrix, full_range)
+                    }
                 };
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
                 last_frame_ns.store(monotonic_ns(), Ordering::Relaxed);
@@ -1045,6 +1081,9 @@ fn configure_video_sink(
                         fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
+                        pixel_format,
+                        color_matrix,
+                        full_range,
                         pixels: Arc::new(pixels),
                     });
                 }
@@ -1053,5 +1092,3 @@ fn configure_video_sink(
             .build(),
     );
 }
-
-
