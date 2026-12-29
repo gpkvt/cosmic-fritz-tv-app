@@ -2579,7 +2579,7 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
                             .into()
                     });
                 let selected: Element<'_, Message> = widget::tooltip(
@@ -3072,8 +3072,14 @@ impl TvApp {
         let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(1);
         stations = stations.push(widget::row::with_capacity(2)
             .push(widget::text::title3("YOUR STATIONS"))
-            .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
-            .spacing(10));
+            .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
+                .on_press(Message::ToggleChannelFilterMenu)
+                .width(Length::Fixed(24.0)))
+            .spacing(4));
+        if self.channel_filter_menu_open {
+            stations = stations.push(widget::button::text(if self.favorites_only { "Show all stations" } else { "Show favourites" })
+                .on_press(Message::ToggleFavoritesOnly));
+        }
         if self.radio_channels.is_empty() {
             stations = stations.push(widget::text::body(
                 "No stations yet. Discover your FRITZ!Box or import an M3U/M3U8 playlist.",
@@ -3088,8 +3094,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(30.0)).height(Length::Fixed(30.0)))
-                            .width(Length::Fixed(34.0)).height(Length::Fixed(34.0))
+                             .width(Length::Fixed(28.0)).height(Length::Fixed(28.0)))
+                            .width(Length::Fixed(30.0)).height(Length::Fixed(30.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -3099,7 +3105,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("♫"))
-                            .width(Length::Fixed(34.0)).height(Length::Fixed(34.0))
+                            .width(Length::Fixed(30.0)).height(Length::Fixed(30.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
