@@ -768,19 +768,32 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleFavoritesOnly => { self.favorites_only = !self.favorites_only; }
             Message::MoveChannel(page, index, direction) => {
+                let favorites_only = self.favorites_only;
+                let favorites = &self.favorite_urls;
                 let channels = if page == Page::Radio { &mut self.radio_channels } else { &mut self.tv_channels };
-                let target = index as isize + direction as isize;
-                if target >= 0 && (target as usize) < channels.len() {
-                    channels.swap(index, target as usize);
+                // Move to the next visible row. When the favourites filter is
+                // active, skipping hidden channels makes each click visibly
+                // reorder the list instead of appearing to do nothing.
+                let target = match direction.cmp(&0) {
+                    std::cmp::Ordering::Less => (0..index).rev()
+                        .find(|candidate| !favorites_only || favorites.contains(&channels[*candidate].url)),
+                    std::cmp::Ordering::Greater => (index.saturating_add(1)..channels.len())
+                        .find(|candidate| !favorites_only || favorites.contains(&channels[*candidate].url)),
+                    std::cmp::Ordering::Equal => None,
+                };
+                if let Some(target) = target {
+                    channels.swap(index, target);
                     let urls: Vec<String> = channels.iter().map(|channel| channel.url.clone()).collect();
                     match save_channel_order(page, &urls) {
                         Ok(()) => self.status = "Channel order saved.".into(),
                         Err(error) => self.status = format!("Could not save channel order: {error}"),
                     }
                     if self.selected_channel_page == Some(page) {
-                        if self.selected_channel == Some(index) { self.selected_channel = Some(target as usize); }
-                        else if self.selected_channel == Some(target as usize) { self.selected_channel = Some(index); }
+                        if self.selected_channel == Some(index) { self.selected_channel = Some(target); }
+                        else if self.selected_channel == Some(target) { self.selected_channel = Some(index); }
                     }
+                } else {
+                    self.status = "Channel is already at the end of the visible list.".into();
                 }
             }
             Message::FritzBoxAddressChanged(address) => {
