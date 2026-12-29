@@ -3601,6 +3601,8 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
     let input_buffers = stats.input_buffer_buffers;
     let input_capacity_buffers = stats.input_buffer_capacity_buffers;
+    let input_ms = stats.input_buffer_time_ns / 1_000_000;
+    let input_capacity_ms = stats.input_buffer_capacity_time_ns / 1_000_000;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
     let video_percent = if stats.video_queue_capacity_ns > 0 {
@@ -3612,7 +3614,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP buffers · Video queue {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio queue {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
+        "Input {input_percent}% {input_ms}/{input_capacity_ms} ms · {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP packets · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
     )
 }
 
