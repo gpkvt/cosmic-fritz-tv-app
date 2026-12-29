@@ -2519,18 +2519,16 @@ impl TvApp {
         let mut list = widget::column::with_capacity(channels.len().max(1))
             .width(Length::Fixed(RAIL_WIDTH))
             .spacing(6);
-        let filter_header = widget::row::with_capacity(2)
-            .push(widget::text::caption("CHANNELS"))
-            .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
-                .on_press(Message::ToggleChannelFilterMenu)
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
-                .padding(0))
-            .spacing(8)
-            .align_y(Alignment::Center);
-        list = list.push(widget::container(filter_header)
+        list = list.push(
+            widget::button::text(if self.channel_filter_menu_open {
+                "CHANNELS  ▴"
+            } else {
+                "CHANNELS  ▾"
+            })
+            .on_press(Message::ToggleChannelFilterMenu)
             .width(Length::Fixed(RAIL_WIDTH))
-            .padding([0, 4]));
+            .padding([6, 8])
+        );
 
         if self.channel_filter_menu_open {
             list = list.push(widget::button::text(
@@ -3063,18 +3061,16 @@ impl TvApp {
         let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2))
             .width(Length::Fixed(196.0))
             .spacing(6);
-        let filter_header = widget::row::with_capacity(2)
-            .push(widget::text::caption("STATIONS"))
-            .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
-                .on_press(Message::ToggleChannelFilterMenu)
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
-                .padding(0))
-            .spacing(8)
-            .align_y(Alignment::Center);
-        stations = stations.push(widget::container(filter_header)
+        stations = stations.push(
+            widget::button::text(if self.channel_filter_menu_open {
+                "STATIONS  ▴"
+            } else {
+                "STATIONS  ▾"
+            })
+            .on_press(Message::ToggleChannelFilterMenu)
             .width(Length::Fixed(196.0))
-            .padding([0, 4]));
+            .padding([6, 8])
+        );
 
         if self.channel_filter_menu_open {
             stations = stations.push(widget::button::text(
