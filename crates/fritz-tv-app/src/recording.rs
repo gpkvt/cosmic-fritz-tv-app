@@ -60,10 +60,10 @@ pub fn delete_recording(filename: &str) -> Result<(), String> {
         .and_then(|value| value.to_str())
         .ok_or("Invalid recording filename")?;
     if source_name != filename
-        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts"))
+        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") || source_name.ends_with(".part"))
         || source_name.is_empty()
     {
-        return Err("Only completed or preserved partial recording files can be deleted".into());
+        return Err("Invalid recording filename".into());
     }
     let directory = recordings_dir()?;
     let path = directory.join(source_name);
