@@ -1200,7 +1200,7 @@ impl cosmic::Application for TvApp {
                 self.pip_frame = None;
                 self.pip_channel = None;
                 self.pip_error = None;
-                let Some(mut channel = self.tv_channels.get(index).cloned() else { return Task::none(); };
+                let Some(mut channel) = self.tv_channels.get(index).cloned() else { return Task::none(); };
                 if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
                 else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
                 let parsed = Url::parse(&channel.url).ok();
