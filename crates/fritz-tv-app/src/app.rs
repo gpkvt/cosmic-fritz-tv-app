@@ -581,7 +581,7 @@ impl cosmic::Application for TvApp {
         // Main application navigation uses the native COSMIC tab bar.
         let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3("FRITZ! TV"));
-        if self.page == Page::Tv {
+        if self.page != Page::Radio {
             let channel_filter_tabs = widget::tab_bar::horizontal(&self.channel_filter_tab_model)
                 .button_height(32)
                 .button_spacing(2)
@@ -774,10 +774,26 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
-            widget::column::with_capacity(3)
+            let right = widget::column::with_capacity(2)
                 .push(toolbar)
                 .push(widget::container(main).width(Length::Fill).height(Length::Fill))
-                .spacing(8).height(Length::Fill).into()
+                .spacing(8)
+                .height(Length::Fill);
+            if self.page == Page::Radio {
+                right.into()
+            } else {
+                widget::row::with_capacity(2)
+                    .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
+                        .width(Length::Fixed(196.0))
+                        .height(Length::Fill))
+                    .push(widget::container(right)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding([0, 0, 0, 12]))
+                    .spacing(0)
+                    .height(Length::Fill)
+                    .into()
+            }
         };
         let content: Element<'_, Message> = widget::container(content)
             .width(Length::Fill).height(Length::Fill).into();
@@ -2644,14 +2660,7 @@ impl TvApp {
         };
     }
 
-    fn channel_page<'a>(
-        &'a self,
-        channels: &'a [ChannelEntry],
-        toolbar: Element<'a, Message>,
-        playbar: Option<Element<'a, Message>>,
-        status: Option<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
-        const RAIL_WIDTH: f32 = 196.0;
+    fn channel_list<'a>(&'a self, channels: &'a [ChannelEntry], page: Page) -> Element<'a, Message> {
         const CARD_WIDTH: f32 = 180.0;
         const CARD_HEIGHT: f32 = 76.0;
         const LOGO_WIDTH: f32 = 160.0;
@@ -2694,16 +2703,16 @@ impl TvApp {
                         .center_y(Length::Fill)
                         .into()
                 };
-                let is_drop_target = self.drag_target == Some((Page::Tv, index)) && self.drag_source.is_some();
-                let is_drag_source = self.drag_source == Some((Page::Tv, index));
+                let is_drop_target = self.drag_target == Some((page, index)) && self.drag_source.is_some();
+                let is_drag_source = self.drag_source == Some((page, index));
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 let draggable_logo: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(logo)
-                        .on_press(Message::StartChannelDrag(Page::Tv, index))
-                        .on_enter(Message::HoverChannelDrop(Page::Tv, index))
-                        .on_release(Message::DropChannel(Page::Tv, index))
-                        .on_right_press(Message::FavoriteRightPress(Page::Tv, index))
-                        .on_right_release(Message::FavoriteRightRelease(Page::Tv, index)),
+                        .on_press(Message::StartChannelDrag(page, index))
+                        .on_enter(Message::HoverChannelDrop(page, index))
+                        .on_release(Message::DropChannel(page, index))
+                        .on_right_press(Message::FavoriteRightPress(page, index))
+                        .on_right_release(Message::FavoriteRightRelease(page, index)),
                     widget::column::with_capacity(2)
                         .push(widget::text::body(channel.name.clone()))
                         .push(widget::text::caption("Click to tune · drag to reorder · right-click and hold to toggle favourite"))
@@ -2735,6 +2744,19 @@ impl TvApp {
             }
         }
 
+        widget::scrollable(list).into()
+    }
+
+    fn channel_page<'a>(
+        &'a self,
+        channels: &'a [ChannelEntry],
+        toolbar: Element<'a, Message>,
+        playbar: Option<Element<'a, Message>>,
+        status: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        const RAIL_WIDTH: f32 = 196.0;
+        let list = self.channel_list(channels, Page::Tv);
+        
         let preview_content: Element<'_, Message> = if self.teletext_visible {
             if let Some(tiles) = &self.teletext_image {
                 video_image_view(tiles)
