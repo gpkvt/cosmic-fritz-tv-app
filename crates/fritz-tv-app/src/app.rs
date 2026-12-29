@@ -3782,6 +3782,15 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .spacing(10);
 
+        let timeshift_location: Element<'_, Message> = if self.timeshift_in_memory {
+            widget::text::body("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
+        } else {
+            widget::text_input("/path/to/timeshift", &self.timeshift_directory)
+                .on_input(Message::TimeshiftDirectoryChanged)
+                .width(Length::Fill)
+                .into()
+        };
+
         let playback = widget::column::with_capacity(2)
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
@@ -3803,14 +3812,7 @@ impl TvApp {
             .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 1500 ms on wired Ethernet or 2000 ms on Wi-Fi to absorb packet bursts and scheduling jitter. Higher values improve tolerance but increase live delay; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
-                .push(if self.timeshift_in_memory {
-                    widget::text::body("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
-                } else {
-                    widget::text_input("/path/to/timeshift", &self.timeshift_directory)
-                        .on_input(Message::TimeshiftDirectoryChanged)
-                        .width(Length::Fill)
-                        .into()
-                })
+                .push(timeshift_location)
                 .push(widget::text_input(if self.timeshift_in_memory { "1–8 GiB" } else { "1–16 GiB" }, &self.timeshift_capacity_gib)
                     .on_input(Message::TimeshiftCapacityChanged)
                     .width(Length::Fixed(80.0)))
