@@ -250,6 +250,7 @@ impl cosmic::Application for TvApp {
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
         let favorite_urls = load_favorite_urls();
+        let favorites_only = !favorite_urls.is_empty();
         let mut app = Self {
             core,
             page: Page::Tv,
@@ -258,7 +259,7 @@ impl cosmic::Application for TvApp {
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
             favorite_urls,
-            favorites_only: !favorite_urls.is_empty(),
+            favorites_only,
             player,
             video_frame: None,
             teletext_frame: None,
