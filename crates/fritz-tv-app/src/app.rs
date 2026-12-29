@@ -1445,6 +1445,15 @@ impl TvApp {
             .spacing(8)
             .width(Length::Fill);
 
+        if let Some(programme) = current {
+            if let Some(index) = self.programmes.iter().position(|entry| entry.id == programme.id) {
+                details = details.push(
+                    widget::button::text("Record all future occurrences")
+                        .on_press(Message::AddSeriesRecording(index))
+                );
+            }
+        }
+
         if !subtitle.is_empty() {
             details = details.push(widget::text::body(subtitle));
         }
