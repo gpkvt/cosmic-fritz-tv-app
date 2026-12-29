@@ -163,9 +163,6 @@ impl TsInput {
         if self.mode != TsInputMode::Rtp {
             return Err(PlaybackError::Stream("RTP input is not enabled for this pipeline".into()));
         }
-        if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
-            return Err(PlaybackError::Stream("invalid RTP packet header".into()));
-        }
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
             .map(|_| ())
