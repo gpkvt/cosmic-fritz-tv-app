@@ -171,9 +171,10 @@ impl TimeshiftStore {
                 if let Some(pos) = state.segments.iter().position(|segment| segment.slot == slot) {
                     state.segments.remove(pos);
                 }
+                let segment_start = state.next_offset;
                 state.segments.push_back(Segment {
                     slot,
-                    start: state.next_offset,
+                    start: segment_start,
                     length: 0,
                 });
             }
@@ -199,8 +200,9 @@ impl TimeshiftStore {
             file.flush()?;
             state.current_length += take as u64;
             state.next_offset += take as u64;
+            let current_length = state.current_length;
             if let Some(segment) = state.segments.back_mut() {
-                segment.length = state.current_length;
+                segment.length = current_length;
             }
             let oldest = state.segments.front()
                 .map(|segment| segment.start)
