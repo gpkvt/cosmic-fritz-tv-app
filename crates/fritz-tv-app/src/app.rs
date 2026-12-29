@@ -1909,10 +1909,14 @@ impl TvApp {
                     .unwrap_or_else(|| widget::container(widget::text::title2("▣"))
                         .width(Length::Fixed(104.0)).height(Length::Fixed(58.0))
                         .center_x(Length::Fill).center_y(Length::Fill).into());
-                let selected: Element<'_, Message> = widget::button::custom(
-                    widget::container(logo)
-                        .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
-                    .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
+                let selected: Element<'_, Message> = widget::tooltip(
+                    widget::button::custom(
+                        widget::container(logo)
+                            .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
+                        .on_press(Message::SelectChannel(index)).width(Length::Fill),
+                    widget::text::body(&channel.name),
+                    widget::tooltip::Position::FollowCursor,
+                ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
                 let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
@@ -2296,10 +2300,14 @@ impl TvApp {
                     .unwrap_or_else(|| widget::container(widget::text::title2("♫"))
                         .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
                         .center_x(Length::Fill).center_y(Length::Fill).into());
-                let selected: Element<'_, Message> = widget::button::custom(
-                    widget::container(logo)
-                        .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
-                    .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
+                let selected: Element<'_, Message> = widget::tooltip(
+                    widget::button::custom(
+                        widget::container(logo)
+                            .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
+                        .on_press(Message::SelectChannel(index)).width(Length::Fill),
+                    widget::text::body(&station.name),
+                    widget::tooltip::Position::FollowCursor,
+                ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
                 let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
