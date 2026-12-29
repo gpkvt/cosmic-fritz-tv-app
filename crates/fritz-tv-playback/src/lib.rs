@@ -88,6 +88,8 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
 pub struct PlaybackStats {
     /// Configured RTP jitter-buffer playout delay; this is a target, not queue occupancy.
     pub jitter_latency_ms: u32,
+    pub prebuffer_queue_ns: u64,
+    pub prebuffer_queue_capacity_ns: u64,
     pub input_buffer_bytes: u64,
     pub input_buffer_capacity_bytes: u64,
     pub input_buffer_buffers: u64,
@@ -110,6 +112,7 @@ pub struct Player {
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
     ts_jitterbuffer: Option<gst::Element>,
+    ts_prebuffer_queue: Option<gst::Element>,
     ts_video_queue: Option<gst::Element>,
     ts_audio_queue: Option<gst::Element>,
     ts_video_sink: Option<gst_app::AppSink>,
@@ -159,6 +162,7 @@ impl Player {
             ts_pipeline: None,
             ts_appsrc: None,
             ts_jitterbuffer: None,
+            ts_prebuffer_queue: None,
             ts_video_queue: None,
             ts_audio_queue: None,
             ts_video_sink: None,
@@ -173,6 +177,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
@@ -219,6 +224,15 @@ impl Player {
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
+        // A 60-second compressed transport-stream reserve absorbs long decoder stalls.
+        // The source task is released as soon as 200 ms is queued, so channel startup
+        // does not wait for the full reserve to fill. If playback falls behind, the
+        // queue grows up to its full time limit and then applies backpressure upstream.
+        let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
+        prebuffer_queue.set_property("max-size-time", 60_000_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 0u32);
+        prebuffer_queue.set_property("max-size-buffers", 0u32);
+        prebuffer_queue.set_property("min-threshold-time", 200_000_000u64);
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // Give PCR/PTS scheduling enough headroom to absorb short bursts
         // without repeatedly starving the decoder on transient packet jitter.
@@ -303,7 +317,7 @@ impl Player {
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add_many(&[
-            &appsrc, &rtp_jitterbuffer, &rtp_depay, &demux, &video_queue, &video_decode, &deinterlace,
+            &appsrc, &rtp_jitterbuffer, &rtp_depay, &prebuffer_queue, &demux, &video_queue, &video_decode, &deinterlace,
             &video_convert, &video_caps, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
@@ -311,7 +325,8 @@ impl Player {
 
         appsrc.link(&rtp_jitterbuffer)?;
         rtp_jitterbuffer.link(&rtp_depay)?;
-        rtp_depay.link(&demux)?;
+        rtp_depay.link(&prebuffer_queue)?;
+        prebuffer_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_caps)?;
@@ -414,6 +429,7 @@ impl Player {
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
         self.ts_jitterbuffer = Some(rtp_jitterbuffer);
+        self.ts_prebuffer_queue = Some(prebuffer_queue);
         self.ts_video_queue = Some(video_queue);
         self.ts_audio_queue = Some(audio_queue);
         self.ts_video_sink = Some(video_sink);
@@ -467,12 +483,15 @@ impl Player {
         let video_queue = self.ts_video_queue.as_ref()?;
         let audio_queue = self.ts_audio_queue.as_ref()?;
         let jitterbuffer = self.ts_jitterbuffer.as_ref()?;
+        let prebuffer_queue = self.ts_prebuffer_queue.as_ref()?;
         let video_sink = self.ts_video_sink.as_ref()?;
 
         let jitter_stats = jitterbuffer.property::<gst::Structure>("stats");
         let sink_stats = video_sink.property::<gst::Structure>("stats");
         Some(PlaybackStats {
             jitter_latency_ms: jitterbuffer.property::<u32>("latency"),
+            prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
+            prebuffer_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
             input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
             input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
