@@ -625,23 +625,6 @@ impl cosmic::Application for TvApp {
         };
 
         let mut content = widget::column::with_capacity(5).push(toolbar);
-        if self.page == Page::Tv && self.tuner_capacity > 0 {
-            // Give every tuner an equal share of the complete window width.
-            // Shorten labels according to the number of detected tuner slots
-            // so all tabs remain on this single row.
-            let label_chars = (96 / self.tuner_capacity.max(1)).max(8);
-            let mut tabs = widget::row::with_capacity(self.tuner_capacity).spacing(6);
-            for index in 0..self.tuner_capacity {
-                let channel_name = (if index == 0 { self.primary_selected_channel }
-                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
-                    .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
-                let label = channel_name.map(|name| format!("T{} · {}", index + 1, truncate_status(name, label_chars)))
-                    .unwrap_or_else(|| format!("T{} · Empty", index + 1));
-                tabs = tabs.push(widget::button::text(if self.active_tuner_tab == index { format!("● {label}") } else { label })
-                    .on_press(Message::SelectTunerTab(index)).width(Length::FillPortion(1)));
-            }
-            content = content.push(widget::container(tabs).width(Length::Fill));
-        }
         content = content.push(widget::container(main).width(Length::Fill).height(Length::Fill));
         if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
@@ -3069,25 +3052,41 @@ impl TvApp {
             widget::button::text("Teletext").on_press(Message::ToggleTeletext).into()
         };
 
-        let mut content = widget::column::with_capacity(3)
+        // The channel browser is a full-height left rail. All TV workspace
+        // controls and the live picture occupy the flexible area to its right.
+        let mut right = widget::column::with_capacity(5)
             .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() });
         if self.teletext_enabled {
-            content = content.push(teletext_controls);
+            right = right.push(teletext_controls);
         }
-        content
-            .push(widget::row::with_capacity(2)
-                .push(widget::container(widget::scrollable(list))
-                    .width(Length::Fixed(320.0))
-                    .height(Length::Fill))
-                .push(widget::container(preview)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill))
-                .spacing(20)
-                .align_y(Alignment::Center)
+        if self.page == Page::Tv && self.tuner_capacity > 0 {
+            let label_chars = (96 / self.tuner_capacity.max(1)).max(8);
+            let mut tabs = widget::row::with_capacity(self.tuner_capacity).spacing(6);
+            for index in 0..self.tuner_capacity {
+                let channel_name = (if index == 0 { self.primary_selected_channel }
+                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
+                    .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
+                let label = channel_name.map(|name| format!("T{} · {}", index + 1, truncate_status(name, label_chars)))
+                    .unwrap_or_else(|| format!("T{} · Empty", index + 1));
+                tabs = tabs.push(widget::button::text(if self.active_tuner_tab == index { format!("● {label}") } else { label })
+                    .on_press(Message::SelectTunerTab(index)).width(Length::FillPortion(1)));
+            }
+            right = right.push(widget::container(tabs).width(Length::Fill));
+        }
+        right = right.push(widget::container(preview)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill));
+        widget::row::with_capacity(2)
+            .push(widget::container(widget::scrollable(list))
+                .width(Length::Fixed(320.0))
                 .height(Length::Fill))
-            .spacing(0)
+            .push(widget::container(right)
+                .width(Length::Fill)
+                .height(Length::Fill))
+            .spacing(20)
+            .align_y(Alignment::Stretch)
             .height(Length::Fill)
             .into()
     }
