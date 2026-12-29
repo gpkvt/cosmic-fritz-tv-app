@@ -446,9 +446,9 @@ mod tests {
             ("Kabel 1", "/tv/logos/kabel1.png"),
             ("N24 Doku", "/tv/logos/n24.png"),
             ("Kabel 1 Doku", "/tv/logos/kabel1_doku.png"),
-            ("France 2", "/tv/logos/france_2.png"),
-            ("1+1 International", "/tv/logos/11_international.png"),
-            ("Deluxe Music", "/tv/logos/deluxe_music.png"),
+            ("France 2", "/tv/logos/france2.png"),
+            ("1+1 International", "/tv/logos/11international.png"),
+            ("Deluxe Music", "/tv/logos/deluxemusic.png"),
             ("EWTN TV", "/tv/logos/ewtn.png"),
         ];
         for (name, expected) in cases {
