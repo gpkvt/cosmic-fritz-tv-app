@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Support and documentation
+    url: https://github.com/gpkvt/cosmic-fritz-tv-app/blob/main/SUPPORT.md
+    about: Read support guidance before opening an issue.
+  - name: Security vulnerability
+    url: https://github.com/gpkvt/cosmic-fritz-tv-app/security/advisories/new
+    about: Report security issues privately; do not use public issues.
