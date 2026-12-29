@@ -2356,7 +2356,7 @@ impl cosmic::Application for TvApp {
                     Arc::new(AtomicBool::new(false))
                 };
                 let reader = match fritz_tv_playback::recording::spawn_recording_reader(
-                    cursor.clone(), input, bitrate, growing, paused.clone(), stop.clone()
+                    cursor.clone(), input.clone(), bitrate, growing.clone(), paused.clone(), stop.clone()
                 ) {
                     Ok(reader) => reader,
                     Err(error) => {
