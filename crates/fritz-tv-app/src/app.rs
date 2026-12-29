@@ -3061,10 +3061,22 @@ impl TvApp {
                         .on_release(Message::DropChannel(page, index))
                         .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
                         .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
-                    widget::column::with_capacity(2)
-                        .push(widget::text::body(channel.name.clone()))
-                        .push(widget::text::caption("Click to tune · drag to reorder · right-click and hold to toggle favourite"))
-                        .spacing(4),
+                    widget::container(
+                        widget::column::with_capacity(2)
+                            .push(widget::text::body(channel.name.clone()))
+                            .push(widget::text::caption("Tune · drag to reorder · hold right-click to favourite"))
+                            .spacing(2)
+                    )
+                    .padding([6, 9])
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.82)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        })),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let channel_card = widget::container(draggable_logo)
