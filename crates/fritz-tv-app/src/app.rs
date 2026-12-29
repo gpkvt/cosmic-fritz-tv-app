@@ -1256,7 +1256,7 @@ impl cosmic::Application for TvApp {
                 match (params, Player::new()) {
                     (Ok(Some(Some(params))), Ok(mut pip_player)) => {
                         let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
-                            .filter(|ms| (200..=15_000).contains(ms)).unwrap_or(1500);
+                            .filter(|ms| (200..=5_000).contains(ms)).unwrap_or(1500);
                         match pip_player.start_mpeg_ts(buffer_ms) {
                             Ok(input) => {
                                 pip_player.set_volume(0.0);
@@ -1483,7 +1483,7 @@ impl cosmic::Application for TvApp {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.network_buffer_ms = value.clone();
                     if let Ok(milliseconds) = value.parse::<u32>() {
-                        if (200..=15_000).contains(&milliseconds) {
+                        if (200..=5_000).contains(&milliseconds) {
                             if let Err(error) = save_network_buffer_ms(milliseconds) {
                                 self.status = format!("Could not save network buffer: {error}");
                             } else {
@@ -2179,7 +2179,7 @@ impl cosmic::Application for TvApp {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
-                                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(1500);
+                                    .ok().filter(|ms| (200..=5_000).contains(ms)).unwrap_or(1500);
                                 if self.timeshift_enabled {
                                     if let Err(error) = configure_timeshift_store(
                                         &mut self.timeshift_store,
@@ -6029,14 +6029,14 @@ fn load_network_buffer_ms() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|milliseconds| (200..=15_000).contains(milliseconds))
+        .filter(|milliseconds| (200..=5_000).contains(milliseconds))
         .unwrap_or(1500)
         .to_string()
 }
 
 fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
-    if !(200..=15_000).contains(&milliseconds) {
-        return Err("RTP jitter delay must be between 200 and 15000 milliseconds.".into());
+    if !(200..=5_000).contains(&milliseconds) {
+        return Err("RTP jitter delay must be between 200 and 5000 milliseconds.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
