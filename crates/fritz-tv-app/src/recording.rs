@@ -41,7 +41,7 @@ pub fn recording_path(filename: &str) -> Result<PathBuf, String> {
         .and_then(|value| value.to_str())
         .ok_or("Invalid recording filename")?;
     if source_name != filename
-        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts"))
+        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") || source_name.ends_with(".part"))
         || source_name.is_empty()
     {
         return Err("Invalid recording filename".into());
@@ -82,7 +82,7 @@ pub fn list_recordings() -> Vec<(String, u64)> {
     let mut files = entries.filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("ts") {
+            if !matches!(path.extension().and_then(|value| value.to_str()), Some("ts" | "part")) {
                 return None;
             }
             let metadata = entry.metadata().ok()?;
@@ -130,6 +130,7 @@ pub async fn record(
     pools: Arc<Mutex<std::collections::HashMap<SocketAddr, TunerPool>>>,
     mut stop: oneshot::Receiver<()>,
     status: Arc<Mutex<String>>,
+    active_path: Arc<Mutex<Option<PathBuf>>>,
 ) -> Result<PathBuf, String> {
     let url = url::Url::parse(&raw_url).map_err(|error| error.to_string())?;
     let mut params = DvbCParams::from_satip_url(&url)
@@ -174,6 +175,9 @@ pub async fn record(
     let stem = format!("{}-{timestamp}", safe_name(&title));
     let temporary = unique_path(&directory, &stem, "part");
     let final_path = temporary.with_extension("ts");
+    if let Ok(mut active) = active_path.lock() {
+        *active = Some(temporary.clone());
+    }
     let mut file = match tokio::fs::File::create(&temporary).await {
         Ok(file) => file,
         Err(error) => {
