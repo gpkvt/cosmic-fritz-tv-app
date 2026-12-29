@@ -474,6 +474,7 @@ pub struct TunerPool {
     timeout: Duration,
     permits: Arc<Semaphore>,
     available_ports: Arc<Mutex<Vec<u16>>>,
+    capacity: usize,
 }
 
 impl TunerPool {
