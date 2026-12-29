@@ -937,10 +937,12 @@ impl cosmic::Application for TvApp {
                 else { "Live" };
             let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
-            let buffer_detail = stats.as_ref().map(format_playback_buffer)
-                .unwrap_or_else(|| "Buffer: n/a".to_owned());
+            let buffer_detail = self.timeshift_status_text()
+                .map(|value| format!("Disk {value}"))
+                .or_else(|| stats.as_ref().map(format_playback_buffer))
+                .unwrap_or_else(|| "Buffer: unavailable".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
-                .unwrap_or_else(|| "Frames: n/a".to_owned());
+                .unwrap_or_else(|| "Frames: waiting for decoded video".to_owned());
             let status_text = self.status.clone();
             let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
             let buffer_state = buffer_state.to_owned();
@@ -4166,11 +4168,26 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
 }
 
 fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
+    let resolution = if stats.video_width > 0 && stats.video_height > 0 {
+        format!("{}×{}", stats.video_width, stats.video_height)
+    } else {
+        "no decoded frame yet".to_owned()
+    };
+    let frame_rate = stats.video_average_fps
+        .map(|fps| format!("{fps:.1} fps"))
+        .unwrap_or_else(|| "fps n/a".to_owned());
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
+    let transport = if stats.jitter_latency_ms > 0 {
+        format!(
+            " · RTP lost {} late {} dup {} · jitter {:.1}ms",
+            stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
-        stats.video_rendered, stats.video_dropped,
-        stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
+        "{} decoded · {} · {} · {} dropped{}",
+        stats.video_rendered, resolution, frame_rate, stats.video_dropped, transport
     )
 }
 
