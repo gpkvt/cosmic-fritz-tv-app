@@ -47,6 +47,10 @@ pub enum Message {
     ReconnectChannel(Page, usize),
     ToggleFavorite(String),
     MoveChannel(Page, usize, i32),
+    StartChannelDrag(Page, usize),
+    DropChannel(Page, usize),
+    ChannelPointerPress(Page, usize),
+    ChannelPointerRelease(Page, usize),
     ToggleFavoritesOnly,
     EnterFullscreen,
     ExitFullscreen,
@@ -131,6 +135,8 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     favorite_urls: HashSet<String>,
     favorites_only: bool,
+    drag_source: Option<(Page, usize)>,
+    channel_pointer_press: Option<(Page, usize, Instant)>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
@@ -276,6 +282,8 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             favorite_urls,
             favorites_only,
+            drag_source: None,
+            channel_pointer_press: None,
             player,
             video_frame: None,
             teletext_frame: None,
@@ -1017,6 +1025,39 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ToggleFavoritesOnly => { self.favorites_only = !self.favorites_only; }
+            Message::StartChannelDrag(page, index) => {
+                self.drag_source = Some((page, index));
+                self.channel_pointer_press = None;
+                self.status = "Dragging channel — release on another channel to reorder.".into();
+            }
+            Message::DropChannel(page, target) => {
+                if let Some((source_page, source)) = self.drag_source.take() {
+                    if source_page == page { self.move_channel_to(page, source, target); }
+                }
+            }
+            Message::ChannelPointerPress(page, index) => {
+                self.channel_pointer_press = Some((page, index, Instant::now()));
+            }
+            Message::ChannelPointerRelease(page, index) => {
+                if let Some((source_page, source)) = self.drag_source.take() {
+                    if source_page == page { self.move_channel_to(page, source, index); }
+                    self.channel_pointer_press = None;
+                } else if let Some((pressed_page, pressed_index, started)) = self.channel_pointer_press.take() {
+                    if pressed_page == page && pressed_index == index && started.elapsed() >= Duration::from_millis(550) {
+                        let url = if page == Page::Radio { self.radio_channels.get(index) } else { self.tv_channels.get(index) }.map(|channel| channel.url.clone());
+                        if let Some(url) = url {
+                            if !self.favorite_urls.insert(url.clone()) { self.favorite_urls.remove(&url); }
+                            self.status = match save_favorite_urls(&self.favorite_urls) {
+                                Ok(()) => if self.favorite_urls.contains(&url) { "Channel added to favourites.".into() } else { "Channel removed from favourites.".into() },
+                                Err(error) => format!("Could not save favourites: {error}"),
+                            };
+                        }
+                    } else if pressed_page == page && pressed_index == index {
+                        self.page = page;
+                        return Task::done(cosmic::Action::App(Message::SelectChannel(index)));
+                    }
+                }
+            }
             Message::MoveChannel(page, index, direction) => {
                 let favorites_only = self.favorites_only;
                 let favorites = &self.favorite_urls;
@@ -2457,6 +2498,26 @@ impl TvApp {
         apply_channel_order(&mut self.radio_channels, Page::Radio);
     }
 
+    fn move_channel_to(&mut self, page: Page, from: usize, to: usize) {
+        let channels = if page == Page::Radio { &mut self.radio_channels } else { &mut self.tv_channels };
+        if from >= channels.len() || to >= channels.len() || from == to { return; }
+        let channel = channels.remove(from);
+        channels.insert(to, channel);
+        if self.selected_channel_page == Some(page) {
+            if let Some(selected) = self.selected_channel {
+                self.selected_channel = Some(if selected == from { to }
+                    else if from < selected && selected <= to { selected - 1 }
+                    else if to <= selected && selected < from { selected + 1 }
+                    else { selected });
+            }
+        }
+        let urls: Vec<String> = channels.iter().map(|channel| channel.url.clone()).collect();
+        self.status = match save_channel_order(page, &urls) {
+            Ok(()) => "Channel order saved.".into(),
+            Err(error) => format!("Could not save channel order: {error}"),
+        };
+    }
+
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(3);
         list = list.push(widget::row::with_capacity(2)
@@ -2486,7 +2547,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2494,28 +2555,36 @@ impl TvApp {
                             .into()
                     });
                 let selected: Element<'_, Message> = widget::tooltip(
-                    widget::button::custom(
+                    widget::mouse_area(
                         widget::container(logo)
-                             .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
-                            .center_x(Length::Fill).center_y(Length::Fill))
-                        .on_press(Message::SelectChannel(index)).width(Length::Fill),
-                    widget::text::body(&channel.name),
+                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                    )
+                    .on_press(Message::ChannelPointerPress(Page::Tv, index))
+                    .on_release(Message::ChannelPointerRelease(Page::Tv, index)),
+                    widget::text::body("Click to tune · hold 550 ms to toggle favourite"),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
-                let actions = widget::row::with_capacity(3)
+                let drag_handle: Element<'_, Message> = widget::mouse_area(
+                    widget::container(widget::text::title2("⠿"))
+                        .width(Length::Fixed(20.0)).height(Length::Fixed(44.0))
+                        .center_y(Length::Fill).center_x(Length::Fill)
+                )
+                .on_press(Message::StartChannelDrag(Page::Tv, index))
+                .on_release(Message::DropChannel(Page::Tv, index))
+                .into();
+                let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
                         .width(Length::Fixed(24.0)))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(24.0)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(24.0)))
-                    .spacing(3)
                     .align_y(Alignment::Center);
                 list = list.push(widget::container(
-                    widget::row::with_capacity(2)
+                    widget::row::with_capacity(3)
+                        .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                        .spacing(8)
+                        .spacing(6)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
@@ -2966,7 +3035,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("♫"))
-                            .width(Length::Fixed(52.0)).height(Length::Fixed(52.0))
+                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2974,28 +3043,36 @@ impl TvApp {
                             .into()
                     });
                 let selected: Element<'_, Message> = widget::tooltip(
-                    widget::button::custom(
+                    widget::mouse_area(
                         widget::container(logo)
-                             .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
-                            .center_x(Length::Fill).center_y(Length::Fill))
-                        .on_press(Message::SelectChannel(index)).width(Length::Fill),
-                    widget::text::body(&station.name),
+                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                    )
+                    .on_press(Message::ChannelPointerPress(Page::Radio, index))
+                    .on_release(Message::ChannelPointerRelease(Page::Radio, index)),
+                    widget::text::body("Click to play · hold 550 ms to toggle favourite"),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
-                let actions = widget::row::with_capacity(3)
+                let drag_handle: Element<'_, Message> = widget::mouse_area(
+                    widget::container(widget::text::title2("⠿"))
+                        .width(Length::Fixed(20.0)).height(Length::Fixed(42.0))
+                        .center_y(Length::Fill).center_x(Length::Fill)
+                )
+                .on_press(Message::StartChannelDrag(Page::Radio, index))
+                .on_release(Message::DropChannel(Page::Radio, index))
+                .into();
+                let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(station.url.clone()))
                         .width(Length::Fixed(24.0)))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(24.0)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(24.0)))
-                    .spacing(3)
                     .align_y(Alignment::Center);
                 stations = stations.push(widget::container(
-                    widget::row::with_capacity(2)
+                    widget::row::with_capacity(3)
+                        .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                         .spacing(6)
+                        .spacing(6)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
