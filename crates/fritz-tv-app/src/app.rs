@@ -1778,6 +1778,13 @@ impl cosmic::Application for TvApp {
                         let raw_url = if self.prefer_hd {
                             channel.hd_url.as_deref().unwrap_or(&channel.url)
                         } else { channel.sd_url.as_deref().unwrap_or(&channel.url) }.to_owned();
+                        let is_supported_satip = Url::parse(&raw_url).ok()
+                            .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten())
+                            .is_some();
+                        if !is_supported_satip {
+                            self.status = "Scheduled recording currently requires a SAT>IP DVB-C channel.".into();
+                            return Task::none();
+                        }
                         let job = ScheduledRecording {
                             programme_id: programme.id.clone(), channel_id: programme.channel_id.clone(),
                             title: programme.title.clone(), raw_url, starts_at: programme.start, ends_at: programme.end,
@@ -3221,9 +3228,15 @@ impl TvApp {
                 let start = chrono::DateTime::from_timestamp(job.starts_at, 0)
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
                     .unwrap_or_else(|| "Time unavailable".into());
+                let recording_start = job.starts_at.saturating_sub(job.pre_roll_seconds);
+                let countdown = recording_start.saturating_sub(now);
+                let countdown_label = if countdown > 0 {
+                    format!("Starts in {:02}:{:02}", countdown / 60, countdown % 60)
+                } else { "Starting now".into() };
                 let state = match job.status.as_str() {
-                    "pending" => format!("Scheduled · {} min early", job.pre_roll_seconds / 60),
-                    "starting" | "recording" => format!("Recording · {} min early", job.pre_roll_seconds / 60),
+                    "pending" => format!("{countdown_label} · {} min lead-in", job.pre_roll_seconds / 60),
+                    "starting" => format!("Starting recording · {} min lead-in", job.pre_roll_seconds / 60),
+                    "recording" => format!("Recording · {} min lead-in", job.pre_roll_seconds / 60),
                     "completed" => "Completed".into(),
                     "missed" => "Missed · app was not running".into(),
                     "interrupted" => "Interrupted · app closed during recording".into(),
