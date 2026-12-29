@@ -129,6 +129,7 @@ pub struct TvApp {
     fullscreen_video: bool,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
+    volume_indicator_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_stop: Option<oneshot::Sender<()>>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
@@ -246,6 +247,7 @@ impl cosmic::Application for TvApp {
             fullscreen_video: false,
             programme_info_visible: true,
             programme_info_until: None,
+            volume_indicator_until: None,
             satip_task: None,
             satip_stop: None,
             epg_scan_task: None,
@@ -300,6 +302,24 @@ impl cosmic::Application for TvApp {
                 .push(video)
                 .width(Length::Fill)
                 .height(Length::Fill);
+            if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
+                let percent = (self.volume * 100.0).round() as u32;
+                let filled = ((percent as usize * 16) / 100).min(16);
+                let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
+                let indicator: Element<'_, Message> = widget::container(
+                    widget::text::title3(format!("{}  {percent}%  {meter}", if self.muted { "🔇" } else { "🔊" }))
+                )
+                .padding([10, 16])
+                .into();
+                let overlay: Element<'_, Message> = widget::container(indicator)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Start)
+                    .padding(24)
+                    .into();
+                fullscreen = fullscreen.push(overlay);
+            }
             if self.programme_info_visible {
                 // Keep the information panel at its natural content height.
                 // A full-height column/spacer can participate in Stack sizing
@@ -879,11 +899,13 @@ impl cosmic::Application for TvApp {
             Message::VolumeDown => {
                 self.volume = (self.volume - 0.05).max(0.0);
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
+                self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::VolumeUp => {
                 self.volume = (self.volume + 0.05).min(1.0);
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
+                self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::SetTeletextEnabled(enabled) => {
@@ -985,6 +1007,9 @@ impl cosmic::Application for TvApp {
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
                     self.programme_info_until = None;
+                }
+                if self.volume_indicator_until.is_some_and(|deadline| Instant::now() >= deadline) {
+                    self.volume_indicator_until = None;
                 }
                 let diagnostic_entries = self.satip_log.lock()
                     .map(|mut queue| std::mem::take(&mut *queue))
@@ -1542,6 +1567,24 @@ impl TvApp {
             .push(preview_content)
             .width(Length::Fill)
             .height(Length::Fill);
+        if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
+            let percent = (self.volume * 100.0).round() as u32;
+            let filled = ((percent as usize * 16) / 100).min(16);
+            let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
+            let indicator: Element<'_, Message> = widget::container(
+                widget::text::title3(format!("{}  {percent}%  {meter}", if self.muted { "🔇" } else { "🔊" }))
+            )
+            .padding([10, 16])
+            .into();
+            let overlay: Element<'_, Message> = widget::container(indicator)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Start)
+                .padding(12)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
         if self.programme_info_visible && self.selected_channel_page == Some(Page::Tv) {
             let overlay: Element<'_, Message> = widget::container(
                 self.programme_info_overlay()
