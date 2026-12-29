@@ -3070,14 +3070,22 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
     let mut completed = 0usize;
     for batch in channels.chunks(8) {
         let logos = futures_util::future::join_all(batch.iter().map(|channel| {
-            let derived = crate::fritzbox::avm_logo_url(
-                &channel.name,
+            let quality = if channel.kind == fritz_tv_core::ChannelKind::Radio {
+                "radio"
+            } else {
                 channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
-            );
+            };
+            let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
             async move {
                 // Re-resolve by the original service name so already-imported
                 // channels benefit from improved AVM aliases without reimporting.
-                cached_logo(derived.as_ref()).or_else(|| cached_logo(channel.logo.as_ref()))
+                let resolved = if let Some(url) = derived.as_ref() {
+                    cached_logo(Some(url)).await
+                } else { None };
+                match resolved {
+                    Some(path) => Some(path),
+                    None => cached_logo(channel.logo.as_ref()).await,
+                }
             }
         })).await;
         for (channel, logo) in batch.iter().zip(logos) {
