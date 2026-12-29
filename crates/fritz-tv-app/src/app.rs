@@ -1850,7 +1850,7 @@ impl TvApp {
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)))
                     .spacing(4).align_y(Alignment::Center));
-            }            }
+            }
         }
 
         let preview_content: Element<'_, Message> = if self.teletext_visible {
