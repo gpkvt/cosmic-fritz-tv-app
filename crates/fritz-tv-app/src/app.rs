@@ -94,6 +94,7 @@ pub enum Message {
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
     RecordingRetentionDaysChanged(String),
+    RecordingBitrateChanged(String),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -173,6 +174,7 @@ pub struct TvApp {
     auto_delete_viewed: bool,
     auto_delete_older: bool,
     recording_retention_days: String,
+    recording_bitrate_mbps: String,
     logo_download_active: bool,
     logo_download_progress: Arc<Mutex<(usize, usize)>>,
     log_entries: Vec<String>,
@@ -304,6 +306,7 @@ impl cosmic::Application for TvApp {
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
             auto_delete_older: load_bool_preference("auto-delete-older", false),
             recording_retention_days: load_recording_retention_days(),
+            recording_bitrate_mbps: load_recording_bitrate_mbps(),
             status,
         };
         let title_task = app.core.main_window_id()
@@ -643,6 +646,18 @@ impl cosmic::Application for TvApp {
                         if (1..=3650).contains(&days) {
                             if let Err(error) = save_recording_retention_days(days) {
                                 self.status = format!("Could not save recording retention period: {error}");
+                            }
+                        }
+                    }
+                }
+            }
+            Message::RecordingBitrateChanged(value) => {
+                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit() || character == '.') {
+                    self.recording_bitrate_mbps = value.clone();
+                    if let Ok(rate) = value.parse::<f64>() {
+                        if (0.5..=100.0).contains(&rate) {
+                            if let Err(error) = save_recording_bitrate_mbps(rate) {
+                                self.status = format!("Could not save estimated recording bitrate: {error}");
                             }
                         }
                     }
@@ -1717,8 +1732,11 @@ impl TvApp {
 
     fn recordings_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
+        let bitrate_mbps = self.recording_bitrate_mbps.trim().parse::<f64>()
+            .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
         let mut rows = widget::column::with_capacity(32).spacing(8);
         let mut count = 0usize;
+        let mut total_bytes = 0u128;
         for rule in &self.recording_rules {
             for programme in self.programmes.iter().filter(|programme|
                 programme.start > now
@@ -1726,13 +1744,18 @@ impl TvApp {
                     && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
             ) {
                 count += 1;
+                let duration_seconds = programme.end.saturating_sub(programme.start).max(0) as f64;
+                let estimated_bytes = (duration_seconds * bitrate_mbps * 1_000_000.0 / 8.0)
+                    .max(0.0).min(u64::MAX as f64) as u64;
+                total_bytes = total_bytes.saturating_add(estimated_bytes as u128);
+                let estimated_size = format_storage_size(estimated_bytes);
                 let start = chrono::DateTime::from_timestamp(programme.start, 0)
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
                     .unwrap_or_else(|| "Time unavailable".into());
                 rows = rows.push(widget::row::with_capacity(3)
                     .push(widget::column::with_capacity(2)
                         .push(widget::text::body(&programme.title))
-                        .push(widget::text::caption(format!("{} · {start}", rule.channel_id)))
+                        .push(widget::text::caption(format!("{} · {start} · estimated {estimated_size}", rule.channel_id)))
                         .width(Length::Fill)
                         .spacing(2))
                     .push(widget::text::caption("Scheduled"))
@@ -1741,10 +1764,13 @@ impl TvApp {
                     .spacing(16).align_y(Alignment::Center));
             }
         }
-        let mut content = widget::column::with_capacity(5)
+        let total_size = format_storage_size(total_bytes.min(u64::MAX as u128) as u64);
+        let mut content = widget::column::with_capacity(6)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::title3("Upcoming recordings"))
-            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · {} series rule(s)", self.recording_rules.len())));
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · {} series rule(s)", self.recording_rules.len())))
+            .push(widget::text::title3(format!("Estimated storage: {total_size}")))
+            .push(widget::text::caption(format!("Based on {bitrate_mbps:.1} Mbps average bitrate across scheduled programmes.")));
         if count == 0 {
             content = content.push(widget::text::body(
                 if self.recording_rules.is_empty() {
@@ -1756,7 +1782,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Scheduled entries are based on available EPG data. Stream capture and completed recordings are not implemented yet."))
+        content.push(widget::text::caption("Estimates use programme duration and the configured average bitrate; actual storage depends on the source stream. Scheduled entries are based on available EPG data. Stream capture and completed recordings are not implemented yet."))
             .spacing(12).height(Length::Fill).into()
     }
 
@@ -2102,6 +2128,13 @@ impl TvApp {
                 .spacing(8)
                 .align_y(Alignment::Center))
             .push(widget::text::title3("Recording storage"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
+                    .on_input(Message::RecordingBitrateChanged)
+                    .width(Length::Fixed(120.0)))
+                .push(widget::text::body("Estimated stream bitrate (Mbps)"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("Used for the upcoming-recordings disk-space estimate. Set this to the typical bitrate of your channels."))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.auto_delete_viewed).on_toggle(Message::SetAutoDeleteViewed))
                 .push(widget::text::body("Automatically delete recordings after they have been watched"))
@@ -3271,6 +3304,34 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("recording-retention-days"), days.to_string())
         .map_err(|error| error.to_string())
+}
+
+fn load_recording_bitrate_mbps() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("recording-bitrate-mbps")).ok())
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|rate| (0.5..=100.0).contains(rate))
+        .unwrap_or(8.0)
+        .to_string()
+}
+
+fn save_recording_bitrate_mbps(rate: f64) -> Result<(), String> {
+    if !(0.5..=100.0).contains(&rate) {
+        return Err("Estimated bitrate must be between 0.5 and 100 Mbps.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("recording-bitrate-mbps"), rate.to_string())
+        .map_err(|error| error.to_string())
+}
+
+fn format_storage_size(bytes: u64) -> String {
+    const GB: f64 = 1_000_000_000.0;
+    const TB: f64 = 1_000_000_000_000.0;
+    let size = bytes as f64;
+    if size >= TB { format!("{:.2} TB", size / TB) }
+    else if size >= GB { format!("{:.2} GB", size / GB) }
+    else { format!("{:.0} MB", size / 1_000_000.0) }
 }
 
 fn load_status_bar_visible() -> bool {
