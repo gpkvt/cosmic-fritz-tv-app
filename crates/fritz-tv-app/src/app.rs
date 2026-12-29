@@ -3075,7 +3075,7 @@ impl TvApp {
         match result {
             Some(Ok(behind)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(true, self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(true) {
                         self.status = format!("Could not seek to the start of the buffer: {error}");
                         return;
                     }
