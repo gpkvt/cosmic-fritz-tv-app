@@ -4667,9 +4667,10 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
             / self.frame.par_d.max(1) as f32)
             / height as f32;
-        let mut uniform = Vec::with_capacity(16);
-        for value in [screen_aspect, image_aspect, if self.top_aligned { 1.0_f32 } else { 0.0_f32 }, 0.0_f32] {
-            uniform.extend_from_slice(&value.to_ne_bytes());
+        let values = [screen_aspect, image_aspect, if self.top_aligned { 1.0_f32 } else { 0.0_f32 }, 0.0_f32];
+        let mut uniform = [0u8; 16];
+        for (index, value) in values.into_iter().enumerate() {
+            uniform[index * 4..index * 4 + 4].copy_from_slice(&value.to_ne_bytes());
         }
         queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
     }
