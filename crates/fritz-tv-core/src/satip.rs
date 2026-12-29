@@ -609,11 +609,11 @@ pub async fn discover_dvbc_frontends(server: SocketAddr, wait: Duration) -> Resu
     let mut control = timeout(wait, TcpStream::connect(server))
         .await.map_err(|_| SatIpError::Timeout)??;
     let request = format!(
-        "DESCRIBE rtsp://{server}/ RTSP/1.0\\r\\nCSeq: 1\\r\\nAccept: application/sdp\\r\\n\\r\\n"
+        "DESCRIBE rtsp://{server}/ RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n"
     );
     let response = exchange(&mut control, &request, wait).await?;
     ensure_ok(&response)?;
-    let body = response.split_once("\\r\\n\\r\\n")
+    let body = response.split_once("\r\n\r\n")
         .map(|(_, body)| body)
         .ok_or_else(|| SatIpError::Protocol("SAT>IP DESCRIBE response has no SDP body".into()))?;
     let line = body.lines().map(str::trim).find(|line| line.starts_with("s=SatIPServer:"))
@@ -671,8 +671,8 @@ mod tests {
 
     #[test]
     fn parses_satip_dvbc_frontend_count() {
-        let response = "RTSP/1.0 200 OK\\r\\nContent-Type: application/sdp\\r\\n\\r\\nv=0\\r\\ns=SatIPServer:1 0,0,4\\r\\n";
-        let body = response.split_once("\\r\\n\\r\\n").unwrap().1;
+        let response = "RTSP/1.0 200 OK\r\nContent-Type: application/sdp\r\n\r\nv=0\r\ns=SatIPServer:1 0,0,4\r\n";
+        let body = response.split_once("\r\n\r\n").unwrap().1;
         let line = body.lines().find(|line| line.starts_with("s=SatIPServer:")).unwrap();
         let (_, counts) = line.split_once(char::is_whitespace).unwrap();
         assert_eq!(counts.split(',').nth(2).unwrap().parse::<usize>().unwrap(), 4);
