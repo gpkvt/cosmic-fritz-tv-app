@@ -338,7 +338,7 @@ impl cosmic::Application for TvApp {
         // Keep navigation in the app's top bar so the channel browser
         // becomes the first content column.
         let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let toolbar = widget::row::with_capacity(9)
+        let mut toolbar = widget::row::with_capacity(12)
             .push(widget::text::title3("FRITZ! TV"))
             .push(nav_button("Live TV", Page::Tv))
             .push(nav_button("Programme guide", Page::Guide))
@@ -346,7 +346,15 @@ impl cosmic::Application for TvApp {
             .push(nav_button("Settings", Page::Settings))
             .push(nav_button("Log", Page::Log))
             .push(widget::button::text("Fullscreen").on_press(Message::EnterFullscreen))
-            .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+            .push(cosmic::iced::widget::Space::new().width(Length::Fill));
+        if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            toolbar = toolbar
+                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .push(widget::button::text("−").on_press(Message::VolumeDown))
+                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                .push(widget::button::text("+").on_press(Message::VolumeUp));
+        }
+        toolbar = toolbar
             .push(widget::button::text(mode_label).on_press(Message::SelectPage(
                 if self.page == Page::Radio { Page::Tv } else { Page::Radio }
             )))
@@ -1645,13 +1653,7 @@ impl TvApp {
 
         widget::column::with_capacity(9)
             .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() })
-            .push(widget::row::with_capacity(4)
-                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
-                .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
-                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("Volume −").on_press(Message::VolumeDown))
-                .push(widget::button::text("Volume +").on_press(Message::VolumeUp))
-                .spacing(8))
+            .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
             .push(teletext_controls)
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
