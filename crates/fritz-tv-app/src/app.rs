@@ -2539,6 +2539,7 @@ impl TvApp {
         }
 
         let saved_recordings = crate::recording::list_recordings();
+        let saved_recording_count = saved_recordings.len();
         let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
         if saved_recordings.is_empty() {
             saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
@@ -2580,7 +2581,7 @@ impl TvApp {
 
         let mut content = widget::column::with_capacity(12)
             .push(widget::text::title1("Recordings"))
-            .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recordings.len(), self.recording_rules.len())))
+            .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recording_count, self.recording_rules.len())))
             .push(widget::container(widget::column::with_capacity(2)
                 .push(widget::text::title3("Current recording"))
                 .push(recording_controls)
