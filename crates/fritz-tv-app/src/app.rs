@@ -608,6 +608,9 @@ impl cosmic::Application for TvApp {
                     let left = if self.teletext_enabled && !self.teletext_visible {
                         left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
                     } else { left };
+                    let left = if let Some(status) = self.timeshift_status_text() {
+                        left.push(widget::text::caption(status))
+                    } else { left };
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
@@ -849,6 +852,9 @@ impl cosmic::Application for TvApp {
                 .spacing(8);
                 let left = if self.teletext_enabled && !self.teletext_visible {
                     left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
+                } else { left };
+                let left = if let Some(status) = self.timeshift_status_text() {
+                    left.push(widget::text::caption(status))
                 } else { left };
             let mut right = widget::row::with_capacity(3)
                 .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
@@ -2271,6 +2277,22 @@ impl TvApp {
             }))
             .filter(|rate| *rate > 0)
             .unwrap_or(8_000_000)
+    }
+
+    fn timeshift_status_text(&self) -> Option<String> {
+        let bitrate = self.current_timeshift_bitrate();
+        self.timeshift_cursor.lock().ok().and_then(|slot| slot.as_ref().map(|cursor| {
+            let buffered = cursor.buffered_seconds(bitrate);
+            let behind = cursor.behind_live_seconds(bitrate);
+            let format = |seconds: u64| {
+                let hours = seconds / 3600;
+                let minutes = (seconds % 3600) / 60;
+                let seconds = seconds % 60;
+                if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
+                else { format!("{minutes:02}:{seconds:02}") }
+            };
+            format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
+        }))
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
