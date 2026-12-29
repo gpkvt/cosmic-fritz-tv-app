@@ -951,7 +951,7 @@ impl cosmic::Application for TvApp {
                     self.video_frame = if tab.selected_channel.is_some() { tab.player.latest_frame() } else { None };
                     self.playback_active = tab.selected_channel.is_some();
                 }
-                self.last_video_frame_at = self.video_frame.as_ref().map(|_| Instant::now());
+                self.last_video_frame_at = self.playback_active.then(Instant::now);
                 self.selected_channel_page = self.selected_channel.map(|_| Page::Tv);
                 self.playback_paused = false;
                 self.page = Page::Tv;
@@ -1000,6 +1000,15 @@ impl cosmic::Application for TvApp {
                 tab.task = None;
                 let _ = tab.player.stop();
                 tab.selected_channel = Some(channel_index);
+                if tab_index == self.active_tuner_tab {
+                    self.selected_channel = Some(channel_index);
+                    self.selected_channel_page = Some(Page::Tv);
+                    self.playback_active = true;
+                    self.playback_paused = false;
+                    self.video_frame = None;
+                    self.last_video_frame_at = Some(Instant::now());
+                    self.last_recovery_attempt = None;
+                }
                 tab.status = Arc::new(Mutex::new(Some(format!("Opening {}…", channel.name))));
                 tab.bitrate = Arc::new(Mutex::new(None));
                 tab.quality = Arc::new(Mutex::new(None));
@@ -2178,7 +2187,7 @@ impl cosmic::Application for TvApp {
                 let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
-                    if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
+                    if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return None; }
                     // If decoded video and transport packets both stop, reconnect
                     // without requiring a good RTCP quality reading: the status
                     // packet itself can be stale or missing after a stream failure.
