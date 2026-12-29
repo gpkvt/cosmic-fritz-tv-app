@@ -4804,7 +4804,7 @@ async fn run_background_epg_scan(
     loop {
         let mut tuner_busy = false;
         for (server, params) in &transponders {
-            let pool = match shared_tuner_pool(&pools, *server) {
+            let pool = match shared_tuner_pool(&pools, *server).await {
                 Ok(pool) => pool,
                 Err(_) => continue,
             };
