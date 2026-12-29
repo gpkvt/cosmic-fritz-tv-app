@@ -5675,7 +5675,8 @@ async fn run_satip_stream(
     // leave obsolete tune requests queued behind an earlier session.
     let lease = if require_spare_tuner {
         tokio::select! {
-            result = pool.try_tune(&params) => result?
+            result = pool.try_tune(&params) => result
+                .map_err(|error| format!("SAT>IP tuner allocation failed: {error}"))?
                 .ok_or_else(|| "No spare FRITZ!Box SAT>IP tuner is available; main playback was left untouched.".to_owned())?,
             _ = &mut stop => return Ok(()),
         }
