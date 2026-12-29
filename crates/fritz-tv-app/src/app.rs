@@ -2203,7 +2203,7 @@ impl TvApp {
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)))
                     .spacing(4).align_y(Alignment::Center));
-            }            }
+            }
         }
 
         let station = self.radio_now_playing.station.as_deref().unwrap_or("Choose a station");
