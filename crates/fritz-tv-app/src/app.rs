@@ -1992,12 +1992,12 @@ impl TvApp {
 
         if let Some(channel) = channel {
             let now = chrono::Utc::now().timestamp();
-            let candidates = self.programme_candidates(channel);
-            let current_show = candidates.iter()
-                .filter_map(|index| self.programmes.get(*index))
+            // The header describes the selected service, not the state of its
+            // live transport. Resolve it directly from the retained EPG store so
+            // a SAT>IP disconnect/reconnect never makes programme information vanish.
+            let current_show = self.programmes.iter()
                 .find(|programme| programme_matches_channel(programme, channel) && programme.contains(now));
-            let next_show = candidates.iter()
-                .filter_map(|index| self.programmes.get(*index))
+            let next_show = self.programmes.iter()
                 .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                 .min_by_key(|programme| programme.start);
 
