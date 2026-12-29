@@ -4,7 +4,7 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
@@ -169,6 +169,7 @@ pub struct TvApp {
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_tuner_ready: Arc<AtomicBool>,
+    satip_generation: Arc<AtomicU64>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_bitrate: Arc<Mutex<Option<String>>>,
@@ -321,6 +322,7 @@ impl cosmic::Application for TvApp {
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_tuner_ready: Arc::new(AtomicBool::new(false)),
+            satip_generation: Arc::new(AtomicU64::new(0)),
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
             satip_bitrate: Arc::new(Mutex::new(None)),
@@ -1168,7 +1170,8 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         self.satip_tuner_ready.store(false, Ordering::Release);
-                if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                        self.satip_generation.fetch_add(1, Ordering::AcqRel);
+                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -1502,6 +1505,7 @@ impl cosmic::Application for TvApp {
                     // lease is released in the background. If all tuner slots are
                     // occupied, TunerPool::tune naturally waits for a slot.
                     self.satip_tuner_ready.store(false, Ordering::Release);
+                    let watch_generation = self.satip_generation.fetch_add(1, Ordering::AcqRel) + 1;
                     if self.satip_task.take().is_some() {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                     }
@@ -1593,6 +1597,7 @@ impl cosmic::Application for TvApp {
                                         let signal_quality = self.satip_quality.clone();
                                         let rtp_activity = self.satip_rtp_activity.clone();
                                         let watch_ready = self.satip_tuner_ready.clone();
+                                        let generation_counter = self.satip_generation.clone();
                                         if let Ok(mut activity) = rtp_activity.lock() { *activity = None; }
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
@@ -1604,7 +1609,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1687,6 +1692,7 @@ impl cosmic::Application for TvApp {
             Message::StopPlayback => {
                 self.primary_selected_channel = None;
                 self.satip_tuner_ready.store(false, Ordering::Release);
+                self.satip_generation.fetch_add(1, Ordering::AcqRel);
                 self.signal_bad_since = None;
                 self.signal_good_since = None;
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
@@ -4922,6 +4928,8 @@ async fn run_satip_stream(
     signal_quality: Arc<Mutex<Option<u8>>>,
     rtp_activity: Arc<Mutex<Option<Instant>>>,
     watch_ready: Arc<AtomicBool>,
+    generation_counter: Arc<AtomicU64>,
+    watch_generation: u64,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -4959,7 +4967,9 @@ async fn run_satip_stream(
     let expected_rtcp = SocketAddr::new(server.ip(), server_rtcp_port);
     // Recording can lease a spare frontend only after live playback has
     // acquired and retained its own tuner lease.
-    watch_ready.store(true, Ordering::Release);
+    if generation_counter.load(Ordering::Acquire) == watch_generation {
+        watch_ready.store(true, Ordering::Release);
+    }
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!(
             "RTP socket receive buffer: {} KiB actual (8 MiB requested by the app).",
@@ -5225,7 +5235,9 @@ async fn run_satip_stream(
         }
     };
     let teardown = lease.teardown().await;
-    watch_ready.store(false, Ordering::Release);
+    if generation_counter.load(Ordering::Acquire) == watch_generation {
+        watch_ready.store(false, Ordering::Release);
+    }
     receive_result?;
     // A teardown rejection during an intentional channel change must not
     // overwrite the status of the newly selected channel.
