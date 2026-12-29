@@ -177,6 +177,7 @@ pub struct TvApp {
     fritzbox_discovery_active: bool,
     status: String,
     status_bar_visible: bool,
+    buffering_animation_frame: usize,
     auto_delete_viewed: bool,
     auto_delete_older: bool,
     recording_retention_days: String,
@@ -315,6 +316,7 @@ impl cosmic::Application for TvApp {
             logo_download_progress: Arc::new(Mutex::new((0, 0))),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
+            buffering_animation_frame: 0,
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
             auto_delete_older: load_bool_preference("auto-delete-older", false),
             recording_retention_days: load_recording_retention_days(),
@@ -461,7 +463,8 @@ impl cosmic::Application for TvApp {
             .push(toolbar)
             .push(widget::container(main).width(Length::Fill).height(Length::Fill));
         if self.status_bar_visible {
-            content = content.push(widget::container(status_row(&self.status))
+            let buffering = self.playback_active && self.video_frame.is_none() && !self.playback_paused;
+            content = content.push(widget::container(status_row(&self.status, buffering, self.buffering_animation_frame))
                 .padding([8, 12])
                 .width(Length::Fill));
         }
@@ -1356,6 +1359,9 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
+                if self.playback_active && self.video_frame.is_none() && !self.playback_paused {
+                    self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
+                }
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
                     self.programme_info_until = None;
@@ -2964,9 +2970,13 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
         .into()
 }
 
-fn status_row(status: &str) -> Element<'_, Message> {
-    widget::row::with_capacity(2)
-        .push(widget::text::caption(status).width(Length::Fill))
+fn status_row(status: &str, buffering: bool, frame: usize) -> Element<'_, Message> {
+    const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
+    let mut row = widget::row::with_capacity(3);
+    if buffering {
+        row = row.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
+    }
+    row.push(widget::text::caption(status).width(Length::Fill))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center)
