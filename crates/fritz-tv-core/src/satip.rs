@@ -476,6 +476,17 @@ pub struct TunerPool {
 }
 
 impl TunerPool {
+    /// Discover the number of DVB-C frontends advertised by the SAT>IP server.
+    /// The SAT>IP SDP session name is authoritative; never guess a tuner count.
+    pub async fn discover(server: SocketAddr, first_rtp_port: u16) -> Result<Self, SatIpError> {
+        let count = discover_dvbc_frontends(server, Duration::from_secs(5)).await?;
+        Self::new(server, count, first_rtp_port)
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.permits.available_permits()
+            + self.available_ports.lock().map(|ports| ports.len()).unwrap_or(0)
+    }
     pub fn new(server: SocketAddr, max_tuners: usize, first_rtp_port: u16) -> Result<Self, SatIpError> {
         if max_tuners == 0 {
             return Err(SatIpError::Protocol("tuner pool must contain at least one tuner".into()));
@@ -588,6 +599,35 @@ impl Drop for TunerLease {
     }
 }
 
+/// Query RTSP DESCRIBE and read the DVB-C frontend count from the
+/// SAT>IP SDP session line: s=SatIPServer:1 <sat>,<terr>,<cable>.
+pub async fn discover_dvbc_frontends(server: SocketAddr, wait: Duration) -> Result<usize, SatIpError> {
+    let mut control = timeout(wait, TcpStream::connect(server))
+        .await.map_err(|_| SatIpError::Timeout)??;
+    let request = format!(
+        "DESCRIBE rtsp://{server}/ RTSP/1.0\\r\\nCSeq: 1\\r\\nAccept: application/sdp\\r\\n\\r\\n"
+    );
+    let response = exchange(&mut control, &request, wait).await?;
+    ensure_ok(&response)?;
+    let body = response.split_once("\\r\\n\\r\\n")
+        .map(|(_, body)| body)
+        .ok_or_else(|| SatIpError::Protocol("SAT>IP DESCRIBE response has no SDP body".into()))?;
+    let line = body.lines().map(str::trim).find(|line| line.starts_with("s=SatIPServer:"))
+        .ok_or_else(|| SatIpError::Protocol("SAT>IP SDP does not advertise frontend capacity".into()))?;
+    let (_, counts) = line.split_once(char::is_whitespace)
+        .ok_or_else(|| SatIpError::Protocol("invalid SAT>IP frontend declaration".into()))?;
+    let mut values = counts.split(',').map(str::trim);
+    let _satellite = values.next().ok_or_else(|| SatIpError::Protocol("missing satellite frontend count".into()))?;
+    let _terrestrial = values.next().ok_or_else(|| SatIpError::Protocol("missing terrestrial frontend count".into()))?;
+    let cable = values.next().ok_or_else(|| SatIpError::Protocol("missing cable frontend count".into()))?;
+    let count = cable.parse::<usize>()
+        .map_err(|_| SatIpError::Protocol("invalid DVB-C frontend count in SAT>IP SDP".into()))?;
+    if count == 0 {
+        return Err(SatIpError::Protocol("SAT>IP server advertises no DVB-C frontends".into()));
+    }
+    Ok(count)
+}
+
 async fn exchange(stream: &mut TcpStream, request: &str, wait: Duration) -> Result<String, SatIpError> {
     stream.write_all(request.as_bytes()).await?;
     let mut response = Vec::with_capacity(4096);
@@ -624,6 +664,15 @@ fn ensure_ok(response: &str) -> Result<(), SatIpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_satip_dvbc_frontend_count() {
+        let response = "RTSP/1.0 200 OK\\r\\nContent-Type: application/sdp\\r\\n\\r\\nv=0\\r\\ns=SatIPServer:1 0,0,4\\r\\n";
+        let body = response.split_once("\\r\\n\\r\\n").unwrap().1;
+        let line = body.lines().find(|line| line.starts_with("s=SatIPServer:")).unwrap();
+        let (_, counts) = line.split_once(char::is_whitespace).unwrap();
+        assert_eq!(counts.split(',').nth(2).unwrap().parse::<usize>().unwrap(), 4);
+    }
 
     #[test]
     fn cancelled_tune_reservation_returns_port() {
