@@ -8,4 +8,4 @@ pub use epg::{deduplicate_programmes, programmes_are_duplicates, EpgGuide, Progr
 pub use eit::{DvbService, EitError, EitEvent, EitSectionAssembler};
 pub use xmltv::{XmltvChannel, XmltvError, XmltvGuide};
 pub use m3u::{Channel, Playlist, PlaylistError};
-pub use satip::{DvbCParams, RtpPacket, RtspSession, SatIpError, SatIpRtcpStatus, SatIpTarget, TunerLease, TunerPool};
+pub use satip::{DvbCParams, RtpPacket, RtpReorderBuffer, RtpReorderResult, RtspSession, SatIpError, SatIpRtcpStatus, SatIpTarget, TunerLease, TunerPool};

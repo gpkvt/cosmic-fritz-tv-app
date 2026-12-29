@@ -517,8 +517,8 @@ impl RtpReorderBuffer {
                 if next != expected {
                     self.expected = Some(next);
                     result.discontinuity = true;
-                    self.drain_ready_force(&mut result.payloads);
                 }
+                self.drain_ready_force(&mut result.payloads);
             }
         }
         result
@@ -537,6 +537,13 @@ impl RtpReorderBuffer {
                 continue;
             }
 
+            // A zero-latency reorderer preserves the original behaviour:
+            // wait for a missing sequence until the bounded window fills.
+            // A configured network-buffer delay permits skipping only after
+            // the out-of-order packet has aged through that hold interval.
+            if self.latency.is_zero() {
+                break;
+            }
             let next = self.pending.iter()
                 .min_by_key(|(sequence, _)| sequence.wrapping_sub(expected));
             let Some((next_sequence, next_packet)) = next else { break; };
