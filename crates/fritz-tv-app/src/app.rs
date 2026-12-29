@@ -2510,7 +2510,7 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        const RAIL_WIDTH: f32 = 320.0;
+        const RAIL_WIDTH: f32 = 196.0;
         const CARD_WIDTH: f32 = 176.0;
         const CARD_HEIGHT: f32 = 76.0;
         const LOGO_WIDTH: f32 = 160.0;
@@ -2590,13 +2590,20 @@ impl TvApp {
                     .height(Length::Fixed(CARD_HEIGHT))
                     .padding(0)
                     .style(move |_| {
-                        let style = widget::container::Style::default();
+                        let glass = cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.34);
+                        let style = widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(glass))
+                            .border(cosmic::iced::Border {
+                                color: accent.scale_alpha(0.30),
+                                width: 1.0,
+                                radius: 8.0.into(),
+                            });
                         if is_drop_target {
-                            style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.18)))
-                                .border(cosmic::iced::Border { color: accent, width: 2.0, radius: 7.0.into() })
+                            style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.22)))
+                                .border(cosmic::iced::Border { color: accent, width: 2.0, radius: 8.0.into() })
                         } else if is_drag_source {
-                            style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.08)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.65), width: 1.0, radius: 7.0.into() })
+                            style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.16)))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
                     }));
             }
@@ -3054,7 +3061,7 @@ impl TvApp {
         const LOGO_HEIGHT: f32 = 60.0;
 
         let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2))
-            .width(Length::Fixed(320.0))
+            .width(Length::Fixed(196.0))
             .spacing(6);
         let filter_header = widget::row::with_capacity(2)
             .push(widget::text::caption("STATIONS"))
@@ -3066,7 +3073,7 @@ impl TvApp {
             .spacing(8)
             .align_y(Alignment::Center);
         stations = stations.push(widget::container(filter_header)
-            .width(Length::Fixed(320.0))
+            .width(Length::Fixed(196.0))
             .padding([0, 4]));
 
         if self.channel_filter_menu_open {
