@@ -2353,6 +2353,9 @@ impl TvApp {
         self.timeshift_cursor.lock().ok().and_then(|slot| slot.as_ref().map(|cursor| {
             let buffered = cursor.buffered_seconds(bitrate);
             let behind = cursor.behind_live_seconds(bitrate);
+            let at_live_edge = cursor.window()
+                .map(|window| cursor.offset() >= window.live_offset)
+                .unwrap_or(false);
             let format = |seconds: u64| {
                 let hours = seconds / 3600;
                 let minutes = (seconds % 3600) / 60;
@@ -2360,7 +2363,7 @@ impl TvApp {
                 if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
                 else { format!("{minutes:02}:{seconds:02}") }
             };
-            if behind == 0 {
+            if at_live_edge {
                 format!("BUFFER {}  ·  LIVE", format(buffered))
             } else {
                 format!("BUFFER {}  ·  {} BEHIND LIVE", format(buffered), format(behind))
