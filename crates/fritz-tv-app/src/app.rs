@@ -546,6 +546,10 @@ impl cosmic::Application for TvApp {
                 let playbar = playbar.padding([10, 14]).spacing(8);
                 let overlay: Element<'_, Message> = widget::container(playbar)
                     .width(Length::Fill)
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.32)
+                        )))
                     .into();
                 let overlay: Element<'_, Message> = widget::container(overlay)
                     .width(Length::Fill)
@@ -749,7 +753,13 @@ impl cosmic::Application for TvApp {
                 playbar = playbar.push(self.teletext_navigation_controls());
             }
             let playbar = playbar.padding([8, 12]).spacing(8);
-            Some(widget::container(playbar).width(Length::Fill).into())
+            Some(widget::container(playbar)
+                .width(Length::Fill)
+                .style(|_| widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.32)
+                    )))
+                .into())
         } else { None };
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
@@ -2825,6 +2835,15 @@ impl TvApp {
             .into();
             preview_stack = preview_stack.push(overlay);
         }
+        if let Some(playbar) = playbar {
+            let overlay: Element<'_, Message> = widget::container(playbar)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::End)
+                .padding(12)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
         let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -2837,14 +2856,13 @@ impl TvApp {
         let mut right = widget::column::with_capacity(8)
             .push(toolbar);
         right = right.push(self.tv_page_heading());
-        // Let the video occupy the flexible middle area; playback controls
-        // and diagnostics remain anchored beneath it at the bottom.
+        // The video owns the flexible middle area; its playback controls
+        // are composited transparently over the bottom edge of the picture.
         right = right.push(widget::container(preview)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill));
-        if let Some(playbar) = playbar { right = right.push(playbar); }
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
             .push(widget::container(list)
