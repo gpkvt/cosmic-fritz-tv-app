@@ -4593,6 +4593,7 @@ struct VideoPipeline {
     render_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    target_srgb: bool,
     frames: HashMap<u64, VideoGpuFrame>,
 }
 
@@ -4641,9 +4642,23 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 
+fn srgb_to_linear(value: f32) -> f32 {
+    if (value <= 0.04045) { return value / 12.92; }
+    return pow((value + 0.055) / 1.055, 2.4);
+}
+
+fn linear_to_srgb(value: f32) -> f32 {
+    if (value <= 0.0031308) { return value * 12.92; }
+    return 1.055 * pow(max(value, 0.0), 1.0 / 2.4) - 0.055;
+}
+
 fn sample_video(uv: vec2<f32>) -> vec4<f32> {
     if (video_uniforms.pixel_format < 0.5) {
-        return textureSample(rgba_texture, video_sampler, uv);
+        var rgba = textureSample(rgba_texture, video_sampler, uv);
+        if (video_uniforms.padding.x < 0.5) {
+            rgba = vec4<f32>(linear_to_srgb(rgba.r), linear_to_srgb(rgba.g), linear_to_srgb(rgba.b), rgba.a);
+        }
+        return rgba;
     }
     let y_sample = textureSample(y_texture, video_sampler, uv).r;
     let chroma = textureSample(uv_texture, video_sampler, uv).rg;
@@ -4663,7 +4678,11 @@ fn sample_video(uv: vec2<f32>) -> vec4<f32> {
     } else {
         rgb = vec3<f32>(y + 1.4746 * v, y - 0.16455 * u - 0.57135 * v, y + 1.8814 * u);
     }
-    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (video_uniforms.padding.x > 0.5) {
+        rgb = vec3<f32>(srgb_to_linear(rgb.r), srgb_to_linear(rgb.g), srgb_to_linear(rgb.b));
+    }
+    return vec4<f32>(rgb, 1.0);
 }
 
 @fragment
@@ -4762,6 +4781,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             render_pipeline,
             bind_group_layout,
             sampler,
+            target_srgb: matches!(format, wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb),
             frames: HashMap::new(),
         }
     }
@@ -4897,7 +4917,8 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         };
         let values = [
             screen_aspect, image_aspect, if self.top_aligned { 1.0 } else { 0.0 },
-            pixel_format, matrix, if self.frame.full_range { 1.0 } else { 0.0 }, 0.0, 0.0,
+            pixel_format, matrix, if self.frame.full_range { 1.0 } else { 0.0 },
+            if pipeline.target_srgb { 1.0 } else { 0.0 }, 0.0,
         ];
         let mut uniform = [0u8; 32];
         for (index, value) in values.into_iter().enumerate() {
