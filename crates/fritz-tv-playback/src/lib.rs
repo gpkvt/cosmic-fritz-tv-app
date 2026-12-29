@@ -211,6 +211,9 @@ impl Player {
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
+        // Re-apply and report the runtime decoder preference after clearing
+        // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
+        prefer_hardware_video_decoders(&self.diagnostics);
 
         // Route dynamic transport-stream pads by media type. Unconstrained
         // parse-launch demux links can send an audio stream to the video branch.
