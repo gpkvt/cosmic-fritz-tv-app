@@ -225,6 +225,10 @@ impl Player {
         // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
         rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(200, 15_000));
         rtp_jitterbuffer.set_property("do-lost", true);
+        // SAT>IP multicast/unicast paths can deliver short packet reordering
+        // bursts. Be more tolerant before classifying a packet as too late.
+        rtp_jitterbuffer.set_property("max-misorder-time", 5_000u32);
+        rtp_jitterbuffer.set_property("max-dropout-time", 60_000u32);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
         // Retain transport data across short decoder/UI scheduling stalls.
@@ -314,10 +318,10 @@ impl Player {
         // this bounded appsrc queue waits for the jitter buffer to catch up.
         appsrc.set_property("block", true);
         // Keep a substantial but bounded RTP handoff. When downstream briefly
-        // slows, block the producer and let the 8 MiB kernel socket queue absorb
-        // the burst instead of dropping packets and forcing decoder recovery.
-        appsrc.set_property("max-bytes", 16 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 16_384u64);
+        // slows, block the producer and let the enlarged kernel socket queue
+        // absorb the burst instead of dropping packets and forcing recovery.
+        appsrc.set_property("max-bytes", 32 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 32_768u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", "none");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
