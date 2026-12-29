@@ -83,6 +83,9 @@ pub async fn record(
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
     let mut last_status = Instant::now();
+    let mut last_packet = Instant::now();
+    let mut watchdog = tokio::time::interval(Duration::from_secs(5));
+    watchdog.tick().await;
     let mut bytes_written = 0u64;
     let mut failure = None;
     loop {
@@ -91,6 +94,12 @@ pub async fn record(
             _ = keepalive.tick() => {
                 if let Err(error) = lease.session().keep_alive().await {
                     failure = Some(format!("SAT>IP recording keepalive failed: {error}"));
+                    break;
+                }
+            }
+            _ = watchdog.tick() => {
+                if last_packet.elapsed() >= Duration::from_secs(15) {
+                    failure = Some("SAT>IP recording stopped receiving valid MPEG-TS packets for 15 seconds".into());
                     break;
                 }
             }
@@ -115,6 +124,7 @@ pub async fn record(
                             failure = Some(format!("Writing recording failed: {error}"));
                             break;
                         }
+                        last_packet = Instant::now();
                         bytes_written = bytes_written.saturating_add(transport_stream.len() as u64);
                         if last_status.elapsed() >= Duration::from_secs(2) {
                             if let Ok(mut value) = status.lock() {
