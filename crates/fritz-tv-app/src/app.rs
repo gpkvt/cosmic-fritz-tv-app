@@ -3125,11 +3125,19 @@ fn deduplicate_channel_entries(channels: Vec<ChannelData>) -> Vec<ChannelData> {
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
     let channels: Vec<_> = channels.collect();
     let logos = futures_util::future::join_all(channels.iter().map(|channel| async move {
-        // Preserve playlist-provided artwork, then use the global channel-ID/name
-        // catalogue, and only then fall back to AVM's incomplete filename archive.
-        if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+        let avm_generated = channel.logo.as_ref().is_some_and(|url| {
+            matches!(url.host_str(), Some("download.avm.de" | "tv.avm.de"))
+        });
+        // Keep explicit playlist artwork first. FRITZ!Box-generated AVM URLs are
+        // only a fallback because the AVM archive has many coverage gaps.
+        if !avm_generated {
+            if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+        }
         if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
             if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+        }
+        if avm_generated {
+            if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
         }
         let quality = if channel.kind == fritz_tv_core::ChannelKind::Radio {
             "radio"
@@ -3220,9 +3228,17 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
                 channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
             };
             async move {
-                if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+                let avm_generated = channel.logo.as_ref().is_some_and(|url| {
+                    matches!(url.host_str(), Some("download.avm.de" | "tv.avm.de"))
+                });
+                if !avm_generated {
+                    if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+                }
                 if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
                     if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+                }
+                if avm_generated {
+                    if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
                 }
                 let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
                 cached_logo(derived.as_ref()).await
