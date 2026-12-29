@@ -1017,26 +1017,9 @@ impl cosmic::Application for TvApp {
             Message::TogglePip => {
                 if self.pip_mode {
                     self.pip_mode = false;
-                    self.status = "Picture-in-picture display closed; PiP stream remains tuned.".into();
+                    self.status = "Picture-in-picture display closed; tuner playback continues.".into();
                 } else if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-                    if self.pip_channel.is_none() {
-                        let index = self.selected_channel.unwrap_or(0);
-                        return self.update(Message::StartPipChannel(index));
-                    }
-                    self.pip_mode = true;
-                    self.page = Page::Guide;
-                    self.status = "Picture-in-picture enabled. The selected independent PiP stream stays in a floating preview while you browse.".into();
-                    if self.fullscreen_video {
-                        self.fullscreen_video = false;
-                        if let Some(id) = self.core.main_window_id() {
-                            return Task::batch([
-                                cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
-                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
-                                cosmic::iced::window::toggle_decorations(id)
-                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
-                            ]);
-                        }
-                    }
+                    return self.update(Message::StartPipTunerTab(self.active_tuner_tab));
                 } else {
                     self.status = "Start a live TV channel before enabling picture-in-picture.".into();
                 }
