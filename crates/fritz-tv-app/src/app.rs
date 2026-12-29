@@ -1858,7 +1858,7 @@ impl cosmic::Application for TvApp {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
-                                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
+                                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(1500);
                                 if self.timeshift_enabled {
                                     if let Err(error) = configure_timeshift_store(
                                         &mut self.timeshift_store,
@@ -2171,8 +2171,11 @@ impl cosmic::Application for TvApp {
                 }
 
                 if self.playback_active && !self.playback_paused {
+                    // Treat short decoder/UI scheduling gaps as frame jitter, not
+                    // a full rebuffer. The recovery watchdog remains independently
+                    // conservative and does not retune on these brief gaps.
                     let rebuffering = self.video_frame.is_none()
-                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(6));
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
@@ -3560,15 +3563,15 @@ impl TvApp {
                 .push(widget::text::body("Enable disk-backed timeshift (continuously writes the live stream to disk)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(3)
-                .push(widget::text_input("500", &self.network_buffer_ms)
+                .push(widget::text_input("1500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
                     .width(Length::Fixed(110.0)))
-                .push(widget::button::text("Wired · 500 ms")
-                    .on_press(Message::NetworkBufferChanged("500".into())))
-                .push(widget::button::text("Wi-Fi · 1000 ms")
-                    .on_press(Message::NetworkBufferChanged("1000".into())))
+                .push(widget::button::text("Wired · 1500 ms")
+                    .on_press(Message::NetworkBufferChanged("1500".into())))
+                .push(widget::button::text("Wi-Fi · 2000 ms")
+                    .on_press(Message::NetworkBufferChanged("2000".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 1500 ms on wired Ethernet or 2000 ms on Wi-Fi to absorb packet bursts and scheduling jitter. Higher values improve tolerance but increase live delay; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("/path/to/timeshift", &self.timeshift_directory)
@@ -5103,7 +5106,7 @@ fn load_network_buffer_ms() -> String {
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|milliseconds| (200..=15_000).contains(milliseconds))
-        .unwrap_or(500)
+        .unwrap_or(1500)
         .to_string()
 }
 
