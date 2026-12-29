@@ -4994,9 +4994,13 @@ fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
     let video_age = stats.video_last_buffer_age_ms
         .map(|age| format!("video age {age}ms"))
         .unwrap_or_else(|| "video not flowing".to_owned());
-    let audio_flow = match stats.audio_last_buffer_age_ms {
-        Some(age) => format!("audio {} buffers/{}KiB, age {age}ms", stats.audio_buffers, stats.audio_bytes / 1024),
-        None => "audio not flowing".to_owned(),
+    let audio_flow = match (stats.audio_observed_buffers_per_sec, stats.audio_last_buffer_age_ms) {
+        (Some(rate), Some(age)) => format!(
+            "audio {rate:.0} buffers/s, {} total/{}KiB, age {age}ms",
+            stats.audio_buffers, stats.audio_bytes / 1024
+        ),
+        (_, None) => "audio not flowing".to_owned(),
+        (None, Some(age)) => format!("audio {} buffers, age {age}ms", stats.audio_buffers),
     };
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
     let transport = if stats.jitter_latency_ms > 0 {
