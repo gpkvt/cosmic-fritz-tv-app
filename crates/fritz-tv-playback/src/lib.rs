@@ -498,6 +498,10 @@ impl Player {
                 .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate live input".into()))?;
             let timeshift_pad = selector.request_pad_simple("sink_%u")
                 .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate timeshift input".into()))?;
+            // Inactive selector inputs must accept and discard buffers. This
+            // keeps the UDP/RTP branch draining even while timeshift is selected.
+            live_pad.set_property("always-ok", true);
+            timeshift_pad.set_property("always-ok", true);
             depay.static_pad("src")
                 .ok_or_else(|| PlaybackError::Pipeline("RTP depayloader has no source pad".into()))?
                 .link(&live_pad)
