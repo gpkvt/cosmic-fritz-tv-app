@@ -460,6 +460,9 @@ impl TimeshiftWriter {
                         None => receiver.recv().ok(),
                     };
                     let Some((sequence, mut batch)) = item else { break; };
+                    // Reserve once for the bounded coalescing batch instead
+                    // of repeatedly reallocating as adjacent datagrams arrive.
+                    batch.reserve((256 * 1024usize).saturating_sub(batch.capacity()));
                     let mut last_sequence = sequence;
                     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
                     let mut disconnected = false;
