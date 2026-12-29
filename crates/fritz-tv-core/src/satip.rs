@@ -279,20 +279,40 @@ impl RtspSession {
     }
 
     /// Keep a SAT>IP session alive before the server-advertised timeout expires.
-    /// Keep the SAT>IP session alive on the same RTSP control connection
-    /// that created it. Some servers do not refresh session expiry for OPTIONS
-    /// sent on a separate TCP connection, even when the Session header matches.
-    pub async fn keep_alive(&self) -> Result<(), SatIpError> {
+    ///
+    /// SAT>IP sessions are independent of their TCP control connections. Use a
+    /// short-lived connection for each OPTIONS transaction, as permitted by the
+    /// specification, and address the server root (not /stream=<id>). This
+    /// avoids depending on a server keeping the SETUP connection open while
+    /// still identifying the existing session with its Session header.
+    pub async fn keep_alive(&self) -> Result<(String, String), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
-        // SAT>IP 1.2 specifies the server root as the OPTIONS request URI
-        // used to maintain a session. The stream-specific URI is used for
-        // PLAY/TEARDOWN, but some SAT>IP servers do not refresh the session
-        // timeout when OPTIONS is sent to /stream=<id>.
         let uri = format!("rtsp://{}/", self.target.server);
-        let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
-        let mut control = self.control.lock().await;
+        let req = format!(
+            "OPTIONS {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            self.session_id
+        );
+        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
+            .await.map_err(|_| SatIpError::Timeout)??;
         let response = exchange(&mut control, &req, self.target.timeout).await?;
-        ensure_ok(&response)
+        ensure_ok(&response)?;
+        if let Some(response_cseq) = header(&response, "CSeq") {
+            if response_cseq.parse::<u32>().ok() != Some(cseq) {
+                return Err(SatIpError::Protocol(format!(
+                    "keepalive CSeq mismatch: sent {cseq}, received {response_cseq}"
+                )));
+            }
+        }
+        if let Some(response_session) = header(&response, "Session") {
+            let response_session = response_session.split(';').next().unwrap_or("").trim();
+            if response_session != self.session_id {
+                return Err(SatIpError::Protocol(format!(
+                    "keepalive Session mismatch: expected {}, received {response_session}",
+                    self.session_id
+                )));
+            }
+        }
+        Ok((req, response))
     }
 
     /// Change channels inside the existing SAT>IP session with PLAY.
