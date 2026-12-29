@@ -271,11 +271,12 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            // Keep video on the same GStreamer presentation clock as audio.
-            // The RTP jitter buffer reconstructs media timing from the RTP
-            // clock and packet-arrival timestamps; bypassing sink synchronisation
-            // here makes video run ahead of the clocked audio output.
-            .max_buffers(1).drop(true).sync(true).build();
+            // Frames are copied out of appsink and presented by the COSMIC
+            // UI, not rendered by a clocked GStreamer video sink. Do not let
+            // potentially discontinuous SAT>IP RTP/PCR timestamps hold decoded
+            // frames in appsink: audio remains clocked by its own audio sink,
+            // while the UI displays the newest decoded video frame.
+            .max_buffers(1).drop(true).sync(false).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep audio independently buffered so brief sink scheduling delays
         // do not immediately stall demuxing and starve the video branch.
