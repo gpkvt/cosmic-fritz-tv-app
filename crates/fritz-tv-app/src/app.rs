@@ -1724,7 +1724,7 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(200)) {
+                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500)) {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -3234,13 +3234,16 @@ impl TvApp {
                 .spacing(8)
                 .align_y(Alignment::Center))
             .push(widget::text::title3("Playback"))
-            .push(widget::row::with_capacity(2)
-                .push(widget::text_input("1000", &self.network_buffer_ms)
+            .push(widget::row::with_capacity(3)
+                .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
                     .width(Length::Fixed(110.0)))
-                .push(widget::text::body("SAT>IP RTP jitter delay (milliseconds)"))
+                .push(widget::button::text("Wired · 500 ms")
+                    .on_press(Message::NetworkBufferChanged("500".into())))
+                .push(widget::button::text("Wi-Fi · 1000 ms")
+                    .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP playback uses a large kernel receive queue, bounded GStreamer input and decoder queues, and an RTP jitter buffer to absorb short network and scheduling bursts. The receiver applies back-pressure instead of intentionally discarding transport packets. Larger jitter delays improve tolerance of packet reordering but add live-playback delay."))
+            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -4612,7 +4615,7 @@ fn load_network_buffer_ms() -> String {
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|milliseconds| (200..=15_000).contains(milliseconds))
-        .unwrap_or(200)
+        .unwrap_or(500)
         .to_string()
 }
 
