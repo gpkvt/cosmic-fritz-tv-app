@@ -3,7 +3,7 @@ name = "fritz-tv-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native COSMIC TV and radio application"
+description = "Native COSMIC TV application"
 
 [[bin]]
 name = "cosmic-fritz-tv"
