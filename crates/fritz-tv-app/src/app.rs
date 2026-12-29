@@ -1028,11 +1028,11 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill).into())
         } else { None };
 
-        let content: Element<'_, Message> = if self.page == Page::Tv {
+        let content: Element<'_, Message> = if self.page == Page::Tv && !self.recording_playback_active {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
             let main = match self.page {
-                Page::Tv => unreachable!(),
+                Page::Tv => self.recordings_page(),
                 Page::Guide => self.guide_page(),
                 Page::Recordings => self.recordings_page(),
                 Page::Settings => self.settings_page(),
@@ -1046,7 +1046,7 @@ impl cosmic::Application for TvApp {
             // below the page tabs. It remains visible while browsing the guide,
             // recordings and settings, without creating a second playback session.
             if self.playback_active
-                && self.selected_channel_page == Some(Page::Tv)
+                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
             {
                 let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
                     video_shader_view(frame, false)
@@ -1138,7 +1138,7 @@ impl cosmic::Application for TvApp {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
             let active_player = self.player.as_ref();
-            let video_visible = self.page == Page::Tv;
+            let video_visible = self.page == Page::Tv || self.recording_playback_active;
             let frame_interval = if !self.playback_active || !video_visible {
                 Duration::from_secs(1)
             } else { active_player
@@ -3502,6 +3502,8 @@ impl TvApp {
                         actions = actions.push(widget::button::text("Edit")
                             .on_press(Message::EditRecording(filename.clone())));
                     }
+                    actions = actions.push(widget::button::text("Play")
+                        .on_press(Message::PlayRecording(filename.clone())));
                     actions = actions.push(widget::button::text("Delete")
                         .on_press(Message::DeleteRecording(filename.clone())));
                     widget::row::with_capacity(2)
@@ -3566,6 +3568,21 @@ impl TvApp {
             .push(widget::text::title3("Upcoming recording windows"))
             .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
             .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
+        if self.recording_playback_active {
+            let filename = self.recording_playback_filename.as_deref().unwrap_or("Recording");
+            let controls = widget::row::with_capacity(6)
+                .push(widget::text::body(filename).width(Length::Fill))
+                .push(widget::button::text(if self.playback_paused { "▶ Resume" } else { "Ⅱ Pause" })
+                    .on_press(Message::TogglePlaybackPause))
+                .push(widget::button::text("−30 s").on_press(Message::SeekRecording(-30)))
+                .push(widget::button::text("+30 s").on_press(Message::SeekRecording(30)))
+                .push(widget::button::text("Go Live").on_press(Message::RecordingGoLive))
+                .push(widget::button::text("Stop").on_press(Message::StopRecordingPlayback))
+                .spacing(8).align_y(Alignment::Center);
+            content = content.push(widget::container(controls)
+                .width(Length::Fill)
+                .padding([10, 12]));
+        }
         if count == 0 {
             content = content.push(widget::text::body(
                 "No matching future EPG occurrences are currently available. Saved rules remain available for future guide updates."
