@@ -433,6 +433,33 @@ impl<'a> RtpPacket<'a> {
     }
 }
 
+/// RAII reservation for a local RTP/RTCP port pair while RTSP SETUP is in flight.
+/// Unlike TunerLease, this also covers cancellation before a session is constructed.
+struct PortReservation {
+    port: Option<u16>,
+    available_ports: Arc<Mutex<Vec<u16>>>,
+}
+
+impl PortReservation {
+    fn new(port: u16, available_ports: Arc<Mutex<Vec<u16>>>) -> Self {
+        Self { port: Some(port), available_ports }
+    }
+
+    fn release(mut self) -> u16 {
+        self.port.take().expect("reserved tuner port is present")
+    }
+}
+
+impl Drop for PortReservation {
+    fn drop(&mut self) {
+        if let Some(port) = self.port.take() {
+            if let Ok(mut ports) = self.available_ports.lock() {
+                ports.push(port);
+            }
+        }
+    }
+}
+
 /// Limits concurrent tuner sessions and assigns a local RTP/RTCP port pair to each.
 #[derive(Clone)]
 pub struct TunerPool {
@@ -476,20 +503,21 @@ impl TunerPool {
             .map_err(|_| SatIpError::Protocol("tuner pool is closed".into()))?;
         let port = self.available_ports.lock()
             .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
-            .remove(0);
+            .pop()
+            .ok_or_else(|| SatIpError::Protocol("tuner port allocator is empty".into()))?;
+        // Reserve the local port before awaiting RTSP SETUP. If this future is
+        // cancelled (for example, by a rapid channel change), Drop returns the
+        // port instead of permanently shrinking the pool.
+        let reservation = PortReservation::new(port, self.available_ports.clone());
 
         let mut target = SatIpTarget::new(self.server, port);
         target.timeout = self.timeout;
-        match RtspSession::tune(target, params).await {
-            Ok(session) => Ok(TunerLease {
-                session: Some(session), port: Some(port),
-                available_ports: self.available_ports.clone(), _permit: permit,
-            }),
-            Err(error) => {
-                if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
-                Err(error)
-            }
-        }
+        let session = RtspSession::tune(target, params).await?;
+        let port = reservation.release();
+        Ok(TunerLease {
+            session: Some(session), port: Some(port),
+            available_ports: self.available_ports.clone(), _permit: permit,
+        })
     }
 
     /// Acquire a tuner only when one is immediately idle. Background tasks use
@@ -504,19 +532,17 @@ impl TunerPool {
         };
         let port = self.available_ports.lock()
             .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
-            .remove(0);
+            .pop()
+            .ok_or_else(|| SatIpError::Protocol("tuner port allocator is empty".into()))?;
+        let reservation = PortReservation::new(port, self.available_ports.clone());
         let mut target = SatIpTarget::new(self.server, port);
         target.timeout = self.timeout;
-        match RtspSession::tune(target, params).await {
-            Ok(session) => Ok(Some(TunerLease {
-                session: Some(session), port: Some(port),
-                available_ports: self.available_ports.clone(), _permit: permit,
-            })),
-            Err(error) => {
-                if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
-                Err(error)
-            }
-        }
+        let session = RtspSession::tune(target, params).await?;
+        let port = reservation.release();
+        Ok(Some(TunerLease {
+            session: Some(session), port: Some(port),
+            available_ports: self.available_ports.clone(), _permit: permit,
+        }))
     }
 }
 
