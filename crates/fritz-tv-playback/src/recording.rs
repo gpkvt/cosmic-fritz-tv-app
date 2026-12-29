@@ -94,11 +94,12 @@ impl RecordingCursor {
         Ok(self.offset)
     }
 
-    /// Move to the latest complete transport packet currently on disk.
+    /// Move near the latest complete data, preferring a preceding random-access
+    /// packet so the decoder can resume with a usable video reference frame.
     pub fn go_live(&mut self) -> io::Result<u64> {
         let length = self.file.metadata()?.len();
-        self.offset = (length / TS_PACKET_SIZE) * TS_PACKET_SIZE;
-        Ok(self.offset)
+        let latest = (length / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        self.seek_to(latest)
     }
 
     pub fn behind_live_seconds(&self) -> io::Result<u64> {
@@ -160,6 +161,18 @@ mod tests {
         fs::write(&path, data).unwrap();
         let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
         assert_eq!(cursor.seek_to(3 * 188).unwrap(), 0);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn go_live_uses_recent_random_access_packet_when_available() {
+        let path = temp_path();
+        let mut data = Vec::new();
+        data.extend_from_slice(&packet(true, 0xff));
+        for _ in 0..20 { data.extend_from_slice(&packet(false, 0xfe)); }
+        fs::write(&path, data).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.go_live().unwrap(), 0);
         fs::remove_file(path).unwrap();
     }
 
