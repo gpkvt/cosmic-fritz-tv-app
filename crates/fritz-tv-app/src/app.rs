@@ -2065,7 +2065,6 @@ impl cosmic::Application for TvApp {
                 // A recovered RF lock does not necessarily revive a decoder after
                 // packet loss. Restart the SAT>IP session once signal is healthy
                 // again and decoded frames have been absent for several seconds.
-                let receiver_finished = self.satip_task.as_ref().is_some_and(|task| task.is_finished());
                 let recovery_channel = self.selected_channel.filter(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
                     let Some(channel) = self.tv_channels.get(*index) else { return false; };
@@ -3086,7 +3085,6 @@ impl TvApp {
                 .width(Length::Fill)
                 .height(Length::Fill))
             .spacing(20)
-            .align_y(Alignment::Stretch)
             .height(Length::Fill)
             .into()
     }
