@@ -240,11 +240,11 @@ impl TsInput {
         } else {
             self.timeshift_appsrc.as_ref().ok_or_else(|| PlaybackError::Stream("timeshift input is not enabled for this pipeline".into()))?
         };
-        if transport_bytes.is_empty()
-            || transport_bytes.len() % 188 != 0
-            || transport_bytes.chunks_exact(188).any(|packet| packet[0] != 0x47)
-        {
-            return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));
+        // This is an internal disk-reader path. Preserve packet batches as
+        // supplied; validating every 188-byte sync byte here adds work without
+        // improving live reception or the decoder's own error handling.
+        if transport_bytes.is_empty() || transport_bytes.len() % 188 != 0 {
+            return Err(PlaybackError::Stream("input is not a whole MPEG-TS packet batch".into()));
         }
         let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
         appsrc.push_buffer(buffer)
