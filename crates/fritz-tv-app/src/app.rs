@@ -1941,15 +1941,15 @@ impl cosmic::Application for TvApp {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return None; }
-                    // If decoded video and transport packets both stop, reconnect
-                    // without requiring a good RTCP quality reading: the status
-                    // packet itself can be stale or missing after a stream failure.
+                    // Do not tear down a stream for a brief decoder or UI stall.
+                    // Give the larger transport and decoder queues time to absorb
+                    // transient load before deciding that the video path is stuck.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
                     // A live RTP stream can still be unusable when tsdemux or
-                    // the selected codec has stalled. Give DVB services time
-                    // to deliver PAT/PMT and a random-access frame, then recover
-                    // even when RTP continues arriving.
-                    let stale = video_age >= Duration::from_secs(15);
+                    // the selected codec has stalled. Allow a longer recovery
+                    // window so a temporary scheduling pause does not trigger
+                    // a full RTSP retune and another channel-start buffer.
+                    let stale = video_age >= Duration::from_secs(30);
                     // RTP silence identifies a transport failure; recent RTP
                     // instead identifies a decoder/demux stall. Both can leave the
                     // user without a picture, so the latter gets delayed recovery
@@ -1980,7 +1980,7 @@ impl cosmic::Application for TvApp {
                         "Video decoder stalled; restarting the channel…".into()
                     };
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for 15 seconds; {recovery_reason}; reconnecting channel.",
+                        "{}  Watching tuner: no decoded video for 30 seconds; {recovery_reason}; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
