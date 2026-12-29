@@ -2257,13 +2257,22 @@ impl cosmic::Application for TvApp {
                                 "{}  Tuner 1 GStreamer error: {error}",
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                             ));
-                        } else if let Some(frame) = player.latest_frame() {
-                            let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                            if is_new {
-                                let first_frame = self.video_frame.is_none();
-                                self.video_frame = Some(frame);
-                                self.last_video_frame_at = Some(Instant::now());
-                                if first_frame { self.status = "Live video received and decoded.".into(); }
+                        } else if self.active_tuner_tab == 0 {
+                            // The primary player keeps running while another tuner
+                            // tab is selected. Its frame sequence is local to that
+                            // Player and must never be compared with, or displayed
+                            // over, a secondary Player's frame sequence.
+                            if let Some(frame) = player.latest_frame() {
+                                let is_new = self.video_frame.as_ref()
+                                    .map(|current| current.sequence) != Some(frame.sequence);
+                                if is_new {
+                                    let first_frame = self.video_frame.is_none();
+                                    self.video_frame = Some(frame);
+                                    self.last_video_frame_at = Some(Instant::now());
+                                    if first_frame {
+                                        self.status = "Live video received and decoded.".into();
+                                    }
+                                }
                             }
                         }
                         if let Some(frame) = player.latest_teletext_frame() {
