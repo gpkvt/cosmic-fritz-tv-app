@@ -6405,7 +6405,7 @@ async fn run_satip_stream(
             _ = transport_diagnostics.tick() => {
                 let unexpected = unexpected_rtp_sources.iter()
                     .map(|(source, (count, bytes, sequence, ssrc))| {
-                        format!("{source}: {count} datagrams/{bytes} bytes, last seq={sequence:?}, SSRC={ssrc:08x?}")
+                        format!("{source}: {count} datagrams/{bytes} bytes, last seq={sequence:?}, SSRC={ssrc:?}")
                     })
                     .collect::<Vec<_>>()
                     .join("; ");
@@ -6415,7 +6415,7 @@ async fn run_satip_stream(
                 let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
                 if let Ok(mut entries) = satip_log.lock() {
                     entries.push(format!(
-                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; sequence gaps/reordered={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets}; unexpected sources=[{}]",
+                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets}; unexpected sources=[{}]",
                         last_rtp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
                         if unexpected.is_empty() { "none".into() } else { unexpected }
                     ));
