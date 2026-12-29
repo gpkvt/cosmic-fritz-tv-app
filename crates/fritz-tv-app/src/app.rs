@@ -49,6 +49,7 @@ pub enum Message {
     MoveChannel(Page, usize, i32),
     StartChannelDrag(Page, usize),
     DropChannel(Page, usize),
+    HoverChannelDrop(Page, usize),
     FavoriteRightPress(Page, usize),
     FavoriteRightRelease(Page, usize),
     ToggleFavoritesOnly,
@@ -138,6 +139,7 @@ pub struct TvApp {
     favorites_only: bool,
     channel_filter_menu_open: bool,
     drag_source: Option<(Page, usize)>,
+    drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, usize, Instant)>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
@@ -286,6 +288,7 @@ impl cosmic::Application for TvApp {
             favorites_only,
             channel_filter_menu_open: false,
             drag_source: None,
+            drag_target: None,
             favorite_right_press: None,
             player,
             video_frame: None,
@@ -1036,8 +1039,15 @@ impl cosmic::Application for TvApp {
             }
             Message::StartChannelDrag(page, index) => {
                 self.drag_source = Some((page, index));
+                self.drag_target = Some((page, index));
+            }
+            Message::HoverChannelDrop(page, index) => {
+                if self.drag_source.is_some_and(|(source_page, _)| source_page == page) {
+                    self.drag_target = Some((page, index));
+                }
             }
             Message::DropChannel(page, target) => {
+                self.drag_target = None;
                 if let Some((source_page, source)) = self.drag_source.take() {
                     if source_page == page {
                         if source == target {
@@ -2588,6 +2598,7 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
+                    .on_enter(Message::HoverChannelDrop(Page::Tv, index))
                     .on_release(Message::DropChannel(Page::Tv, index))
                     .on_right_press(Message::FavoriteRightPress(Page::Tv, index))
                     .on_right_release(Message::FavoriteRightRelease(Page::Tv, index)),
@@ -2601,7 +2612,8 @@ impl TvApp {
                         .width(Length::Fixed(28.0)))
                     .spacing(8)
                     .align_y(Alignment::Center);
-                let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Tv && source != index);
+                let is_drop_target = self.drag_target == Some((Page::Tv, index)) && self.drag_source.is_some();
+                let is_drag_source = self.drag_source == Some((Page::Tv, index));
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 list = list.push(widget::container(
                     widget::row::with_capacity(2)
@@ -2616,8 +2628,11 @@ impl TvApp {
                 .style(move |_| {
                     let style = widget::container::Style::default();
                     if is_drop_target {
-                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.12)))
-                            .border(cosmic::iced::Border { color: drop_accent.scale_alpha(0.55), width: 1.0, radius: 5.0.into() })
+                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.22)))
+                            .border(cosmic::iced::Border { color: drop_accent, width: 2.0, radius: 7.0.into() })
+                    } else if is_drag_source {
+                        style.background(cosmic::iced::Background::Color(drop_accent.scale_alpha(0.08)))
+                            .border(cosmic::iced::Border { color: drop_accent.scale_alpha(0.75), width: 1.5, radius: 7.0.into() })
                     } else { style }
                 }));
             }
@@ -3118,6 +3133,7 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Radio, index))
+                    .on_enter(Message::HoverChannelDrop(Page::Radio, index))
                     .on_release(Message::DropChannel(Page::Radio, index))
                     .on_right_press(Message::FavoriteRightPress(Page::Radio, index))
                     .on_right_release(Message::FavoriteRightRelease(Page::Radio, index)),
@@ -3131,7 +3147,8 @@ impl TvApp {
                         .width(Length::Fixed(28.0)))
                     .spacing(8)
                     .align_y(Alignment::Center);
-                let is_drop_target = self.drag_source.is_some_and(|(page, source)| page == Page::Radio && source != index);
+                let is_drop_target = self.drag_target == Some((Page::Radio, index)) && self.drag_source.is_some();
+                let is_drag_source = self.drag_source == Some((Page::Radio, index));
                 let drop_accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(2)
