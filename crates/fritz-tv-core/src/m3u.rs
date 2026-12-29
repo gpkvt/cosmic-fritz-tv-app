@@ -2,17 +2,10 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 use url::Url;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChannelKind {
-    Tv,
-    Radio,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {
     pub name: String,
     pub url: Url,
-    pub kind: ChannelKind,
     pub group: Option<String>,
     pub logo: Option<Url>,
     pub tvg_id: Option<String>,
@@ -89,7 +82,6 @@ impl Playlist {
             let options = std::mem::take(&mut pending_options);
 
             let group = attrs.get("group-title").cloned().or(ext_group);
-            let kind = classify(&attrs, group.as_deref(), &url);
             let logo = attrs.get("tvg-logo").or_else(|| attrs.get("logo")).or_else(|| attrs.get("tvg-logo-url"))
                 .and_then(|value| Url::parse(value).ok().or_else(|| base.and_then(|base| base.join(value).ok())));
             let tvg_id = attrs.get("tvg-id").cloned();
@@ -97,7 +89,6 @@ impl Playlist {
             channels.push(Channel {
                 name: if name.is_empty() { "Unnamed channel".into() } else { name },
                 url,
-                kind,
                 group,
                 logo,
                 tvg_id,
@@ -112,32 +103,6 @@ impl Playlist {
         Ok(Self { channels })
     }
 
-    pub fn tv(&self) -> impl Iterator<Item = &Channel> {
-        self.channels.iter().filter(|c| c.kind == ChannelKind::Tv)
-    }
-
-    pub fn radio(&self) -> impl Iterator<Item = &Channel> {
-        self.channels.iter().filter(|c| c.kind == ChannelKind::Radio)
-    }
-}
-
-fn classify(attrs: &BTreeMap<String, String>, group: Option<&str>, url: &Url) -> ChannelKind {
-    let haystack = format!(
-        "{} {} {}",
-        attrs.get("radio").map(String::as_str).unwrap_or(""),
-        group.unwrap_or(""),
-        attrs.get("tvg-type").map(String::as_str).unwrap_or("")
-    ).to_ascii_lowercase();
-
-    if haystack.contains("radio")
-        || url.path().to_ascii_lowercase().contains("radio")
-        || url.path().to_ascii_lowercase().ends_with(".mp3")
-        || url.path().to_ascii_lowercase().ends_with(".aac")
-    {
-        ChannelKind::Radio
-    } else {
-        ChannelKind::Tv
-    }
 }
 
 fn parse_attributes(meta: &str) -> BTreeMap<String, String> {
@@ -197,15 +162,11 @@ mod tests {
         let input = r#"#EXTM3U
 #EXTINF:-1 tvg-id="news.nl" tvg-logo="https://example.com/logo.png" group-title="News",Example News HD
 rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc
-#EXTINF:-1 group-title="Radio",Example Radio
-https://example.com/live.mp3
 "#;
         let list = Playlist::parse(input).unwrap();
-        assert_eq!(list.channels.len(), 2);
+        assert_eq!(list.channels.len(), 1);
         assert_eq!(list.channels[0].name, "Example News HD");
         assert_eq!(list.channels[0].tvg_id.as_deref(), Some("news.nl"));
-        assert_eq!(list.channels[0].kind, ChannelKind::Tv);
-        assert_eq!(list.channels[1].kind, ChannelKind::Radio);
     }
 
     #[test]
