@@ -728,7 +728,10 @@ impl cosmic::Application for TvApp {
             let mini = cosmic::iced::widget::Stack::new()
                 .push(widget::container(mini_video)
                     .width(Length::Fixed(360.0)).height(Length::Fixed(203.0)))
-                .push(widget::container(widget::button::text("×").on_press(Message::TogglePip))
+                .push(widget::container(widget::row::with_capacity(2)
+                    .push(widget::text::caption(pip_name))
+                    .push(widget::button::text("Stop").on_press(Message::StopPip))
+                    .spacing(4))
                     .width(Length::Fixed(360.0)).align_x(Alignment::End).padding(6))
                 .width(Length::Fixed(360.0)).height(Length::Fixed(203.0));
             let floating: Element<'_, Message> = widget::container(mini)
@@ -2669,7 +2672,7 @@ impl TvApp {
                         .spacing(4),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
-                list = list.push(widget::container(draggable_logo)
+                let channel_card = widget::container(draggable_logo)
                     .width(Length::Fixed(CARD_WIDTH))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .padding(0)
@@ -2689,7 +2692,13 @@ impl TvApp {
                             style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.16)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
-                    }));
+                    });
+                list = list.push(widget::column::with_capacity(2)
+                    .push(channel_card)
+                    .push(widget::button::text(if self.pip_channel == Some(index) { "● PiP channel" } else { "Use in PiP" })
+                        .on_press(Message::StartPipChannel(index))
+                        .width(Length::Fixed(CARD_WIDTH)))
+                    .spacing(2));
             }
         }
 
