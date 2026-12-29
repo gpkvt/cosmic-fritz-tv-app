@@ -5856,10 +5856,10 @@ async fn run_satip_stream(
                 }
                 if timeshift_store.is_none() {
                     if let Err(error) = input.push_rtp(&buffer[..length]) {
-                        // Channel changes stop the receiver and replace the shared
-                        // GStreamer pipeline immediately. The old appsrc can therefore
-                        // return "Pad is flushing" before the stop branch wins the
-                        // select above. That is an expected teardown race.
+                        // Non-blocking appsrc can report a flushing/closed source
+                        // during teardown or a real downstream pipeline failure.
+                        // Stop cleanly if the channel session is ending; otherwise
+                        // surface the error rather than silently losing the stream.
                         match stop.try_recv() {
                             Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
                                 requested_stop = true;
