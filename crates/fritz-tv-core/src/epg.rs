@@ -68,9 +68,9 @@ pub fn deduplicate_programmes(mut programmes: Vec<Programme>) -> Vec<Programme> 
     for programme in programmes {
         if let Some(existing) = unique.iter_mut().find(|existing| programmes_are_duplicates(existing, &programme)) {
             let metadata_score = |entry: &Programme| {
-                usize::from(entry.subtitle.as_deref().is_some_and(|value| !value.trim().is_empty()))
-                    + usize::from(entry.description.as_deref().is_some_and(|value| !value.trim().is_empty())) * 2
-                    + usize::from(entry.category.as_deref().is_some_and(|value| !value.trim().is_empty()))
+                (entry.subtitle.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize)
+                    + (entry.description.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize) * 2
+                    + (entry.category.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize)
             };
             if metadata_score(&programme) > metadata_score(existing) {
                 *existing = programme;
