@@ -4,7 +4,7 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
@@ -120,27 +120,12 @@ pub enum Message {
     ClearLog,
 }
 
-struct TunerTab {
-    player: Player,
-    selected_channel: Option<usize>,
-    task: Option<tokio::task::JoinHandle<()>>,
-    stop: Option<oneshot::Sender<()>>,
-    status: Arc<Mutex<Option<String>>>,
-    bitrate: Arc<Mutex<Option<String>>>,
-    quality: Arc<Mutex<Option<u8>>>,
-    activity: Arc<Mutex<Option<Instant>>>,
-}
-
 pub struct TvApp {
     core: cosmic::Core,
     page: Page,
     selected_channel: Option<usize>,
     primary_selected_channel: Option<usize>,
     selected_channel_page: Option<Page>,
-    tuner_tabs: Vec<TunerTab>,
-    tuner_capacity: usize,
-    tuner_tab_model: cosmic::widget::segmented_button::SingleSelectModel,
-    active_tuner_tab: usize,
     tv_channels: Vec<ChannelEntry>,
     radio_channels: Vec<ChannelEntry>,
     favorite_urls: HashSet<String>,
@@ -177,13 +162,6 @@ pub struct TvApp {
     fullscreen_video: bool,
     fullscreen_infobar_visible: bool,
     fullscreen_infobar_until: Option<Instant>,
-    pip_mode: bool,
-    pip_channel: Option<usize>,
-    pip_tuner_tab: Option<usize>,
-    pip_player: Option<Player>,
-    pip_frame: Option<VideoFrame>,
-    pip_task: Option<tokio::task::JoinHandle<()>>,
-    pip_stop: Option<oneshot::Sender<()>>,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     last_current_programme_id: Option<String>,
@@ -196,6 +174,7 @@ pub struct TvApp {
     recording_status: Arc<Mutex<String>>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
+    satip_tuner_ready: Arc<AtomicBool>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
     satip_bitrate: Arc<Mutex<Option<String>>>,
@@ -299,10 +278,6 @@ impl cosmic::Application for TvApp {
             selected_channel: None,
             primary_selected_channel: None,
             selected_channel_page: None,
-            tuner_tabs: Vec::new(),
-            tuner_capacity: 0,
-            tuner_tab_model: cosmic::widget::segmented_button::Model::default(),
-            active_tuner_tab: 0,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
             favorite_urls,
@@ -339,13 +314,6 @@ impl cosmic::Application for TvApp {
             fullscreen_video: false,
             fullscreen_infobar_visible: true,
             fullscreen_infobar_until: None,
-            pip_mode: false,
-            pip_channel: None,
-            pip_tuner_tab: None,
-            pip_player: Player::new().ok(),
-            pip_frame: None,
-            pip_task: None,
-            pip_stop: None,
             programme_info_visible: true,
             programme_info_until: None,
             last_current_programme_id: None,
@@ -358,6 +326,7 @@ impl cosmic::Application for TvApp {
             recording_status: Arc::new(Mutex::new("No active recording".into())),
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
+            satip_tuner_ready: Arc::new(AtomicBool::new(false)),
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
             satip_bitrate: Arc::new(Mutex::new(None)),
@@ -553,8 +522,6 @@ impl cosmic::Application for TvApp {
                         .on_press(Message::ToggleChannelQuality));
                 }
                 right = right
-                    .push(widget::button::text(if self.pip_mode { "Close PiP" } else { "PiP" })
-                        .on_press(Message::TogglePip))
                     .push(widget::button::text("Exit fullscreen")
                         .on_press(Message::ExitFullscreen)).spacing(8);
                 let controls = widget::row::with_capacity(3)
@@ -725,8 +692,6 @@ impl cosmic::Application for TvApp {
                     .on_press(Message::ToggleChannelQuality));
             }
             right = right
-                .push(widget::button::text(if self.pip_mode { "Close PiP" } else { "PiP" })
-                    .on_press(Message::TogglePip))
                 .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
             let controls = widget::row::with_capacity(3)
                 .push(left)
@@ -769,21 +734,14 @@ impl cosmic::Application for TvApp {
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
                 else if self.video_frame.is_none() { "Buffering" }
                 else { "Live" };
-            let active_player = if self.active_tuner_tab == 0 { self.player.as_ref() }
-                else { self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| &tab.player) };
+            let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
             let buffer_detail = stats.as_ref().map(format_playback_buffer)
                 .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
                 .unwrap_or_else(|| "Frames: n/a".to_owned());
-            let status_text = if self.active_tuner_tab == 0 { self.status.clone() }
-                else { self.tuner_tabs.get(self.active_tuner_tab - 1)
-                    .and_then(|tab| tab.status.lock().ok().and_then(|status| status.clone()))
-                    .unwrap_or_else(|| self.status.clone()) };
-            let bitrate = if self.active_tuner_tab == 0 { self.playback_bitrate.clone() }
-                else { self.tuner_tabs.get(self.active_tuner_tab - 1)
-                    .and_then(|tab| tab.bitrate.lock().ok().and_then(|bitrate| bitrate.clone())) }
-                .unwrap_or_else(|| "Unavailable".to_owned());
+            let status_text = self.status.clone();
+            let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
             let buffer_state = buffer_state.to_owned();
             let buffer_detail = buffer_detail;
             let frame_detail = frame_detail;
@@ -791,13 +749,11 @@ impl cosmic::Application for TvApp {
             Some(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
-                    &buffer_detail, &frame_detail, size.width, self.pip_mode,
+                    &buffer_detail, &frame_detail, size.width,
                 )
             }))
-                // PiP gets a single tight diagnostics strip; normal playback
-                // keeps the more comfortable status-bar padding.
                 .height(Length::Shrink)
-                .padding(if self.pip_mode { [2, 6] } else { [6, 12] })
+                .padding([6, 12])
                 .width(Length::Fill).into())
         } else { None };
 
@@ -823,32 +779,7 @@ impl cosmic::Application for TvApp {
             .push(content)
             .width(Length::Fill)
             .height(Length::Fill);
-        if self.pip_mode {
-            let pip_name = self.pip_channel.and_then(|index| self.tv_channels.get(index)).map(|channel| channel.name.as_str()).unwrap_or("Choose channel");
-            let mini_video: Element<'_, Message> = if let Some(frame) = &self.pip_frame {
-                video_shader_view(frame, false)
-            } else {
-                widget::container(widget::text::body("Buffering…"))
-                    .width(Length::Fill).height(Length::Fill)
-                    .center_x(Length::Fill).center_y(Length::Fill).into()
-            };
-            let mini = cosmic::iced::widget::Stack::new()
-                .push(widget::container(mini_video)
-                    .width(Length::Fixed(360.0)).height(Length::Fixed(203.0)))
-                .push(widget::container(widget::row::with_capacity(2)
-                    .push(widget::text::caption(pip_name))
-                    .push(widget::button::text("Stop").on_press(Message::StopPip))
-                    .spacing(4))
-                    .width(Length::Fixed(360.0)).align_x(Alignment::End).padding(6))
-                .width(Length::Fixed(360.0)).height(Length::Fixed(203.0));
-            let floating: Element<'_, Message> = widget::container(mini)
-                .width(Length::Fill).height(Length::Fill)
-                .align_x(Alignment::End).align_y(Alignment::End)
-                .padding(20).into();
-            window_stack = window_stack.push(floating);
-        }
 
-        widget::container(window_stack)
             .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -894,9 +825,8 @@ impl cosmic::Application for TvApp {
         if self.playback_active || self.recording_active {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
-            let active_player = if self.active_tuner_tab == 0 { self.player.as_ref() }
-                else { self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| &tab.player) };
-            let video_visible = self.page == Page::Tv || self.pip_mode;
+            let active_player = self.player.as_ref();
+            let video_visible = self.page == Page::Tv;
             let frame_interval = if !self.playback_active || !video_visible {
                 Duration::from_secs(1)
             } else { active_player
@@ -971,156 +901,6 @@ impl cosmic::Application for TvApp {
                 }
                 return Task::none();
             }
-            Message::ActivateTunerTab(entity) => {
-                let Some(index) = self.tuner_tab_model.data::<usize>(entity).copied() else { return Task::none(); };
-                self.tuner_tab_model.activate(entity);
-                return self.update(Message::SelectTunerTab(index));
-            }
-            Message::SelectTunerTab(index) => {
-                let selected_entity = {
-                    self.tuner_tab_model
-                        .iter()
-                        .find(|entity| self.tuner_tab_model.data::<usize>(*entity) == Some(&index))
-                };
-                if let Some(entity) = selected_entity {
-                    self.tuner_tab_model.activate(entity);
-                }
-                if index == self.active_tuner_tab || index > self.tuner_tabs.len() { return Task::none(); }
-                if let Some(player) = &self.player { player.set_muted(true); }
-                for tab in &self.tuner_tabs { tab.player.set_muted(true); }
-                self.active_tuner_tab = index;
-                if index == 0 {
-                    self.selected_channel = self.primary_selected_channel;
-                    self.video_frame = if self.primary_selected_channel.is_some() { self.player.as_ref().and_then(Player::latest_frame) } else { None };
-                    self.playback_active = self.primary_selected_channel.is_some();
-                } else if let Some(tab) = self.tuner_tabs.get(index - 1) {
-                    self.selected_channel = tab.selected_channel;
-                    self.video_frame = if tab.selected_channel.is_some() { tab.player.latest_frame() } else { None };
-                    self.playback_active = tab.selected_channel.is_some();
-                }
-                self.last_video_frame_at = self.playback_active.then(Instant::now);
-                self.selected_channel_page = self.selected_channel.map(|_| Page::Tv);
-                self.playback_paused = false;
-                self.page = Page::Tv;
-                if index == 0 {
-                    if let Some(player) = &self.player { player.set_muted(self.muted); }
-                } else if let Some(tab) = self.tuner_tabs.get(index - 1) {
-                    tab.player.set_muted(self.muted);
-                }
-                self.status = format!("Tuner {} selected. Only this tuner has audio.", index + 1);
-            }
-            Message::StartPipTunerTab(index) => {
-                let channel_index = if index == 0 { self.primary_selected_channel }
-                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) };
-                if let Some(channel_index) = channel_index {
-                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
-                    if let Some(player) = &mut self.pip_player { let _ = player.stop(); }
-                    self.pip_task = None;
-                    self.pip_tuner_tab = Some(index);
-                    self.pip_channel = Some(channel_index);
-                    self.pip_frame = if index == 0 { self.player.as_ref().and_then(Player::latest_frame) }
-                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.player.latest_frame()) };
-                    self.pip_mode = true;
-                    self.page = Page::Guide;
-                    self.status = format!("PiP now mirrors tuner {} without consuming another tuner.", index + 1);
-                    if self.fullscreen_video {
-                        self.fullscreen_video = false;
-                        if let Some(id) = self.core.main_window_id() {
-                            return Task::batch([
-                                cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
-                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
-                                cosmic::iced::window::toggle_decorations(id)
-                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
-                            ]);
-                        }
-                    }
-                } else { self.status = format!("Tune a channel on tuner {} before using it in PiP.", index + 1); }
-            }
-            Message::TuneTunerTab(tab_index, channel_index) => {
-                let Some(mut channel) = self.tv_channels.get(channel_index).cloned() else {
-                    self.status = "Choose a valid TV channel.".into(); return Task::none();
-                };
-                if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
-                else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
-                let Some(tab) = self.tuner_tabs.get_mut(tab_index.saturating_sub(1)) else { return Task::none(); };
-                if let Some(stop) = tab.stop.take() { let _ = stop.send(()); }
-                tab.task = None;
-                let _ = tab.player.stop();
-                tab.selected_channel = Some(channel_index);
-                if tab_index == self.active_tuner_tab {
-                    self.selected_channel = Some(channel_index);
-                    self.selected_channel_page = Some(Page::Tv);
-                    self.playback_active = true;
-                    self.playback_paused = false;
-                    self.video_frame = None;
-                    self.last_video_frame_at = Some(Instant::now());
-                    self.last_recovery_attempt = None;
-                }
-                tab.status = Arc::new(Mutex::new(Some(format!("Opening {}…", channel.name))));
-                tab.bitrate = Arc::new(Mutex::new(None));
-                tab.quality = Arc::new(Mutex::new(None));
-                tab.activity = Arc::new(Mutex::new(None));
-                match Url::parse(&channel.url) {
-                    Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => match DvbCParams::from_satip_url(&url) {
-                        Ok(Some(params)) => match tab.player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(200)) {
-                            Ok(input) => {
-                                tab.player.set_volume(self.volume);
-                                tab.player.set_muted(tab_index != self.active_tuner_tab || self.muted);
-                                let host = url.host_str().unwrap_or_default().to_owned();
-                                let port = url.port().unwrap_or(554);
-                                let pools = self.tuner_pools.clone(); let log = self.satip_log.clone();
-                                let eit = self.eit_queue.clone(); let progress = tab.status.clone();
-                                let bitrate = tab.bitrate.clone(); let quality = tab.quality.clone(); let activity = tab.activity.clone();
-                                let names = self.tv_channels.iter().map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone())).collect();
-                                let (tx, rx) = oneshot::channel(); tab.stop = Some(tx);
-                                tab.task = Some(tokio::spawn(async move {
-                                    if let Err(error) = run_satip_stream(host, port, params, input, rx, names, eit, progress.clone(), bitrate, log, pools, quality, activity).await {
-                                        if let Ok(mut slot) = progress.lock() { *slot = Some(format!("Tuner stream error: {error}")); }
-                                    }
-                                }));
-                                self.status = format!("Tuner {} tuned to {}.", tab_index + 1, channel.name);
-                            }
-                            Err(error) => { tab.selected_channel = None; self.status = format!("Could not start tuner {}: {error}", tab_index + 1); }
-                        },
-                        Ok(None) => match tab.player.play_uri(&channel.url) {
-                            Ok(()) => { tab.player.set_muted(tab_index != self.active_tuner_tab || self.muted); self.status = format!("Tuner {} tuned to {}.", tab_index + 1, channel.name); }
-                            Err(error) => { tab.selected_channel = None; self.status = format!("Could not play {}: {error}", channel.name); }
-                        },
-                        Err(error) => { tab.selected_channel = None; self.status = format!("Invalid SAT>IP URL: {error}"); }
-                    },
-                    Ok(_) => match tab.player.play_uri(&channel.url) {
-                        Ok(()) => { tab.player.set_muted(tab_index != self.active_tuner_tab || self.muted); self.status = format!("Tuner {} tuned to {}.", tab_index + 1, channel.name); }
-                        Err(error) => { tab.selected_channel = None; self.status = format!("Could not play {}: {error}", channel.name); }
-                    },
-                    Err(error) => { tab.selected_channel = None; self.status = format!("Invalid channel URL: {error}"); }
-                }
-                if self.active_tuner_tab == tab_index {
-                    self.selected_channel = tab.selected_channel;
-                    self.selected_channel_page = Some(Page::Tv);
-                    self.video_frame = None;
-                    self.playback_active = tab.selected_channel.is_some();
-                    self.last_video_frame_at = Some(Instant::now());
-                }
-            }
-            Message::StopPip => {
-                if self.pip_tuner_tab.is_none() {
-                    if let Some(stop)=self.pip_stop.take(){let _=stop.send(());}
-                    if let Some(player)=&mut self.pip_player{let _=player.stop();}
-                    self.pip_task=None;
-                }
-                self.pip_tuner_tab=None;self.pip_frame=None;self.pip_channel=None;self.pip_mode=false;
-                self.status="PiP closed.".into();
-            }
-            Message::TogglePip => {
-                if self.pip_mode {
-                    self.pip_mode = false;
-                    self.status = "Picture-in-picture display closed; tuner playback continues.".into();
-                } else if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-                    return self.update(Message::StartPipTunerTab(self.active_tuner_tab));
-                } else {
-                    self.status = "Start a live TV channel before enabling picture-in-picture.".into();
-                }
-            }
             Message::ToggleFullscreen => {
                 return self.update(if self.fullscreen_video {
                     Message::ExitFullscreen
@@ -1131,11 +911,7 @@ impl cosmic::Application for TvApp {
             Message::TogglePlaybackPause => {
                 if self.playback_active {
                     self.playback_paused = !self.playback_paused;
-                    let pause_result = if self.active_tuner_tab == 0 {
-                        self.player.as_ref().map(|player| player.set_paused(self.playback_paused))
-                    } else {
-                        self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| tab.player.set_paused(self.playback_paused))
-                    };
+                    let pause_result = self.player.as_ref().map(|player| player.set_paused(self.playback_paused));
                     if let Some(Err(error)) = pause_result {
                         self.status = format!("Playback pause failed: {error}");
                         self.playback_paused = !self.playback_paused;
@@ -1318,13 +1094,6 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::SelectPage(page) => {
-                if page == Page::Radio && self.active_tuner_tab > 0 {
-                    for tab in &self.tuner_tabs { tab.player.set_muted(true); }
-                    self.active_tuner_tab = 0;
-                    self.selected_channel = self.primary_selected_channel;
-                    self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
-                    if let Some(player) = &self.player { player.set_muted(self.muted); }
-                }
                 if page == Page::Tv && self.selected_channel_page == Some(Page::Radio) {
                     self.selected_channel = self.primary_selected_channel;
                     self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
@@ -1408,7 +1177,8 @@ impl cosmic::Application for TvApp {
             Message::ClearChannelImports => {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
-                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
+                        self.satip_tuner_ready.store(false, Ordering::Release);
+                if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
                         if let Some(player) = &mut self.player { let _ = player.stop(); }
                         self.tv_channels.clear();
@@ -1727,9 +1497,6 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Could not remember the last channel: {error}");
                     }
                 }
-                if self.active_tuner_tab > 0 && target_page == Page::Tv {
-                    return self.update(Message::TuneTunerTab(self.active_tuner_tab, index));
-                }
                 let selected = match target_page {
                     Page::Tv => self.tv_channels.get(index).cloned(),
                     Page::Radio => self.radio_channels.get(index).cloned(),
@@ -1744,6 +1511,7 @@ impl cosmic::Application for TvApp {
                     // A second idle tuner can carry the new stream while the old
                     // lease is released in the background. If all tuner slots are
                     // occupied, TunerPool::tune naturally waits for a slot.
+                    self.satip_tuner_ready.store(false, Ordering::Release);
                     if self.satip_task.take().is_some() {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                     }
@@ -1800,7 +1568,57 @@ impl cosmic::Application for TvApp {
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
-                            if self.log_entries.len() > 500 {
+                            if let Some(player) = &self.player {
+                    for entry in player.take_diagnostics() {
+                        self.log_entries.push(format!(
+                            "{}  Watching tuner: {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), entry
+                        ));
+                    }
+                    if let Some((title, artist)) = player.poll_metadata() {
+                        if let Some(artist) = artist { self.radio_now_playing.artist = Some(artist); }
+                        if let Some(title) = title {
+                            if self.radio_now_playing.artist.is_none() {
+                                if let Some((artist, track)) = title.split_once(" - ") {
+                                    self.radio_now_playing.artist = Some(artist.trim().to_owned());
+                                    self.radio_now_playing.title = Some(track.trim().to_owned());
+                                } else { self.radio_now_playing.title = Some(title); }
+                            } else { self.radio_now_playing.title = Some(title); }
+                        }
+                    }
+                    if let Some(error) = player.poll_error() {
+                        self.status = format!("Playback error: {error}");
+                        self.log_entries.push(format!(
+                            "{}  GStreamer playback error: {error}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        ));
+                    } else if let Some(frame) = player.latest_frame() {
+                        let is_new = self.video_frame.as_ref()
+                            .map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new {
+                            let first_frame = self.video_frame.is_none();
+                            self.video_frame = Some(frame);
+                            self.last_video_frame_at = Some(Instant::now());
+                            if first_frame { self.status = "Live video received and decoded.".into(); }
+                        }
+                    }
+                    if let Some(frame) = player.latest_teletext_frame() {
+                        let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new && self.pending_teletext_frame.is_none() {
+                            self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                            let sequence = self.teletext_upload_generation;
+                            self.pending_teletext_frame = Some(frame.clone());
+                            frame_tasks.push(Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                        .await.ok().flatten()
+                                },
+                                move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
+                            ));
+                        }
+                    }
+                }
+                if self.log_entries.len() > 500 {
                                 self.log_entries.drain(..self.log_entries.len() - 500);
                             }
                         }
@@ -1834,6 +1652,7 @@ impl cosmic::Application for TvApp {
                                         let bitrate = self.satip_bitrate.clone();
                                         let signal_quality = self.satip_quality.clone();
                                         let rtp_activity = self.satip_rtp_activity.clone();
+                                        let watch_ready = self.satip_tuner_ready.clone();
                                         if let Ok(mut activity) = rtp_activity.lock() { *activity = None; }
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
@@ -1845,7 +1664,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1881,7 +1700,8 @@ impl cosmic::Application for TvApp {
             Message::StartRecording => {
                 if self.recording_active {
                     self.status = "A recording is already active.".into();
-                } else if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
+                } else if self.satip_tuner_ready.load(Ordering::Acquire) {
+                    if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
                     if let Some(channel) = self.tv_channels.get(index) {
                         let raw_url = if self.prefer_hd {
                             channel.hd_url.as_deref().unwrap_or(&channel.url)
@@ -1910,8 +1730,11 @@ impl cosmic::Application for TvApp {
                     } else {
                         self.status = "Select a TV channel before recording.".into();
                     }
+                    } else {
+                        self.status = "Select a SAT>IP TV channel before recording.".into();
+                    }
                 } else {
-                    self.status = "Select a SAT>IP TV channel before recording.".into();
+                    self.status = "Wait until the live SAT>IP stream has acquired its tuner before recording.".into();
                 }
             }
             Message::StopRecording => {
@@ -1924,19 +1747,6 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
-                if self.active_tuner_tab > 0 {
-                    if let Some(tab) = self.tuner_tabs.get_mut(self.active_tuner_tab - 1) {
-                        if let Some(stop) = tab.stop.take() { let _ = stop.send(()); }
-                        tab.task = None; let _ = tab.player.stop(); tab.selected_channel = None;
-                    }
-                    self.selected_channel = None; self.selected_channel_page = None;
-                    self.playback_active = false; self.video_frame = None;
-                    if self.pip_tuner_tab == Some(self.active_tuner_tab) {
-                        self.pip_tuner_tab = None; self.pip_channel = None; self.pip_frame = None; self.pip_mode = false;
-                    }
-                    self.status = format!("Tuner {} stopped and released.", self.active_tuner_tab + 1);
-                    return Task::none();
-                }
                 self.primary_selected_channel = None;
                 if self.pip_tuner_tab == Some(0) {
                     self.pip_tuner_tab = None; self.pip_channel = None; self.pip_frame = None; self.pip_mode = false;
@@ -1952,7 +1762,6 @@ impl cosmic::Application for TvApp {
                 self.selected_channel = None;
                 self.selected_channel_page = None;
                 self.playback_active = false;
-                self.pip_mode = false;
                 self.playback_bitrate = None;
                 self.video_frame = None;
                 self.teletext_frame = None;
@@ -1963,24 +1772,18 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleMute => {
                 self.muted = !self.muted;
-                if self.active_tuner_tab == 0 {
-                    if let Some(player) = &self.player { player.set_muted(self.muted); }
-                } else if let Some(tab) = self.tuner_tabs.get(self.active_tuner_tab - 1) {
-                    tab.player.set_muted(self.muted);
-                }
+                if let Some(player) = &self.player { player.set_muted(self.muted); }
                 self.status = if self.muted { "Audio muted.".into() } else { "Audio unmuted.".into() };
             }
             Message::VolumeDown => {
                 self.volume = (self.volume - 0.05).max(0.0);
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
-                for tab in &self.tuner_tabs { tab.player.set_volume(self.volume); }
                 self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
             Message::VolumeUp => {
                 self.volume = (self.volume + 0.05).min(1.0);
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
-                for tab in &self.tuner_tabs { tab.player.set_volume(self.volume); }
                 self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
@@ -2079,60 +1882,7 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
-                // The shared pool is populated by the first SAT>IP tune. Create one
-                // independent decoder/player for every additional discovered frontend.
-                let discovered_capacity = self.tuner_pools.lock().ok()
-                    .and_then(|pools| pools.values().next().map(TunerPool::capacity));
-                if let Some(capacity) = discovered_capacity {
-                    self.tuner_capacity = capacity;
-                    let mut tab_model = cosmic::widget::segmented_button::Model::builder();
-                    for index in 0..capacity {
-                        let channel_index = if index == 0 {
-                            self.primary_selected_channel
-                        } else {
-                            self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel)
-                        };
-                        let channel_label = channel_index
-                            .and_then(|channel_index| self.tv_channels.get(channel_index))
-                            .map(|channel| truncate_status(&channel.name, 22))
-                            .unwrap_or_else(|| "Empty".to_owned());
-                        let label = format!("T{} · {}", index + 1, channel_label);
-                        tab_model = tab_model.insert(|builder| {
-                            let item = builder.text(label).data(index);
-                            if index == self.active_tuner_tab { item.activate() } else { item }
-                        });
-                    }
-                    self.tuner_tab_model = tab_model.build();
-                    while self.tuner_tabs.len() + 1 < capacity {
-                        match Player::new() {
-                            Ok(player) => self.tuner_tabs.push(TunerTab {
-                                player, selected_channel: None, task: None, stop: None,
-                                status: Arc::new(Mutex::new(None)), bitrate: Arc::new(Mutex::new(None)),
-                                quality: Arc::new(Mutex::new(None)), activity: Arc::new(Mutex::new(None)),
-                            }),
-                            Err(error) => {
-                                self.status = format!("Could not initialize tuner {}: {error}", self.tuner_tabs.len() + 2);
-                                self.tuner_capacity = self.tuner_tabs.len() + 1;
-                                break;
-                            }
-                        }
-                    }
-                }
-                for (index, tab) in self.tuner_tabs.iter_mut().enumerate() {
-                    if tab.task.as_ref().is_some_and(|task| task.is_finished()) {
-                        tab.task = None;
-                        tab.stop = None;
-                        tab.selected_channel = None;
-                    }
-                    if self.active_tuner_tab == index + 1 {
-                        let latest = tab.player.latest_frame();
-                        if latest.as_ref().map(|frame| frame.sequence) != self.video_frame.as_ref().map(|frame| frame.sequence) {
-                            self.last_video_frame_at = Some(Instant::now());
-                        }
-                        self.video_frame = latest;
-                    }
-                }
-                if let Some((page, index, started)) = self.favorite_right_press {
+
                     if started.elapsed() >= Duration::from_millis(550) {
                         self.favorite_right_press = None;
                         let url = if page == Page::Radio {
@@ -2160,13 +1910,7 @@ impl cosmic::Application for TvApp {
                         self.status = value.clone();
                     }
                 }
-                if let Some(index) = self.pip_tuner_tab {
-                    self.pip_frame = if index == 0 { self.player.as_ref().and_then(Player::latest_frame) }
-                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.player.latest_frame()) };
-                    self.pip_channel = if index == 0 { self.primary_selected_channel }
-                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) };
-                } else if let Some(player) = &self.pip_player { self.pip_frame = player.latest_frame(); }
-                let mut frame_tasks = Vec::new();
+
                 if self.playback_active && !self.playback_paused {
                     let rebuffering = self.video_frame.is_none()
                         || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
@@ -2232,11 +1976,7 @@ impl cosmic::Application for TvApp {
                 }
                 // Recover the channel actually playing on the selected tuner.
                 // The primary channel selection is independent of secondary tabs.
-                let active_channel = if self.active_tuner_tab == 0 {
-                    self.selected_channel
-                } else {
-                    self.tuner_tabs.get(self.active_tuner_tab - 1).and_then(|tab| tab.selected_channel)
-                };
+                let active_channel = self.selected_channel;
                 let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
@@ -2254,16 +1994,7 @@ impl cosmic::Application for TvApp {
                     // instead identifies a decoder/demux stall. Both can leave the
                     // user without a picture, so the latter gets delayed recovery
                     // rather than being mistaken for a healthy stream.
-                    // Every tuner tab owns its own RTP activity clock. Reading
-                    // the primary tuner's clock while a secondary tab is active
-                    // makes a healthy secondary stream look stalled and causes
-                    // repeated reconnects (or leaves it permanently buffering).
-                    let last_rtp_activity = if self.active_tuner_tab == 0 {
-                        self.satip_rtp_activity.lock().ok().and_then(|activity| *activity)
-                    } else {
-                        self.tuner_tabs.get(self.active_tuner_tab - 1)
-                            .and_then(|tab| tab.activity.lock().ok().and_then(|activity| *activity))
-                    };
+                    let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
@@ -2289,9 +2020,8 @@ impl cosmic::Application for TvApp {
                         "Video decoder stalled; restarting the channel…".into()
                     };
                     self.log_entries.push(format!(
-                        "{}  Tuner {}: no decoded video for 15 seconds; {recovery_reason}; reconnecting channel.",
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-                        self.active_tuner_tab + 1
+                        "{}  Watching tuner: no decoded video for 15 seconds; {recovery_reason}; reconnecting channel.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
@@ -2299,112 +2029,7 @@ impl cosmic::Application for TvApp {
                     self.last_recovery_attempt = Some(Instant::now());
                     return task;
                 }
-                // Drain diagnostics from every decoder. Previously only the
-                // primary player was polled, so failures on independent tuner
-                // tabs (including the tuner mirrored by PiP) were invisible.
-                if let Some(player) = &self.player {
-                    for entry in player.take_diagnostics() {
-                        self.log_entries.push(format!(
-                            "{}  Tuner 1: {}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-                            entry
-                        ));
-                    }
-                    if self.active_tuner_tab == 0 {
-                        if let Some((title, artist)) = player.poll_metadata() {
-                            if let Some(artist) = artist {
-                                self.radio_now_playing.artist = Some(artist);
-                            }
-                            if let Some(title) = title {
-                                if self.radio_now_playing.artist.is_none() {
-                                    if let Some((artist, track)) = title.split_once(" - ") {
-                                        self.radio_now_playing.artist = Some(artist.trim().to_owned());
-                                        self.radio_now_playing.title = Some(track.trim().to_owned());
-                                    } else {
-                                        self.radio_now_playing.title = Some(title);
-                                    }
-                                } else {
-                                    self.radio_now_playing.title = Some(title);
-                                }
-                            }
-                        }
-                        if let Some(error) = player.poll_error() {
-                            self.status = format!("Tuner 1 playback error: {error}");
-                            self.log_entries.push(format!(
-                                "{}  Tuner 1 GStreamer error: {error}",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                            ));
-                        } else if self.active_tuner_tab == 0 {
-                            // The primary player keeps running while another tuner
-                            // tab is selected. Its frame sequence is local to that
-                            // Player and must never be compared with, or displayed
-                            // over, a secondary Player's frame sequence.
-                            if let Some(frame) = player.latest_frame() {
-                                let is_new = self.video_frame.as_ref()
-                                    .map(|current| current.sequence) != Some(frame.sequence);
-                                if is_new {
-                                    let first_frame = self.video_frame.is_none();
-                                    self.video_frame = Some(frame);
-                                    self.last_video_frame_at = Some(Instant::now());
-                                    if first_frame {
-                                        self.status = "Live video received and decoded.".into();
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(frame) = player.latest_teletext_frame() {
-                            let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                            if is_new && self.pending_teletext_frame.is_none() {
-                                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
-                                let sequence = self.teletext_upload_generation;
-                                self.pending_teletext_frame = Some(frame.clone());
-                                frame_tasks.push(Task::perform(
-                                    async move {
-                                        tokio::task::spawn_blocking(move || video_image_handle(&frame))
-                                            .await.ok().flatten()
-                                    },
-                                    move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
-                                ));
-                            }
-                        }
-                    }
-                }
-                for (index, tab) in self.tuner_tabs.iter().enumerate() {
-                    let tuner_number = index + 2;
-                    for entry in tab.player.take_diagnostics() {
-                        self.log_entries.push(format!(
-                            "{}  Tuner {tuner_number}: {entry}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                        ));
-                    }
-                    if let Some(error) = tab.player.poll_error() {
-                        self.log_entries.push(format!(
-                            "{}  Tuner {tuner_number} GStreamer error: {error}",
-                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                        ));
-                        if self.active_tuner_tab == index + 1 {
-                            self.status = format!("Tuner {tuner_number} playback error: {error}");
-                        }
-                    } else if self.active_tuner_tab == index + 1 {
-                        // Each tuner owns an independent decoder and frame slot.
-                        // Polling diagnostics alone leaves secondary tuners' decoded
-                        // frames stranded in Player::latest_frame(), so their video
-                        // area remains on the buffering screen despite healthy RTP/TS.
-                        if let Some(frame) = tab.player.latest_frame() {
-                            let is_new = self.video_frame.as_ref()
-                                .map(|current| current.sequence) != Some(frame.sequence);
-                            if is_new {
-                                let first_frame = self.video_frame.is_none();
-                                self.video_frame = Some(frame);
-                                self.last_video_frame_at = Some(Instant::now());
-                                if first_frame {
-                                    self.status = format!("Tuner {tuner_number}: live video decoded.");
-                                }
-                            }
-                        }
-                    }
-                }
-                if self.log_entries.len() > 500 {
+
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
@@ -3212,14 +2837,6 @@ impl TvApp {
             .push(toolbar);
         if self.teletext_enabled {
             right = right.push(teletext_controls);
-        }
-        if self.page == Page::Tv && self.tuner_capacity > 0 {
-            let tabs = widget::tab_bar::horizontal(&self.tuner_tab_model)
-                .button_height(36)
-                .button_spacing(4)
-                .on_activate(Message::ActivateTunerTab)
-                .width(Length::Fill);
-            right = right.push(widget::container(tabs).width(Length::Fill));
         }
         right = right.push(self.tv_page_heading());
         // Let the video occupy the flexible middle area; playback controls
@@ -4178,36 +3795,11 @@ fn status_row(
     buffer_detail: &str,
     frame_detail: &str,
     available_width: f32,
-    pip_mode: bool,
 ) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
     let width_chars = (available_width.max(0.0) / 7.2).floor() as usize;
-    if pip_mode {
-        // PiP overlays should keep the diagnostics to one slim line so they
-        // don't steal vertical space from the floating video.
-        let compact_state = match buffer_state {
-            "Buffering" => "BUF",
-            "Rebuffering" => "REBUF",
-            "Paused" => "PAUSE",
-            "Stopped" => "STOP",
-            _ => "LIVE",
-        };
-        let compact_buffer = truncate_status(buffer_detail, width_chars.saturating_sub(38).max(10));
-        let mut row = widget::row::with_capacity(5);
-        if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
-            row = row.push(widget::text::caption(SPINNER[frame % SPINNER.len()]));
-        }
-        return row
-            .push(widget::text::caption(compact_state))
-            .push(widget::text::caption(compact_buffer).width(Length::Fill))
-            .push(widget::text::caption(bitrate.to_owned()))
-            .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
-            .spacing(3)
-            .align_y(Alignment::Center)
-            .into();
-    }
-    let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(8));
+ truncate_status(status, width_chars.saturating_sub(22).max(8));
     let detail_chars = width_chars.saturating_sub(18).max(12) / 2;
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
     let compact_frames = truncate_status(frame_detail, detail_chars);
@@ -5341,6 +4933,7 @@ async fn run_satip_stream(
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     signal_quality: Arc<Mutex<Option<u8>>>,
     rtp_activity: Arc<Mutex<Option<Instant>>>,
+    watch_ready: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5376,6 +4969,9 @@ async fn run_satip_stream(
         .ok_or_else(|| format!("SAT>IP server returned no valid server_port pair in Transport header: {negotiated_transport}"))?;
     let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
     let expected_rtcp = SocketAddr::new(server.ip(), server_rtcp_port);
+    // Recording can lease a spare frontend only after live playback has
+    // acquired and retained its own tuner lease.
+    watch_ready.store(true, Ordering::Release);
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!(
             "RTP socket receive buffer: {} KiB actual (8 MiB requested by the app).",
@@ -5641,6 +5237,7 @@ async fn run_satip_stream(
         }
     };
     let teardown = lease.teardown().await;
+    watch_ready.store(false, Ordering::Release);
     receive_result?;
     // A teardown rejection during an intentional channel change must not
     // overwrite the status of the newly selected channel.
