@@ -2569,8 +2569,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(128.0)).height(Length::Fixed(128.0)))
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                             .width(Length::Shrink).height(Length::Fixed(128.0)))
+                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
                             .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2581,7 +2581,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
                             .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2592,7 +2592,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
