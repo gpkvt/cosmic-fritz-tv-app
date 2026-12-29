@@ -33,6 +33,7 @@ pub enum Message {
     ActivatePageTab(cosmic::widget::segmented_button::Entity),
     ActivateChannelFilterTab(cosmic::widget::segmented_button::Entity),
     SelectChannel(usize),
+    GuideSelectChannel(usize),
     ReconnectChannel(Page, usize),
     StartChannelDrag(Page, usize),
     DropChannel(Page, usize),
@@ -1131,6 +1132,17 @@ impl cosmic::Application for TvApp {
                 let Some(page) = self.page_tab_model.data::<Page>(entity).copied() else { return Task::none(); };
                 self.page_tab_model.activate(entity);
                 return self.update(Message::SelectPage(page));
+            }
+            Message::GuideSelectChannel(index) => {
+                let active_entity = {
+                    self.page_tab_model.iter()
+                        .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&Page::Tv))
+                };
+                if let Some(entity) = active_entity {
+                    self.page_tab_model.activate(entity);
+                }
+                self.page = Page::Tv;
+                return self.update(Message::SelectChannel(index));
             }
             Message::SelectPage(page) => {
                 let active_entity = {
@@ -2900,15 +2912,11 @@ impl TvApp {
                 let channel_cell = widget::button::custom(
                     widget::row::with_capacity(2)
                         .push(logo)
-                        .push(widget::column::with_capacity(2)
-                            .push(widget::text::body(&channel.name))
-                            .push(widget::text::caption(&channel.detail))
-                            .spacing(2)
-                            .width(Length::Fill))
+                        .push(widget::text::body(&channel.name))
                         .spacing(8)
                         .align_y(Alignment::Center)
                 )
-                    .on_press(Message::SelectChannel(channel_index))
+                    .on_press(Message::GuideSelectChannel(channel_index))
                     .width(Length::Fixed(190.0));
 
                 let mut timeline = widget::row::with_capacity(programmes.len().saturating_mul(2).saturating_add(1))
@@ -2940,7 +2948,7 @@ impl TvApp {
                     } else { 0.0 };
                     let mut card = widget::column::with_capacity(4)
                         .push(widget::button::text(&programme.title)
-                            .on_press(Message::SelectChannel(channel_index)))
+                            .on_press(Message::GuideSelectChannel(channel_index)))
                         .push(widget::text::caption(format!("{start_label}–{end_label}")))
                         .push(widget::button::text("Remind me")
                             .on_press(Message::SetReminder(programme_index)));
