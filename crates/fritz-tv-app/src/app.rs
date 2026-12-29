@@ -495,10 +495,11 @@ impl cosmic::Application for TvApp {
             if self.fullscreen_infobar_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                 let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 let now = chrono::Utc::now().timestamp();
+                let playback_time = self.timeshift_playback_timestamp(now);
                 let current_show = selected_channel.and_then(|channel| {
                     self.programme_candidates(channel).into_iter()
                         .filter_map(|index| self.programmes.get(index))
-                        .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                        .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(playback_time))
                         .max_by_key(|programme| {
                             let description = programme.description.as_deref().unwrap_or_default().trim();
                             let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
@@ -516,8 +517,8 @@ impl cosmic::Application for TvApp {
                 let mut programme_bar = widget::column::with_capacity(2).spacing(4);
                 if let Some(programme) = current_show {
                     let duration = programme.duration_seconds().max(1);
-                    let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
-                    let remaining = programme.end.saturating_sub(now).max(0);
+                    let elapsed = playback_time.saturating_sub(programme.start).clamp(0, duration);
+                    let remaining = programme.end.saturating_sub(playback_time).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                     let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                     let elapsed_label = if progress >= 0.12 {
@@ -712,11 +713,12 @@ impl cosmic::Application for TvApp {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
+            let playback_time = self.timeshift_playback_timestamp(now);
             let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
             let current_show = selected_channel.and_then(|channel| {
                 self.programme_candidates(channel).into_iter()
                     .filter_map(|index| self.programmes.get(index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(playback_time))
                     .max_by_key(|programme| {
                         let description = programme.description.as_deref().unwrap_or_default().trim();
                         let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
@@ -739,14 +741,14 @@ impl cosmic::Application for TvApp {
             let next_show = selected_channel.and_then(|channel| {
                 self.programme_candidates(channel).into_iter()
                     .filter_map(|index| self.programmes.get(index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= playback_time)
                     .min_by_key(|programme| programme.start)
             });
             let mut programme_bar = widget::column::with_capacity(4).spacing(4);
             if let Some(programme) = current_show {
                 let duration = programme.duration_seconds().max(1);
-                let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
-                let remaining = programme.end.saturating_sub(now).max(0);
+                let elapsed = playback_time.saturating_sub(programme.start).clamp(0, duration);
+                let remaining = programme.end.saturating_sub(playback_time).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 let elapsed_label = if progress >= 0.12 {
@@ -2319,6 +2321,17 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
+    /// Wall-clock programme time corresponding to the current playback cursor.
+    /// When timeshift is active, programme progress must follow the delayed
+    /// cursor rather than the live broadcast clock.
+    fn timeshift_playback_timestamp(&self, now: i64) -> i64 {
+        let bitrate = self.current_timeshift_bitrate();
+        let behind = self.timeshift_cursor.lock().ok()
+            .and_then(|slot| slot.as_ref().map(|cursor| cursor.behind_live_seconds(bitrate)))
+            .unwrap_or(0);
+        now.saturating_sub(behind.min(i64::MAX as u64) as i64)
+    }
+
     fn current_timeshift_bitrate(&self) -> u64 {
         self.satip_bitrate.lock().ok()
             .and_then(|slot| slot.as_ref().and_then(|value| {
@@ -2347,7 +2360,11 @@ impl TvApp {
                 if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
                 else { format!("{minutes:02}:{seconds:02}") }
             };
-            format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
+            if behind == 0 {
+                format!("BUFFER {}  ·  LIVE", format(buffered))
+            } else {
+                format!("BUFFER {}  ·  {} BEHIND LIVE", format(buffered), format(behind))
+            }
         }))
     }
 
