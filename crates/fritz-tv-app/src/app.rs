@@ -2661,6 +2661,7 @@ impl TvApp {
     }
 
     fn channel_list<'a>(&'a self, channels: &'a [ChannelEntry], page: Page) -> Element<'a, Message> {
+        const RAIL_WIDTH: f32 = 196.0;
         const CARD_WIDTH: f32 = 180.0;
         const CARD_HEIGHT: f32 = 76.0;
         const LOGO_WIDTH: f32 = 160.0;
@@ -2902,7 +2903,7 @@ impl TvApp {
         if let Some(playbar) = playbar { right = right.push(playbar); }
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
-            .push(widget::container(widget::scrollable(list))
+            .push(widget::container(list)
                 .width(Length::Fixed(RAIL_WIDTH))
                 .height(Length::Fill))
             .push(widget::container(right)
