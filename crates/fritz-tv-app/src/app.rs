@@ -752,7 +752,7 @@ impl cosmic::Application for TvApp {
         .height(Length::Fixed(36.0))
         .align_y(Alignment::Start)
         .into();
-        let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+        let playbar: Option<Element<'_, Message>> = if pip_controls_visible {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
@@ -3265,10 +3265,15 @@ impl TvApp {
 
     fn channel_list<'a>(&'a self, channels: &'a [ChannelEntry], page: Page) -> Element<'a, Message> {
         const RAIL_WIDTH: f32 = 196.0;
-        const CARD_WIDTH: f32 = 180.0;
         const CARD_HEIGHT: f32 = 76.0;
-        const LOGO_WIDTH: f32 = 160.0;
         const LOGO_HEIGHT: f32 = 60.0;
+        // Reserve room for the PiP action inside the fixed-width channel rail.
+        // Without this compact width, the action button sits beyond the rail
+        // and is clipped by the scrollable viewport.
+        let pip_controls_visible =
+            self.playback_active && self.selected_channel_page == Some(Page::Tv);
+        let card_width = if pip_controls_visible { 160.0 } else { 180.0 };
+        let logo_width = if pip_controls_visible { 140.0 } else { 160.0 };
 
         let mut list = widget::column::with_capacity(channels.len().max(1))
             .width(Length::Fixed(RAIL_WIDTH))
@@ -3290,18 +3295,18 @@ impl TvApp {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.to_owned());
                     widget::container(
                         widget::image(handle)
-                            .width(Length::Fixed(LOGO_WIDTH))
+                            .width(Length::Fixed(logo_width))
                             .height(Length::Fixed(LOGO_HEIGHT))
                             .content_fit(cosmic::iced::ContentFit::Contain)
                     )
-                    .width(Length::Fixed(CARD_WIDTH))
+                    .width(Length::Fixed(card_width))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .into()
                 } else {
                     widget::container(widget::text::body(&channel.name))
-                        .width(Length::Fixed(CARD_WIDTH))
+                        .width(Length::Fixed(card_width))
                         .height(Length::Fixed(CARD_HEIGHT))
                         .center_x(Length::Fill)
                         .center_y(Length::Fill)
@@ -3353,12 +3358,12 @@ impl TvApp {
                             .align_x(Alignment::End)
                             .align_y(Alignment::End)
                             .padding(4))
-                        .width(Length::Fixed(CARD_WIDTH))
+                        .width(Length::Fixed(card_width))
                         .height(Length::Fixed(CARD_HEIGHT))
                         .into()
                 } else { draggable_logo };
                 let channel_card = widget::container(card_content)
-                    .width(Length::Fixed(CARD_WIDTH))
+                    .width(Length::Fixed(card_width))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .padding(0)
                     .style(move |_| {
