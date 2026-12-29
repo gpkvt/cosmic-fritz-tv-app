@@ -535,7 +535,7 @@ impl cosmic::Application for TvApp {
                             .height(Length::Fixed(22.0))
                             .center_y(Length::Fill))
                         .width(Length::Fill)
-                        .height(Length::Fixed(22.0)))
+                        .height(Length::Fixed(22.0))
                         .style(|_| widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(
                                 cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
@@ -744,7 +744,7 @@ impl cosmic::Application for TvApp {
                         .height(Length::Fixed(22.0))
                         .center_y(Length::Fill))
                     .width(Length::Fill)
-                    .height(Length::Fixed(22.0)))
+                    .height(Length::Fixed(22.0))
                         .style(|_| widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(
                                 cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
