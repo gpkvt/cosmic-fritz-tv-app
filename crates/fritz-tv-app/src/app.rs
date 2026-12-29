@@ -490,6 +490,47 @@ impl cosmic::Application for TvApp {
         if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
+            let now = chrono::Utc::now().timestamp();
+            let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+            let current_show = selected_channel.and_then(|channel| {
+                self.programme_candidates(channel).into_iter()
+                    .filter_map(|index| self.programmes.get(index))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                    .max_by_key(|programme| {
+                        let description = programme.description.as_deref().unwrap_or_default().trim();
+                        let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
+                        (description.len(), subtitle.len())
+                    })
+            });
+            let duration_label = |seconds: i64| {
+                let seconds = seconds.max(0);
+                let hours = seconds / 3600;
+                let minutes = (seconds % 3600) / 60;
+                let secs = seconds % 60;
+                if hours > 0 { format!("{hours}:{minutes:02}:{secs:02}") }
+                else { format!("{minutes}:{secs:02}") }
+            };
+            let mut programme_bar = widget::column::with_capacity(2).spacing(4);
+            if let Some(programme) = current_show {
+                let duration = programme.duration_seconds().max(1);
+                let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
+                let remaining = programme.end.saturating_sub(now).max(0);
+                let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
+                programme_bar = programme_bar
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::text::body(&programme.title))
+                        .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                        .push(widget::text::caption(format!(
+                            "{} elapsed · {} remaining",
+                            duration_label(elapsed), duration_label(remaining)
+                        )))
+                        .align_y(Alignment::Center))
+                    .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
+            } else {
+                programme_bar = programme_bar
+                    .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
+                    .push(widget::text::caption("Programme timing unavailable — no current EPG entry"));
+            }
             let left = widget::row::with_capacity(6)
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
@@ -507,13 +548,17 @@ impl cosmic::Application for TvApp {
                     .on_press(Message::ToggleChannelQuality));
             }
             right = right.push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
-            let playbar = widget::row::with_capacity(3)
+            let controls = widget::row::with_capacity(3)
                 .push(left)
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(right)
-                .padding([8, 12])
                 .spacing(8)
                 .align_y(Alignment::Center);
+            let playbar = widget::column::with_capacity(2)
+                .push(programme_bar)
+                .push(controls)
+                .padding([8, 12])
+                .spacing(8);
             content = content.push(widget::container(playbar).width(Length::Fill));
         }
         if self.status_bar_visible {
