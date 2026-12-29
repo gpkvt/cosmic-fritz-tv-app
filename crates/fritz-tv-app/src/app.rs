@@ -75,6 +75,9 @@ pub enum Message {
     EpgTick,
     ToggleProgrammeInfo,
     TogglePlaybackPause,
+    TimeshiftSeekBackward,
+    TimeshiftSeekForward,
+    TimeshiftGoLive,
     ToggleChannelQuality,
     ChannelStep(i32),
     ChannelFirst,
@@ -152,6 +155,7 @@ pub struct TvApp {
     favorite_right_press: Option<(Page, String, Instant)>,
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
+    timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
     timeshift_directory: String,
     timeshift_capacity_gib: String,
     video_frame: Option<VideoFrame>,
@@ -311,6 +315,7 @@ impl cosmic::Application for TvApp {
             favorite_right_press: None,
             player,
             timeshift_store,
+            timeshift_cursor: Arc::new(Mutex::new(None)),
             timeshift_directory,
             timeshift_capacity_gib,
             video_frame: None,
@@ -581,7 +586,16 @@ impl cosmic::Application for TvApp {
                         .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
                         .push(idle_progress);
                 }
-                let left = widget::row::with_capacity(6)
+                let timeshift_active = self.timeshift_cursor.lock()
+                    .map(|cursor| cursor.is_some()).unwrap_or(false);
+                let mut left = widget::row::with_capacity(9);
+                if timeshift_active {
+                    left = left
+                        .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
+                        .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
+                        .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
+                }
+                left = left
                     .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                         .on_press(Message::TogglePlaybackPause))
                     .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
@@ -814,7 +828,16 @@ impl cosmic::Application for TvApp {
                     )));
                 }
             }
-            let left = widget::row::with_capacity(6)
+            let timeshift_active = self.timeshift_cursor.lock()
+                .map(|cursor| cursor.is_some()).unwrap_or(false);
+            let mut left = widget::row::with_capacity(9);
+            if timeshift_active {
+                left = left
+                    .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
+                    .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
+                    .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
+            }
+            left = left
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
@@ -958,6 +981,62 @@ impl cosmic::Application for TvApp {
             .into()
     }
 
+    fn current_timeshift_bitrate(&self) -> u64 {
+        self.satip_bitrate.lock().ok()
+            .and_then(|slot| slot.as_ref().and_then(|value| {
+                let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
+                if value.contains("Mbit/s") {
+                    Some((number * 1_000_000.0) as u64)
+                } else if value.contains("kbit/s") {
+                    Some((number * 1_000.0) as u64)
+                } else {
+                    None
+                }
+            }))
+            .filter(|rate| *rate > 0)
+            .unwrap_or(8_000_000)
+    }
+
+    fn seek_timeshift(&mut self, seconds: i64) {
+        let bitrate = self.current_timeshift_bitrate();
+        let result = self.timeshift_cursor.lock().ok()
+            .and_then(|mut slot| slot.as_mut().map(|cursor| {
+                cursor.seek_seconds(seconds, bitrate)
+                    .map(|_| cursor.behind_live_seconds(bitrate))
+            }));
+        match result {
+            Some(Ok(behind)) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not seek timeshift playback: {error}");
+                        return;
+                    }
+                }
+                self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
+            }
+            Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
+            None => self.status = "Timeshift is not active for this channel.".into(),
+        }
+    }
+
+    fn seek_timeshift_live(&mut self) {
+        let result = self.timeshift_cursor.lock().ok()
+            .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.go_live()));
+        match result {
+            Some(Ok(_)) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not return to live playback: {error}");
+                        return;
+                    }
+                }
+                self.status = "Returned to the live edge.".into();
+            }
+            Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
+            None => self.status = "Timeshift is not active for this channel.".into(),
+        }
+    }
+
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
@@ -1081,6 +1160,9 @@ impl cosmic::Application for TvApp {
                     Message::EnterFullscreen
                 });
             }
+            Message::TimeshiftSeekBackward => self.seek_timeshift(-30),
+            Message::TimeshiftSeekForward => self.seek_timeshift(30),
+            Message::TimeshiftGoLive => self.seek_timeshift_live(),
             Message::TogglePlaybackPause => {
                 if self.playback_active {
                     self.playback_paused = !self.playback_paused;
@@ -1802,7 +1884,8 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store).await;
+                                            let timeshift_cursor = self.timeshift_cursor.clone();
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store, timeshift_cursor).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -5052,6 +5135,7 @@ async fn run_satip_stream(
     watch_generation: u64,
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
+    timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5114,32 +5198,39 @@ async fn run_satip_stream(
     // independently on this async receive task and the writer worker.
     let reader_stop = Arc::new(AtomicBool::new(false));
     if let Some(store) = timeshift_store.clone() {
+        let cursor = TimeshiftCursor::at_live_edge(store.clone())
+            .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
+        if let Ok(mut slot) = timeshift_cursor.lock() { *slot = Some(cursor); }
         let reader_input = input.clone();
         let reader_stop_thread = reader_stop.clone();
+        let reader_cursor = timeshift_cursor.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
-                let Ok(mut cursor) = TimeshiftCursor::at_live_edge(store.clone()) else { return; };
                 while !reader_stop_thread.load(Ordering::Acquire) {
-                    match cursor.read_next(7 * 188) {
-                        Ok(Some(bytes)) => {
+                    let next = reader_cursor.lock().ok()
+                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(7 * 188)));
+                    match next {
+                        Some(Ok(Some(bytes))) => {
                             if reader_input.push_ts(&bytes).is_err() {
                                 if reader_stop_thread.load(Ordering::Acquire) { break; }
                                 std::thread::sleep(Duration::from_millis(10));
                             }
                         }
-                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                        Err(_) => {
-                            if let Ok(next) = TimeshiftCursor::at_oldest(store.clone()) {
-                                cursor = next;
-                            } else {
-                                std::thread::sleep(Duration::from_millis(20));
+                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
+                        Some(Err(_)) => {
+                            if let Ok(mut slot) = reader_cursor.lock() {
+                                *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
                             }
+                            std::thread::sleep(Duration::from_millis(10));
                         }
+                        None => std::thread::sleep(Duration::from_millis(20)),
                     }
                 }
             })
             .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
+    } else if let Ok(mut slot) = timeshift_cursor.lock() {
+        *slot = None;
     }
     let mut rtp_reorder = RtpReorderBuffer::new(64);
     let mut window_packets = 0u64;
