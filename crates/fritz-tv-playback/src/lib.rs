@@ -238,12 +238,15 @@ impl Player {
         // under-report occupancy; bytes provide a reliable second measure.
         prebuffer_queue.set_property("max-size-bytes", 256 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
-        // Do not gate startup on queue time: MPEG-TS buffers emitted by
-        // rtpmp2tdepay can have valid PTS but no duration, leaving the queue's
-        // time level at zero forever. A byte threshold provides a real,
-        // bounded startup reserve (roughly 200 ms at typical DVB-C bitrates).
+        // Do not gate the queue's source task on a minimum level. The
+        // previous 256 KiB threshold could leave the queue permanently parked
+        // at exactly that level on some GStreamer builds, preventing tsdemux
+        // from ever seeing PAT/PMT and elementary-stream packets. Startup
+        // latency is already absorbed by rtpjitterbuffer; let TS flow as soon
+        // as packets arrive and retain the queue's large limits as stall
+        // headroom rather than as a startup barrier.
         prebuffer_queue.set_property("min-threshold-time", 0u64);
-        prebuffer_queue.set_property("min-threshold-bytes", 256 * 1024u32);
+        prebuffer_queue.set_property("min-threshold-bytes", 0u32);
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // Give PCR/PTS scheduling enough headroom to absorb short bursts
         // without repeatedly starving the decoder on transient packet jitter.
