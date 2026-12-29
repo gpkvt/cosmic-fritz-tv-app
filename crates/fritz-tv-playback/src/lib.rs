@@ -1,5 +1,5 @@
 pub mod timeshift;
-pub use timeshift::{TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter};
+pub use timeshift::{TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter};
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},
