@@ -9,7 +9,7 @@ BIN_NAME := cosmic-fritz-tv
 DESKTOP_FILE := resources/$(APP_ID).desktop
 ICON_FILE := resources/icons/hicolor/scalable/apps/$(APP_ID).svg
 
-.PHONY: all help build release run check test fmt fmt-check clippy clean install uninstall deps
+.PHONY: all help build release prepare-release bump-version run check test fmt fmt-check clippy clean install uninstall deps
 
 all: install
 
@@ -25,6 +25,8 @@ help:
 		'make fmt-check       Verify Rust formatting' \
 		'make clippy          Run Clippy on the workspace' \
 		'make release         Build optimized application only' \
+		'make bump-version    Increment workspace version (patch by default)' \
+		'make prepare-release Bump version and build optimized application' \
 		' make install        Pull, build, install and restart application' \
 		'make uninstall       Remove installed application files' \
 		'make deps            Install native build dependencies with APT' \
@@ -35,6 +37,15 @@ build:
 
 release:
 	$(CARGO) build --release -p fritz-tv-app
+
+VERSION_PART ?= patch
+
+bump-version:
+	python3 scripts/bump-version.py $(VERSION_PART)
+
+prepare-release:
+	$(MAKE) bump-version VERSION_PART=$(VERSION_PART)
+	$(MAKE) release
 
 run:
 	$(CARGO) run -p fritz-tv-app
