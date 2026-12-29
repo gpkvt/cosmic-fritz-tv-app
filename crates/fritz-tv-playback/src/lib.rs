@@ -331,7 +331,9 @@ impl Player {
         } else { None };
         let input_selector = if rtp_source {
             let selector = gst::ElementFactory::make("input-selector").name("live_timeshift_selector").build()?;
-            selector.set_property("sync-streams", true);
+            // The MPEG-TS disk source has no appsrc timestamps; switching
+            // sources must not make it wait for the inactive RTP clock.
+            selector.set_property("sync-streams", false);
             selector.set_property("cache-buffers", false);
             Some(selector)
         } else { None };
@@ -660,10 +662,9 @@ impl Player {
             if enabled { name.ends_with("_1") } else { name.ends_with("_0") }
         }).ok_or_else(|| PlaybackError::Pipeline("input-selector source pad is missing".into()))?;
         selector.set_property("active-pad", &selected);
-        if let Some(pipeline) = &self.ts_pipeline {
-            pipeline.set_state(gst::State::Ready)?;
-            pipeline.set_state(if remain_paused { gst::State::Paused } else { gst::State::Playing })?;
-        }
+        // Do not cycle the pipeline through READY here: the UDP receiver must
+        // continue publishing RTP throughout a timeshift source transition.
+        let _ = remain_paused;
         Ok(())
     }
 
