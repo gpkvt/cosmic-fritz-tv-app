@@ -981,62 +981,6 @@ impl cosmic::Application for TvApp {
             .into()
     }
 
-    fn current_timeshift_bitrate(&self) -> u64 {
-        self.satip_bitrate.lock().ok()
-            .and_then(|slot| slot.as_ref().and_then(|value| {
-                let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
-                if value.contains("Mbit/s") {
-                    Some((number * 1_000_000.0) as u64)
-                } else if value.contains("kbit/s") {
-                    Some((number * 1_000.0) as u64)
-                } else {
-                    None
-                }
-            }))
-            .filter(|rate| *rate > 0)
-            .unwrap_or(8_000_000)
-    }
-
-    fn seek_timeshift(&mut self, seconds: i64) {
-        let bitrate = self.current_timeshift_bitrate();
-        let result = self.timeshift_cursor.lock().ok()
-            .and_then(|mut slot| slot.as_mut().map(|cursor| {
-                cursor.seek_seconds(seconds, bitrate)
-                    .map(|_| cursor.behind_live_seconds(bitrate))
-            }));
-        match result {
-            Some(Ok(behind)) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not seek timeshift playback: {error}");
-                        return;
-                    }
-                }
-                self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
-            }
-            Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
-            None => self.status = "Timeshift is not active for this channel.".into(),
-        }
-    }
-
-    fn seek_timeshift_live(&mut self) {
-        let result = self.timeshift_cursor.lock().ok()
-            .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.go_live()));
-        match result {
-            Some(Ok(_)) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not return to live playback: {error}");
-                        return;
-                    }
-                }
-                self.status = "Returned to the live edge.".into();
-            }
-            Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
-            None => self.status = "Timeshift is not active for this channel.".into(),
-        }
-    }
-
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
@@ -2312,6 +2256,63 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
+    fn current_timeshift_bitrate(&self) -> u64 {
+        self.satip_bitrate.lock().ok()
+            .and_then(|slot| slot.as_ref().and_then(|value| {
+                let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
+                if value.contains("Mbit/s") {
+                    Some((number * 1_000_000.0) as u64)
+                } else if value.contains("kbit/s") {
+                    Some((number * 1_000.0) as u64)
+                } else {
+                    None
+                }
+            }))
+            .filter(|rate| *rate > 0)
+            .unwrap_or(8_000_000)
+    }
+
+    fn seek_timeshift(&mut self, seconds: i64) {
+        let bitrate = self.current_timeshift_bitrate();
+        let result = self.timeshift_cursor.lock().ok()
+            .and_then(|mut slot| slot.as_mut().map(|cursor| {
+                cursor.seek_seconds(seconds, bitrate)
+                    .map(|_| cursor.behind_live_seconds(bitrate))
+            }));
+        match result {
+            Some(Ok(behind)) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not seek timeshift playback: {error}");
+                        return;
+                    }
+                }
+                self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
+            }
+            Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
+            None => self.status = "Timeshift is not active for this channel.".into(),
+        }
+    }
+
+    fn seek_timeshift_live(&mut self) {
+        let result = self.timeshift_cursor.lock().ok()
+            .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.go_live()));
+        match result {
+            Some(Ok(_)) => {
+                if let Some(player) = &self.player {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                        self.status = format!("Could not return to live playback: {error}");
+                        return;
+                    }
+                }
+                self.status = "Returned to the live edge.".into();
+            }
+            Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
+            None => self.status = "Timeshift is not active for this channel.".into(),
+        }
+    }
+
+
     fn restore_last_channel(&mut self) -> Task<cosmic::Action<Message>> {
         if self.playback_active || self.selected_channel.is_some() {
             return Task::none();
