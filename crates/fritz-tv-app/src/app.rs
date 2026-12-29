@@ -3014,8 +3014,24 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         }
     }
 
+    let directory = app_data_dir().ok()?.join("logos");
+    std::fs::create_dir_all(&directory).ok()?;
+
+    // Return a previously downloaded logo before touching the network. This
+    // makes the persistent logo cache useful on the very first startup frame.
+    for candidate in &candidates {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        candidate.as_str().hash(&mut hasher);
+        let stem = format!("{:016x}", hasher.finish());
+        for extension in ["png", "webp", "jpg"] {
+            let path = directory.join(format!("{stem}.{extension}"));
+            if path.is_file() {
+                return Some(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+
     let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
-    let mut image = None;
     for candidate in candidates {
         let Ok(response) = client.get(candidate.clone()).send().await else { continue; };
         if !response.status().is_success() { continue; }
@@ -3027,19 +3043,16 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
             else { continue; };
         let Ok(bytes) = response.bytes().await else { continue; };
         if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 { continue; }
-        image = Some((candidate, extension, bytes));
-        break;
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        candidate.as_str().hash(&mut hasher);
+        let path = directory.join(format!("{:016x}.{extension}", hasher.finish()));
+        if !path.exists() {
+            std::fs::write(&path, bytes).ok()?;
+        }
+        return Some(path.to_string_lossy().into_owned());
     }
-    let (resolved_url, extension, bytes) = image?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    resolved_url.as_str().hash(&mut hasher);
-    let directory = app_data_dir().ok()?.join("logos");
-    std::fs::create_dir_all(&directory).ok()?;
-    let path = directory.join(format!("{:016x}.{extension}", hasher.finish()));
-    if !path.exists() {
-        std::fs::write(&path, bytes).ok()?;
-    }
-    Some(path.to_string_lossy().into_owned())
+    None
 }
 
 fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
