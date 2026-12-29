@@ -4815,9 +4815,9 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         let needs_resources = pipeline.frames.get(&stream_id)
             .map_or(true, |frame| frame.texture_size != (width, height) || frame.pixel_format != self.frame.pixel_format);
         if needs_resources {
-            // Main TV and PiP have independent GPU surfaces. Keep only those
-            // two stream resources resident so stopped streams cannot retain GPU memory.
-            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 2 {
+            // Main TV and PiP have independent GPU surfaces. Retain a small
+            // bounded cache so channel changes do not evict an active PiP surface.
+            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 4 {
                 if let Some(oldest_key) = pipeline.frames.keys().copied().find(|key| *key != stream_id) {
                     pipeline.frames.remove(&oldest_key);
                 }
