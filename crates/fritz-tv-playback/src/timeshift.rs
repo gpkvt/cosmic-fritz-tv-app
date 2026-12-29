@@ -139,6 +139,9 @@ impl TimeshiftStore {
                     state.random_access_offsets.push_back(
                         base_offset + index as u64 * TS_PACKET_SIZE,
                     );
+                    while state.random_access_offsets.len() > 100_000 {
+                        state.random_access_offsets.pop_front();
+                    }
                 }
             }
 
