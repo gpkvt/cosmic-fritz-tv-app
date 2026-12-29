@@ -1662,7 +1662,7 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         self.satip_tuner_ready.store(false, Ordering::Release);
-                    self.timeshift_playback_active.store(false, Ordering::Release);
+                        self.timeshift_playback_active.store(false, Ordering::Release);
                         self.satip_generation.fetch_add(1, Ordering::AcqRel);
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
@@ -2126,6 +2126,7 @@ impl cosmic::Application for TvApp {
                     // lease is released in the background. If all tuner slots are
                     // occupied, TunerPool::tune naturally waits for a slot.
                     self.satip_tuner_ready.store(false, Ordering::Release);
+                    self.timeshift_playback_active.store(false, Ordering::Release);
                     let watch_generation = self.satip_generation.fetch_add(1, Ordering::AcqRel) + 1;
                     if self.satip_task.take().is_some() {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
@@ -2194,7 +2195,7 @@ impl cosmic::Application for TvApp {
                                 }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = match timeshift_store.as_ref() {
-                                    Some(store) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                    Some(store) => match TimeshiftWriter::spawn(store.clone(), 512) {
                                         Ok(writer) => Some(writer),
                                         Err(error) => {
                                             self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
@@ -3051,7 +3052,7 @@ impl TvApp {
         match result {
             Some(Ok(behind)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(true, self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(true) {
                         self.status = format!("Could not seek timeshift playback: {error}");
                         return;
                     }
@@ -3093,7 +3094,7 @@ impl TvApp {
         match result {
             Some(Ok(_)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(false, self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(false) {
                         self.status = format!("Could not return to live playback: {error}");
                         return;
                     }
