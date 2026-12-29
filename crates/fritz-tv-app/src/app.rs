@@ -717,8 +717,30 @@ impl cosmic::Application for TvApp {
                 .push(right)
                 .spacing(8)
                 .align_y(Alignment::Center);
+            let channel_logo: Element<'_, Message> = selected_channel
+                .and_then(|channel| channel.logo.as_ref())
+                .map(|path| {
+                    let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                    widget::image(handle)
+                        .width(Length::Fixed(64.0))
+                        .height(Length::Fixed(64.0))
+                        .into()
+                })
+                .unwrap_or_else(|| {
+                    widget::container(widget::text::title3("TV"))
+                        .width(Length::Fixed(64.0))
+                        .height(Length::Fixed(64.0))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .into()
+                });
+            let programme_section = widget::row::with_capacity(2)
+                .push(channel_logo)
+                .push(widget::container(programme_bar).width(Length::Fill))
+                .spacing(12)
+                .align_y(Alignment::Center);
             let playbar = widget::column::with_capacity(2)
-                .push(programme_bar)
+                .push(programme_section)
                 .push(controls)
                 .padding([8, 12])
                 .spacing(8);
