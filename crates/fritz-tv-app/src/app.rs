@@ -105,7 +105,7 @@ pub enum Message {
     FritzBoxDiscoveryTick,
     ImportEpg,
     GuideSearchChanged(String),
-    GuidePageChanged(usize),
+    GuideTimeChanged(i64),
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
@@ -146,7 +146,7 @@ pub struct TvApp {
     recording_rules: Vec<RecordingRule>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
-    guide_page_offset: usize,
+    guide_time_offset_hours: i64,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
     playback_active: bool,
@@ -285,7 +285,7 @@ impl cosmic::Application for TvApp {
             recording_rules: load_recording_rules(),
             programme_index: HashMap::new(),
             guide_search: String::new(),
-            guide_page_offset: 0,
+            guide_time_offset_hours: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
             playback_active: false,
@@ -927,10 +927,10 @@ impl cosmic::Application for TvApp {
             }
             Message::GuideSearchChanged(query) => {
                 self.guide_search = query;
-                self.guide_page_offset = 0;
+                self.guide_time_offset_hours = 0;
             }
-            Message::GuidePageChanged(offset) => {
-                self.guide_page_offset = offset;
+            Message::GuideTimeChanged(offset) => {
+                self.guide_time_offset_hours = offset;
             }
             Message::ImportEpg => {
                 self.status = "Importing XMLTV programme guide…".into();
@@ -2330,115 +2330,146 @@ impl TvApp {
     }
     fn guide_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
+        let hour = now.div_euclid(3600) * 3600;
+        let window_start = hour.saturating_add(self.guide_time_offset_hours.saturating_mul(3600));
+        let window_hours = 4i64;
+        let window_end = window_start.saturating_add(window_hours * 3600);
+        let pixels_per_hour = 180.0f32;
+        let timeline_width = pixels_per_hour * window_hours as f32;
         let query = self.guide_search.trim().to_lowercase();
-        // The programme index is rebuilt only when EPG data changes, not on
-        // every guide redraw or search keystroke.
-        let mut rows = widget::column::with_capacity(40).spacing(8);
-        let page_size = 40usize;
-        let mut matching_channels = Vec::new();
+        let range_label = |timestamp: i64| {
+            chrono::DateTime::from_timestamp(timestamp, 0)
+                .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
+                .unwrap_or_else(|| "Time unavailable".into())
+        };
+        let mut rows = widget::column::with_capacity(self.tv_channels.len()).spacing(3);
+        let mut shown = 0usize;
+
         if self.tv_channels.is_empty() {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
                 let candidate_indices = self.programme_candidates(channel);
-                let current = candidate_indices.iter().filter_map(|index| {
-                    let programme = &self.programmes[*index];
-                    (programme_matches_channel(programme, channel) && programme.contains(now))
-                        .then_some((*index, programme))
-                }).min_by_key(|(_, programme)| programme.start);
-                let next = candidate_indices.iter().filter_map(|index| {
-                    let programme = &self.programmes[*index];
-                    (programme_matches_channel(programme, channel) && programme.start >= now)
-                        .then_some(programme)
-                }).min_by_key(|programme| programme.start);
-                // Search the channel and its current/next listings. Avoid joining
-                // every historical/future title into a new string on each redraw.
-                let searchable = format!("{} {} {} {} {}", channel.name, channel.detail,
-                    current.map(|(_, p)| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
-                    next.map(|p| format!("{} {} {}", p.title, p.subtitle.as_deref().unwrap_or_default(), p.description.as_deref().unwrap_or_default())).unwrap_or_default(),
-                    channel.tvg_id.as_deref().unwrap_or_default()).to_lowercase();
+                let mut programmes: Vec<usize> = candidate_indices.into_iter().filter(|index| {
+                    let p = &self.programmes[*index];
+                    programme_matches_channel(p, channel) && p.end > window_start && p.start < window_end
+                }).collect();
+                programmes.sort_by_key(|index| self.programmes[*index].start);
+
+                let searchable = format!("{} {} {}", channel.name, channel.detail,
+                    programmes.iter().map(|index| self.programmes[*index].title.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
                 if !query.is_empty() && !searchable.contains(&query) { continue; }
-                matching_channels.push(channel_index);
-                let visible_start = self.guide_page_offset;
-                let visible_end = visible_start.saturating_add(page_size);
-                if matching_channels.len() <= visible_start || matching_channels.len() > visible_end { continue; }
+                shown += 1;
+
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                        widget::image(handle).width(76).height(52).into()
+                        widget::image(handle).width(62).height(44).into()
                     })
                     .unwrap_or_else(|| widget::container(widget::text::title3("TV"))
-                        .width(76).height(52).center_x(Length::Fill).center_y(Length::Fill).into());
-                let (now_title, now_time, reminder): (String, String, Element<'_, Message>) =
-                    if let Some((programme_index, programme)) = current {
-                        let start = chrono::DateTime::from_timestamp(programme.start, 0)
-                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                            .unwrap_or_else(|| "--:--".into());
-                        let end = chrono::DateTime::from_timestamp(programme.end, 0)
-                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                            .unwrap_or_else(|| "--:--".into());
-                        (programme.title.clone(), format!("{start}–{end}"),
-                            widget::button::text("Remind me").on_press(Message::SetReminder(programme_index)).into())
-                    } else {
-                        ("Programme information unavailable".into(), "No current listing".into(),
-                            widget::text::caption("").into())
-                    };
-                let next_text = next.map(|programme| {
-                    let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                        .width(62).height(44).center_x(Length::Fill).center_y(Length::Fill).into());
+                let channel_cell = widget::button::custom(
+                    widget::row::with_capacity(2)
+                        .push(logo)
+                        .push(widget::column::with_capacity(2)
+                            .push(widget::text::body(&channel.name))
+                            .push(widget::text::caption(&channel.detail))
+                            .spacing(2)
+                            .width(Length::Fill))
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                )
+                    .on_press(Message::SelectChannel(channel_index))
+                    .width(Length::Fixed(190.0));
+
+                let mut timeline = widget::row::with_capacity(programmes.len().saturating_mul(2).saturating_add(1))
+                    .spacing(0);
+                let mut cursor = window_start;
+                for programme_index in programmes {
+                    let programme = &self.programmes[programme_index];
+                    let visible_start = programme.start.max(window_start);
+                    let visible_end = programme.end.min(window_end);
+                    if visible_start > cursor {
+                        let gap = ((visible_start - cursor) as f32 / 3600.0 * pixels_per_hour).max(0.0);
+                        timeline = timeline.push(widget::Space::new().width(Length::Fixed(gap)));
+                    }
+                    let width = ((visible_end - visible_start).max(0) as f32 / 3600.0 * pixels_per_hour).max(28.0);
+                    let start_label = chrono::DateTime::from_timestamp(programme.start, 0)
                         .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
                         .unwrap_or_else(|| "--:--".into());
-                    format!("{start}  ·  {}", programme.title)
-                }).unwrap_or_else(|| "No upcoming listing".into());
-                let now_progress = current.map(|(_, programme)| {
-                    let duration = (programme.end - programme.start).max(1) as f64;
-                    ((now - programme.start) as f64 / duration).clamp(0.0, 1.0) as f32
-                }).unwrap_or(0.0);
-                let row = widget::row::with_capacity(4)
-                    .push(widget::button::custom(logo)
+                    let end_label = chrono::DateTime::from_timestamp(programme.end, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                        .unwrap_or_else(|| "--:--".into());
+                    let is_current = programme.contains(now);
+                    let progress = if is_current {
+                        (now.saturating_sub(programme.start) as f64 / programme.duration_seconds().max(1) as f64).clamp(0.0, 1.0) as f32
+                    } else { 0.0 };
+                    let mut card = widget::column::with_capacity(3)
+                        .push(widget::text::body(&programme.title))
+                        .push(widget::text::caption(format!("{start_label}–{end_label}")));
+                    if is_current {
+                        card = card.push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
+                    }
+                    let event = widget::button::custom(card.spacing(2))
                         .on_press(Message::SelectChannel(channel_index))
-                        .width(Length::Fixed(92.0)))
-                    .push(widget::column::with_capacity(2)
-                        .push(widget::button::text(&channel.name).on_press(Message::SelectChannel(channel_index)))
-                        .push(widget::text::caption(channel.detail.clone()))
-                        .width(Length::Fixed(180.0))
-                        .spacing(4))
-                    .push(widget::column::with_capacity(4)
-                        .push(widget::text::caption("NOW"))
-                        .push(widget::text::title3(now_title))
-                        .push(widget::text::caption(now_time))
-                        .push(cosmic::iced::widget::progress_bar(0.0..=1.0, now_progress))
-                        .width(Length::Fill)
-                        .spacing(3))
-                    .push(widget::column::with_capacity(2)
-                        .push(widget::text::caption("NEXT"))
-                        .push(widget::text::body(next_text))
-                        .width(Length::Fixed(280.0))
-                        .spacing(4))
-                    .push(reminder)
-                    .spacing(12)
-                    .align_y(Alignment::Center);
-                rows = rows.push(widget::container(row).padding(10).width(Length::Fill));
+                        .width(Length::Fixed(width - 4.0));
+                    timeline = timeline.push(widget::container(event)
+                        .width(Length::Fixed(width))
+                        .padding([4, 2]));
+                    cursor = cursor.max(visible_end);
+                }
+                if cursor < window_end {
+                    let gap = ((window_end - cursor) as f32 / 3600.0 * pixels_per_hour).max(0.0);
+                    timeline = timeline.push(widget::Space::new().width(Length::Fixed(gap)));
+                }
+                let timeline_cell = widget::container(timeline)
+                    .width(Length::Fixed(timeline_width))
+                    .height(Length::Fixed(68.0));
+                rows = rows.push(widget::container(
+                    widget::row::with_capacity(2)
+                        .push(channel_cell)
+                        .push(timeline_cell)
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                ).padding([3, 6]).width(Length::Fill));
             }
         }
-        widget::column::with_capacity(4)
+
+        let mut time_axis = widget::row::with_capacity(2 + window_hours as usize);
+        time_axis = time_axis.push(widget::Space::new().width(Length::Fixed(198.0)));
+        for step in 0..=window_hours {
+            let timestamp = window_start + step * 3600;
+            let label = chrono::DateTime::from_timestamp(timestamp, 0)
+                .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                .unwrap_or_else(|| "--:--".into());
+            time_axis = time_axis.push(widget::container(widget::text::caption(label))
+                .width(Length::Fixed(pixels_per_hour))
+                .padding([4, 2]));
+        }
+
+        let mut content = widget::column::with_capacity(6)
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption(format!(
-                "{} TV channels · showing {}–{} · XMLTV plus background DVB EIT",
-                self.tv_channels.len(),
-                if matching_channels.is_empty() { 0 } else { self.guide_page_offset + 1 },
-                matching_channels.len().min(self.guide_page_offset + page_size)
+                "{shown} channel(s) · {} to {} · XMLTV and DVB EIT",
+                range_label(window_start), range_label(window_end)
             )))
-            .push(widget::text_input("Search channel or programme…", &self.guide_search)
+            .push(widget::text_input("Search channels or programmes…", &self.guide_search)
                 .on_input(Message::GuideSearchChanged).width(Length::Fill))
-            .push(widget::row::with_capacity(3)
-                .push(widget::button::text("Previous").on_press(Message::GuidePageChanged(self.guide_page_offset.saturating_sub(page_size))))
-                .push(widget::text::caption(format!("Page {}", self.guide_page_offset / page_size + 1)))
-                .push(widget::button::text("Next").on_press(Message::GuidePageChanged(self.guide_page_offset + page_size)))
+            .push(widget::row::with_capacity(4)
+                .push(widget::button::text("Earlier").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_sub(window_hours))))
+                .push(widget::button::text("Now").on_press(Message::GuideTimeChanged(0)))
+                .push(widget::button::text("Later").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_add(window_hours))))
                 .spacing(8))
+            .push(widget::scrollable(time_axis).direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
+                cosmic::iced::widget::scrollable::Scrollbar::new()
+            )))
             .push(widget::scrollable(rows).height(Length::Fill))
-            .spacing(12)
-            .height(Length::Fill)
-            .into()
+            .spacing(8)
+            .height(Length::Fill);
+        if shown == 0 {
+            content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
+        }
+        content.into()
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
