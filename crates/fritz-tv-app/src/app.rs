@@ -92,6 +92,7 @@ pub enum Message {
     ClearChannelImports,
     ClearChannelsOnImportChanged(bool),
     SetStatusBarVisible(bool),
+    NetworkBufferChanged(String),
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
     RecordingRetentionDaysChanged(String),
@@ -133,6 +134,7 @@ pub struct TvApp {
     teletext_upload_generation: u64,
     teletext_visible: bool,
     teletext_enabled: bool,
+    network_buffer_ms: String,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -268,6 +270,7 @@ impl cosmic::Application for TvApp {
             teletext_upload_generation: 0,
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
+            network_buffer_ms: load_network_buffer_ms(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -696,6 +699,20 @@ impl cosmic::Application for TvApp {
                         if (1..=3650).contains(&days) {
                             if let Err(error) = save_recording_list_retention_days(days) {
                                 self.status = format!("Could not save recordings-list retention period: {error}");
+                            }
+                        }
+                    }
+                }
+            }
+            Message::NetworkBufferChanged(value) => {
+                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
+                    self.network_buffer_ms = value.clone();
+                    if let Ok(milliseconds) = value.parse::<u32>() {
+                        if (500..=5_000).contains(&milliseconds) {
+                            if let Err(error) = save_network_buffer_ms(milliseconds) {
+                                self.status = format!("Could not save network buffer: {error}");
+                            } else {
+                                self.status = format!("Network buffer set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
                     }
@@ -1143,7 +1160,7 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts() {
+                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(1_000)) {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -2218,6 +2235,14 @@ impl TvApp {
                 .push(widget::text::body("Show status bar at the bottom of the window"))
                 .spacing(8)
                 .align_y(Alignment::Center))
+            .push(widget::text::title3("Playback"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("1000", &self.network_buffer_ms)
+                    .on_input(Message::NetworkBufferChanged)
+                    .width(Length::Fixed(110.0)))
+                .push(widget::text::body("SAT>IP network buffer (milliseconds)"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("500 ms for a stable wired link; 1000 ms is the Wi-Fi default. Increase to 1500–3000 ms to absorb more jitter, at the cost of slower channel starts and more delay. Applies on the next channel tune."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -3585,6 +3610,25 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("recording-retention-days"), days.to_string())
+        .map_err(|error| error.to_string())
+}
+
+fn load_network_buffer_ms() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|milliseconds| (500..=5_000).contains(milliseconds))
+        .unwrap_or(1_000)
+        .to_string()
+}
+
+fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
+    if !(500..=5_000).contains(&milliseconds) {
+        return Err("Network buffer must be between 500 and 5000 milliseconds.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("network-buffer-ms"), milliseconds.to_string())
         .map_err(|error| error.to_string())
 }
 
