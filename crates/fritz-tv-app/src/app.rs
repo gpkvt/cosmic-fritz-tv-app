@@ -1904,7 +1904,11 @@ impl TvApp {
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                        widget::image(handle).width(Length::Fixed(104.0)).height(Length::Fixed(58.0)).into()
+                        widget::container(widget::image(handle)
+                            .width(Length::Fixed(104.0)).height(Length::Fixed(58.0)))
+                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .class(cosmic::theme::Container::Card).into()
                     })
                     .unwrap_or_else(|| widget::container(widget::text::title2("▣"))
                         .width(Length::Fixed(104.0)).height(Length::Fixed(58.0))
@@ -1912,7 +1916,8 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
+                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&channel.name),
                     widget::tooltip::Position::FollowCursor,
@@ -2295,7 +2300,11 @@ impl TvApp {
                 let logo: Element<'_, Message> = station.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                        widget::image(handle).width(Length::Fixed(56.0)).height(Length::Fixed(56.0)).into()
+                        widget::container(widget::image(handle)
+                            .width(Length::Fixed(56.0)).height(Length::Fixed(56.0)))
+                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .class(cosmic::theme::Container::Card).into()
                     })
                     .unwrap_or_else(|| widget::container(widget::text::title2("♫"))
                         .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
@@ -2303,7 +2312,8 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
+                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&station.name),
                     widget::tooltip::Position::FollowCursor,
