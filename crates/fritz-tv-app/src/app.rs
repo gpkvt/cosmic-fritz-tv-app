@@ -48,6 +48,8 @@ pub enum Message {
     SelectPage(Page),
     ActivatePageTab(cosmic::widget::segmented_button::Entity),
     SelectChannel(usize),
+    StartPip(usize),
+    StopPip,
     GuideSelectChannel(usize),
     ReconnectChannel(Page, usize),
     StartChannelDrag(Page, usize),
@@ -156,6 +158,11 @@ pub struct TvApp {
     drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, String, Instant)>,
     favorite_feedback: Option<(String, bool, Instant)>,
+    pip_channel: Option<usize>,
+    pip_frame: Option<VideoFrame>,
+    pip_player: Option<Player>,
+    pip_task: Option<tokio::task::JoinHandle<()>>,
+    pip_stop: Option<oneshot::Sender<()>>,
 
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
@@ -321,6 +328,11 @@ impl cosmic::Application for TvApp {
             drag_target: None,
             favorite_right_press: None,
             favorite_feedback: None,
+            pip_channel: None,
+            pip_frame: None,
+            pip_player: None,
+            pip_task: None,
+            pip_stop: None,
 
             player,
             timeshift_store,
@@ -481,7 +493,27 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
+            if let Some(frame) = &self.pip_frame {
+            let pip_content = video_shader_view(frame, false);
+            let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
+                .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
+            let pip_panel: Element<'_, Message> = widget::container(
+                widget::column::with_capacity(2)
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::text::caption(pip_label).width(Length::Fill))
+                        .push(widget::button::text("×").on_press(Message::StopPip))
+                        .align_y(Alignment::Center))
+                    .push(widget::container(pip_content).width(Length::Fixed(320.0)).height(Length::Fixed(180.0)))
+                    .spacing(4)
+            ).padding(6).style(|_| widget::container::Style::default()
+                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.035,0.045,0.055,0.88)))
+                .border(cosmic::iced::Border { color: cosmic::iced::Color::from_rgba(1.0,1.0,1.0,0.30), width: 1.0, radius: 10.0.into() }));
+            let pip_overlay: Element<'_, Message> = widget::container(pip_panel)
+                .width(Length::Fill).height(Length::Fill)
+                .align_x(Alignment::End).align_y(Alignment::Start).padding(12).into();
+            preview_stack = preview_stack.push(pip_overlay);
+        }
+        if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
                 let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
@@ -951,7 +983,7 @@ impl cosmic::Application for TvApp {
             Some(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
-                    &buffer_detail, &frame_detail, size.width,
+                    &buffer_detail, &frame_detail, size.width, self.pip_channel.is_some(),
                 )
             }))
                 .height(Length::Shrink)
@@ -1149,6 +1181,80 @@ impl cosmic::Application for TvApp {
                 } else {
                     Message::EnterFullscreen
                 });
+            }
+            Message::StartPip(index) => {
+                if !self.playback_active || self.selected_channel_page != Some(Page::Tv) {
+                    self.status = "Start the main TV channel before opening PiP.".into();
+                    return Task::none();
+                }
+                if self.selected_channel == Some(index) {
+                    self.status = "PiP needs a different channel from the main picture.".into();
+                    return Task::none();
+                }
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_frame = None;
+                self.pip_channel = None;
+                let Some(mut channel) = self.tv_channels.get(index).cloned() else { return Task::none(); };
+                if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
+                else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
+                let parsed = Url::parse(&channel.url).ok();
+                let params = parsed.as_ref().map(DvbCParams::from_satip_url).transpose();
+                match (params, Player::new()) {
+                    (Ok(Some(Some(params))), Ok(mut pip_player)) => {
+                        let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
+                            .filter(|ms| (200..=15_000).contains(ms)).unwrap_or(1500);
+                        match pip_player.start_mpeg_ts(buffer_ms) {
+                            Ok(input) => {
+                                pip_player.set_volume(0.0);
+                                pip_player.set_muted(true);
+                                let host = parsed.as_ref().and_then(Url::host_str).unwrap_or_default().to_owned();
+                                let port = parsed.as_ref().and_then(Url::port).unwrap_or(554);
+                                let (stop_sender, stop_receiver) = oneshot::channel();
+                                let pip_progress = Arc::new(Mutex::new(None));
+                                let pip_bitrate = Arc::new(Mutex::new(None));
+                                let pip_activity = Arc::new(Mutex::new(None));
+                                let pip_quality = Arc::new(Mutex::new(None));
+                                let pip_ready = Arc::new(AtomicBool::new(false));
+                                let pip_generation = Arc::new(AtomicU64::new(1));
+                                let pip_error = Arc::new(Mutex::new(None));
+                                let names: HashMap<String, String> = self.tv_channels.iter()
+                                    .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone())).collect();
+                                let eit_queue = self.eit_queue.clone();
+                                let satip_log = self.satip_log.clone();
+                                let tuner_pools = self.tuner_pools.clone();
+                                let cursor = Arc::new(Mutex::new(None));
+                                self.pip_task = Some(tokio::spawn(async move {
+                                    let result = run_satip_stream(host, port, params, input, stop_receiver,
+                                        names, eit_queue, pip_progress, pip_bitrate, satip_log, tuner_pools,
+                                        pip_quality, pip_activity, pip_ready, pip_generation, 1,
+                                        None, None, cursor).await;
+                                    if let Err(error) = result {
+                                        if let Ok(mut slot) = pip_error.lock() { *slot = Some(error); }
+                                    }
+                                }));
+                                self.pip_stop = Some(stop_sender);
+                                self.pip_player = Some(pip_player);
+                                self.pip_channel = Some(index);
+                                self.status = format!("Opening PiP: {}…", channel.name);
+                            }
+                            Err(error) => self.status = format!("Could not start PiP playback: {error}"),
+                        }
+                    }
+                    (Ok(Some(None)), Ok(_)) => self.status = "PiP supports SAT>IP channels only.".into(),
+                    (Err(error), _) => self.status = format!("Invalid PiP channel: {error}"),
+                    (_, Err(error)) => self.status = format!("Could not create PiP player: {error}"),
+                    _ => self.status = "PiP channel is not a SAT>IP stream.".into(),
+                }
+            }
+            Message::StopPip => {
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_channel = None;
+                self.pip_frame = None;
+                self.status = "PiP closed; main channel continues.".into();
             }
             Message::TimeshiftSeekBackward => self.seek_timeshift(-30),
             Message::TimeshiftSeekForward => self.seek_timeshift(30),
@@ -2171,6 +2277,12 @@ impl cosmic::Application for TvApp {
                     }
                 }
 
+                if let Some(player) = self.pip_player.as_ref() {
+                    self.pip_frame = player.latest_frame();
+                    if let Some(error) = player.poll_error() {
+                        self.status = format!("PiP playback error: {error}");
+                    }
+                }
                 if self.playback_active && !self.playback_paused {
                     // Treat short decoder/UI scheduling gaps as frame jitter, not
                     // a full rebuffer. The recovery watchdog remains independently
@@ -3250,7 +3362,20 @@ impl TvApp {
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
                     });
-                list = list.push(channel_card);
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    let pip_active = self.pip_channel == Some(index);
+                    let add_pip = widget::button::text(if pip_active { "✓" } else { "+" })
+                        .on_press(Message::StartPip(index))
+                        .width(Length::Fixed(28.0))
+                        .height(Length::Fixed(CARD_HEIGHT));
+                    list = list.push(widget::row::with_capacity(2)
+                        .push(channel_card)
+                        .push(add_pip)
+                        .spacing(4)
+                        .align_y(Alignment::Center));
+                } else {
+                    list = list.push(channel_card);
+                }
             }
         }
 
@@ -4247,6 +4372,7 @@ fn status_row(
     buffer_detail: &str,
     frame_detail: &str,
     available_width: f32,
+    pip_active: bool,
 ) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
@@ -4266,6 +4392,14 @@ fn status_row(
         .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
         .spacing(8)
         .align_y(Alignment::Center);
+    if pip_active {
+        return widget::row::with_capacity(3)
+            .push(widget::text::caption(buffer_state.to_owned()))
+            .push(widget::text::caption(compact_status).width(Length::Fill))
+            .push(widget::text::caption(truncate_status(bitrate, 12)))
+            .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
+            .spacing(8).align_y(Alignment::Center).into();
+    }
     let diagnostics = widget::row::with_capacity(3)
         .push(widget::text::caption(buffer_state.to_owned()))
         .push(widget::text::caption(compact_buffer).width(Length::Fill))
