@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible problem with the application, playback or channel data.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove passwords, private stream URLs, tokens, public IP addresses and personal network details from logs and screenshots.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source type
+      options:
+        - FRITZ!Box SAT>IP
+        - Other SAT>IP server
+        - M3U / M3U8
+        - Internet radio
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Application commit or version
+  - type: input
+    id: os
+    attributes:
+      label: Distribution and version
+  - type: input
+    id: cosmic
+    attributes:
+      label: COSMIC version
+  - type: input
+    id: gstreamer
+    attributes:
+      label: GStreamer version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant activity log or error output
+      description: Redact credentials, private URLs and network identifiers.
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
