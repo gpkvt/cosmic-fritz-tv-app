@@ -293,13 +293,21 @@ impl RtspSession {
     pub async fn keep_alive(&self) -> Result<(String, String), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
+        // Keepalive must use the same persistent RTSP control connection that
+        // created the session. Opening a new TCP connection and sending
+        // Connection: close can receive a harmless 200 OPTIONS response without
+        // refreshing the FRITZ!Box's original SETUP session. That leaves the
+        // 60-second session timer running and stops RTP even though the client
+        // believes it has kept the stream alive.
         let req = format!(
-            "OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
+            "OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n",
             self.session_id
         );
-        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
-            .await.map_err(|_| SatIpError::Timeout)??;
-        let response = exchange(&mut control, &req, self.target.timeout).await?;
+        let mut control = self.control.lock().await;
+        let response = timeout(
+            self.target.timeout,
+            exchange(&mut control, &req, self.target.timeout),
+        ).await.map_err(|_| SatIpError::Timeout)??;
         ensure_ok(&response)?;
         if let Some(response_cseq) = header(&response, "CSeq") {
             if response_cseq.parse::<u32>().ok() != Some(cseq) {
