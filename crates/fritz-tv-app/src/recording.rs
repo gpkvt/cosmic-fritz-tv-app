@@ -59,24 +59,38 @@ pub async fn record(
     let server = addresses.find(SocketAddr::is_ipv4)
         .ok_or("SAT>IP server has no IPv4 address")?;
     let pool = crate::app::shared_tuner_pool(&pools, server)?;
-    let mut lease = tokio::select! {
+    let lease = tokio::select! {
         result = pool.try_tune(&params) => result
             .map_err(|error| format!("Could not acquire recording tuner: {error}"))?
             .ok_or("All FRITZ!Box tuners are busy; recording was not started")?,
         _ = &mut stop => return Err("Recording cancelled before tuner allocation".into()),
     };
     let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
-    let server_rtp_port = negotiated_rtp_port(transport)
-        .ok_or_else(|| format!("SAT>IP did not negotiate a server RTP port: {transport}"))?;
+    let Some(server_rtp_port) = negotiated_rtp_port(transport) else {
+        let error = format!("SAT>IP did not negotiate a server RTP port: {transport}");
+        let _ = lease.teardown().await;
+        return Err(error);
+    };
     let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
-    let directory = recordings_dir()?;
-    std::fs::create_dir_all(&directory).map_err(|error| format!("Cannot create recording directory {}: {error}", directory.display()))?;
+    let directory = match recordings_dir() {
+        Ok(directory) => directory,
+        Err(error) => { let _ = lease.teardown().await; return Err(error); }
+    };
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        let _ = lease.teardown().await;
+        return Err(format!("Cannot create recording directory {}: {error}", directory.display()));
+    }
     let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let stem = format!("{}-{timestamp}", safe_name(&title));
     let temporary = unique_path(&directory, &stem, "part");
     let final_path = temporary.with_extension("ts");
-    let mut file = tokio::fs::File::create(&temporary).await
-        .map_err(|error| format!("Cannot create {}: {error}", temporary.display()))?;
+    let mut file = match tokio::fs::File::create(&temporary).await {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = lease.teardown().await;
+            return Err(format!("Cannot create {}: {error}", temporary.display()));
+        }
+    };
     if let Ok(mut value) = status.lock() {
         *value = format!("Recording {} · acquiring transport", title);
     }
