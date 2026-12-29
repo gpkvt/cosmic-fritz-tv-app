@@ -1,3 +1,6 @@
+pub mod timeshift;
+pub use timeshift::{TimeshiftError, TimeshiftStore, TimeshiftWindow};
+
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
