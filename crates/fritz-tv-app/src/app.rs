@@ -6548,6 +6548,21 @@ async fn run_satip_stream(
                     continue;
                 }
                 received_packets += 1;
+                // Hand the datagram to GStreamer before doing any optional
+                // parsing, statistics, timeshift capture or EIT work.
+                if length > 0 {
+                    if let Err(error) = input.push_rtp(&buffer[..length]) {
+                        match stop.try_recv() {
+                            Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                                requested_stop = true;
+                                break Ok(());
+                            }
+                            Err(oneshot::error::TryRecvError::Empty) => {
+                                break Err(error.to_string());
+                            }
+                        }
+                    }
+                }
                 diagnostic_packets += 1;
                 diagnostic_bytes += length as u64;
                 window_packets += 1;
@@ -6644,17 +6659,6 @@ async fn run_satip_stream(
                         *activity = Some(Instant::now());
                     }
                     last_rtp_activity_publish = Some(Instant::now());
-                }
-                if let Err(error) = input.push_rtp(&buffer[..length]) {
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
-                        }
-                    }
                 }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
