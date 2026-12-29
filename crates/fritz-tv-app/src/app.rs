@@ -111,6 +111,9 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     NetworkBufferChanged(String),
+    TimeshiftDirectoryChanged(String),
+    TimeshiftCapacityChanged(String),
+    ApplyTimeshiftSettings,
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
     RecordingRetentionDaysChanged(String),
@@ -149,6 +152,8 @@ pub struct TvApp {
     favorite_right_press: Option<(Page, String, Instant)>,
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
+    timeshift_directory: String,
+    timeshift_capacity_gib: String,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -284,11 +289,10 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
-        // Keep a bounded on-disk window for SAT>IP timeshift. The cap is
-        // deliberately finite (2 GiB); storage location/capacity become
-        // user-configurable in the settings step.
-        let timeshift_store = app_data_dir().ok()
-            .and_then(|dir| TimeshiftStore::open(dir.join("timeshift"), 16 * 1024 * 1024, 128).ok());
+        // Keep a bounded on-disk window for SAT>IP timeshift.
+        let timeshift_directory = load_timeshift_directory();
+        let timeshift_capacity_gib = load_timeshift_capacity_gib();
+        let timeshift_store = open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok();
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
@@ -307,6 +311,8 @@ impl cosmic::Application for TvApp {
             favorite_right_press: None,
             player,
             timeshift_store,
+            timeshift_directory,
+            timeshift_capacity_gib,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -1240,6 +1246,33 @@ impl cosmic::Application for TvApp {
                             }
                         }
                     }
+                }
+            }
+            Message::TimeshiftDirectoryChanged(value) => {
+                self.timeshift_directory = value;
+            }
+            Message::TimeshiftCapacityChanged(value) => {
+                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
+                    self.timeshift_capacity_gib = value;
+                }
+            }
+            Message::ApplyTimeshiftSettings => {
+                let capacity = self.timeshift_capacity_gib.parse::<u32>();
+                match capacity {
+                    Ok(gib) if (1..=16).contains(&gib) => {
+                        match save_timeshift_directory(&self.timeshift_directory)
+                            .and_then(|_| save_timeshift_capacity_gib(gib))
+                            .and_then(|_| open_timeshift_store(&self.timeshift_directory, &self.timeshift_capacity_gib)) {
+                            Ok(store) => {
+                                self.timeshift_store = Some(store);
+                                self.status = format!("Timeshift storage set to {} with a {} GiB circular limit. It applies to the next channel tune.", self.timeshift_directory, gib);
+                            }
+                            Err(error) => {
+                                self.status = format!("Could not apply timeshift storage settings: {error}");
+                            }
+                        }
+                    }
+                    _ => self.status = "Timeshift capacity must be a whole number from 1 to 16 GiB.".into(),
                 }
             }
             Message::SetStatusBarVisible(visible) => {
@@ -3253,6 +3286,18 @@ impl TvApp {
                     .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::title3("Timeshift storage"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("/path/to/timeshift", &self.timeshift_directory)
+                    .on_input(Message::TimeshiftDirectoryChanged)
+                    .width(Length::Fill))
+                .push(widget::text_input("2", &self.timeshift_capacity_gib)
+                    .on_input(Message::TimeshiftCapacityChanged)
+                    .width(Length::Fixed(80.0)))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::button::text("Apply timeshift storage settings")
+                .on_press(Message::ApplyTimeshiftSettings))
+            .push(widget::text::caption("SAT>IP timeshift uses a bounded circular disk cache. Capacity is 1–16 GiB; old transport data is overwritten as the ring fills. Actual rewind duration depends on channel bitrate. Changes apply to the next tuned channel."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -4616,6 +4661,60 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("recording-retention-days"), days.to_string())
+        .map_err(|error| error.to_string())
+}
+
+fn load_timeshift_directory() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-directory")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| app_data_dir().map(|dir| dir.join("timeshift").to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+fn save_timeshift_directory(directory: &str) -> Result<(), String> {
+    let path = Path::new(directory.trim());
+    if !path.is_absolute() {
+        return Err("Timeshift directory must be an absolute path.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-directory"), path.to_string_lossy().as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+fn load_timeshift_capacity_gib() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-capacity-gib")).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|gib| (1..=16).contains(gib))
+        .unwrap_or(2)
+        .to_string()
+}
+
+fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
+    if !(1..=16).contains(&gib) {
+        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-capacity-gib"), gib.to_string())
+        .map_err(|error| error.to_string())
+}
+
+fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<TimeshiftStore, String> {
+    let path = Path::new(directory.trim());
+    if !path.is_absolute() {
+        return Err("Timeshift directory must be an absolute path.".into());
+    }
+    let gib = capacity_gib.trim().parse::<u32>()
+        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
+    if !(1..=16).contains(&gib) {
+        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    }
+    const SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+    let segment_count = (gib as usize) * 64;
+    TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
 }
 
