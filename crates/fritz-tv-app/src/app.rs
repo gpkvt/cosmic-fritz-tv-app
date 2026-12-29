@@ -342,6 +342,9 @@ impl cosmic::Application for TvApp {
                     .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
                     .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
                         .on_press(Message::TogglePlaybackPause))
+                    .push(if self.selected_channel.and_then(|index| self.tv_channels.get(index)).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
+                        widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press(Message::ToggleChannelQuality)
+                    } else { widget::button::text("Quality").on_press(Message::Noop) })
                     .spacing(6)
                     .into();
                 let info_toggle: Element<'_, Message> = widget::container(controls)
