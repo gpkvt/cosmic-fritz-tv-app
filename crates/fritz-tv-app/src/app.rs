@@ -2807,9 +2807,9 @@ async fn download_all_channel_logos() -> Result<(Vec<ChannelData>, Vec<ChannelDa
     }
     let store = Store::open(database).map_err(|error| error.to_string())?;
     let channels = store.load_channels().map_err(|error| error.to_string())?;
-    let total = channels.len();
     let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
     let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
+    let total = tv.len() + radio.len();
     let downloaded = tv.iter().chain(radio.iter()).filter(|channel| channel.3.is_some()).count();
     Ok((tv, radio, downloaded, total))
 }
