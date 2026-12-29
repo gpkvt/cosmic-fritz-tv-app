@@ -61,8 +61,11 @@ pub struct PlaybackStats {
     pub audio_queue_capacity_ns: u64,
     pub jitter_lost: u64,
     pub jitter_late: u64,
+    pub jitter_duplicates: u64,
+    pub jitter_avg_ns: u64,
     pub video_dropped: u64,
     pub video_rendered: u64,
+    pub video_average_fps: f64,
 }
 
 pub struct Player {
@@ -403,8 +406,11 @@ impl Player {
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
             jitter_lost: jitter_stats.get::<u64>("num-lost").unwrap_or(0),
             jitter_late: jitter_stats.get::<u64>("num-late").unwrap_or(0),
+            jitter_duplicates: jitter_stats.get::<u64>("num-duplicates").unwrap_or(0),
+            jitter_avg_ns: jitter_stats.get::<u64>("avg-jitter").unwrap_or(0),
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
+            video_average_fps: sink_stats.get::<f64>("average-rate").unwrap_or(0.0),
         })
     }
 
