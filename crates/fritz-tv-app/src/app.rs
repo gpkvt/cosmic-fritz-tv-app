@@ -2113,61 +2113,88 @@ impl cosmic::Application for TvApp {
                     self.last_recovery_attempt = Some(Instant::now());
                     return task;
                 }
+                // Drain diagnostics from every decoder. Previously only the
+                // primary player was polled, so failures on independent tuner
+                // tabs (including the tuner mirrored by PiP) were invisible.
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
-                            "{}  {}",
+                            "{}  Tuner 1: {}",
                             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                             entry
                         ));
                     }
-                    if let Some((title, artist)) = player.poll_metadata() {
-                        if let Some(artist) = artist {
-                            self.radio_now_playing.artist = Some(artist);
-                        }
-                        if let Some(title) = title {
-                            if self.radio_now_playing.artist.is_none() {
-                                if let Some((artist, track)) = title.split_once(" - ") {
-                                    self.radio_now_playing.artist = Some(artist.trim().to_owned());
-                                    self.radio_now_playing.title = Some(track.trim().to_owned());
+                    if self.active_tuner_tab == 0 {
+                        if let Some((title, artist)) = player.poll_metadata() {
+                            if let Some(artist) = artist {
+                                self.radio_now_playing.artist = Some(artist);
+                            }
+                            if let Some(title) = title {
+                                if self.radio_now_playing.artist.is_none() {
+                                    if let Some((artist, track)) = title.split_once(" - ") {
+                                        self.radio_now_playing.artist = Some(artist.trim().to_owned());
+                                        self.radio_now_playing.title = Some(track.trim().to_owned());
+                                    } else {
+                                        self.radio_now_playing.title = Some(title);
+                                    }
                                 } else {
                                     self.radio_now_playing.title = Some(title);
                                 }
-                            } else {
-                                self.radio_now_playing.title = Some(title);
+                            }
+                        }
+                        if let Some(error) = player.poll_error() {
+                            self.status = format!("Tuner 1 playback error: {error}");
+                            self.log_entries.push(format!(
+                                "{}  Tuner 1 GStreamer error: {error}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                            ));
+                        } else if let Some(frame) = player.latest_frame() {
+                            let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
+                            if is_new {
+                                let first_frame = self.video_frame.is_none();
+                                self.video_frame = Some(frame);
+                                self.last_video_frame_at = Some(Instant::now());
+                                if first_frame { self.status = "Live video received and decoded.".into(); }
+                            }
+                        }
+                        if let Some(frame) = player.latest_teletext_frame() {
+                            let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
+                            if is_new && self.pending_teletext_frame.is_none() {
+                                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                                let sequence = self.teletext_upload_generation;
+                                self.pending_teletext_frame = Some(frame.clone());
+                                frame_tasks.push(Task::perform(
+                                    async move {
+                                        tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                            .await.ok().flatten()
+                                    },
+                                    move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
+                                ));
                             }
                         }
                     }
-                    if let Some(error) = player.poll_error() {
-                        self.status = format!("Playback error: {error}");
-                    } else if let Some(frame) = player.latest_frame() {
-                        let is_new = self.video_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new {
-                            let first_frame = self.video_frame.is_none();
-                            // Keep decoded RGBA frames in CPU memory and let the
-                            // persistent WGPU texture receive them directly. This
-                            // avoids rebuilding an Iced image handle and allocating
-                            // a new GPU texture for every broadcast frame.
-                            self.video_frame = Some(frame);
-                            self.last_video_frame_at = Some(Instant::now());
-                            if first_frame { self.status = "Live video received and decoded.".into(); }
+                }
+                for (index, tab) in self.tuner_tabs.iter().enumerate() {
+                    let tuner_number = index + 2;
+                    for entry in tab.player.take_diagnostics() {
+                        self.log_entries.push(format!(
+                            "{}  Tuner {tuner_number}: {entry}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        ));
+                    }
+                    if let Some(error) = tab.player.poll_error() {
+                        self.log_entries.push(format!(
+                            "{}  Tuner {tuner_number} GStreamer error: {error}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        ));
+                        if self.active_tuner_tab == index + 1 {
+                            self.status = format!("Tuner {tuner_number} playback error: {error}");
                         }
                     }
-                    if let Some(frame) = player.latest_teletext_frame() {
-                        let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new && self.pending_teletext_frame.is_none() {
-                            self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
-                            let sequence = self.teletext_upload_generation;
-                            self.pending_teletext_frame = Some(frame.clone());
-                            frame_tasks.push(Task::perform(
-                                async move {
-                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
-                                        .await.ok().flatten()
-                                },
-                                move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
-                            ));
-                        }
-                    }
+                }
+                if self.log_entries.len() > 500 {
+                    let excess = self.log_entries.len() - 500;
+                    self.log_entries.drain(..excess);
                 }
                 if self.status != previous_status { self.record_status(); }
                 // Teletext still uses Iced image allocations; live TV video is
