@@ -2779,13 +2779,15 @@ impl cosmic::Application for TvApp {
                     };
                     let playback_snapshot = self.player.as_ref().and_then(Player::playback_stats)
                         .map(|stats| format!(
-                            " queues appsrc={}/{}MiB ({} buffers), prebuffer={}MiB, video={}ms, audio={}ms; RTP lost/late/dup={}/{}/{}; decoded frames={}",
+                            " queues appsrc={}/{}MiB ({} buffers), prebuffer={}MiB, video={}ms, audio={}ms; output video age={:?}ms, audio buffers={} ({} bytes, age={:?}ms); RTP lost/late/dup={}/{}/{}; decoded frames={}",
                             stats.input_buffer_bytes / (1024 * 1024),
                             stats.input_buffer_capacity_bytes / (1024 * 1024),
                             stats.input_buffer_buffers,
                             stats.prebuffer_queue_bytes / (1024 * 1024),
                             stats.video_queue_ns / 1_000_000,
                             stats.audio_queue_ns / 1_000_000,
+                            stats.video_last_buffer_age_ms,
+                            stats.audio_buffers, stats.audio_bytes, stats.audio_last_buffer_age_ms,
                             stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates,
                             stats.video_rendered,
                         ))
@@ -4983,9 +4985,19 @@ fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
     } else {
         "no decoded frame yet".to_owned()
     };
-    let frame_rate = stats.video_average_fps
-        .map(|fps| format!("{fps:.1} fps"))
-        .unwrap_or_else(|| "fps n/a".to_owned());
+    let frame_rate = match (stats.video_observed_fps, stats.video_average_fps) {
+        (Some(observed), Some(caps)) => format!("{observed:.1} fps observed / {caps:.1} caps"),
+        (Some(observed), None) => format!("{observed:.1} fps observed"),
+        (None, Some(caps)) => format!("caps {caps:.1} fps / measuring"),
+        (None, None) => "fps n/a".to_owned(),
+    };
+    let video_age = stats.video_last_buffer_age_ms
+        .map(|age| format!("video age {age}ms"))
+        .unwrap_or_else(|| "video not flowing".to_owned());
+    let audio_flow = match stats.audio_last_buffer_age_ms {
+        Some(age) => format!("audio {} buffers/{}KiB, age {age}ms", stats.audio_buffers, stats.audio_bytes / 1024),
+        None => "audio not flowing".to_owned(),
+    };
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
     let transport = if stats.jitter_latency_ms > 0 {
         format!(
@@ -4996,8 +5008,8 @@ fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
         String::new()
     };
     format!(
-        "{} decoded · {} · {} · {} dropped{}",
-        stats.video_rendered, resolution, frame_rate, stats.video_dropped, transport
+        "{} decoded · {} · {} · {} · {} · {} dropped{}",
+        stats.video_rendered, resolution, frame_rate, video_age, audio_flow, stats.video_dropped, transport
     )
 }
 
