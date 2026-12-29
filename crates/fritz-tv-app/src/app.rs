@@ -75,7 +75,6 @@ pub enum Message {
     ChannelLast,
     StopPlayback,
     TogglePip,
-    StartPipChannel(usize),
     SelectTunerTab(usize),
     TuneTunerTab(usize, usize),
     StartPipTunerTab(usize),
@@ -983,42 +982,6 @@ impl cosmic::Application for TvApp {
                     self.playback_active = tab.selected_channel.is_some();
                     self.last_video_frame_at = Some(Instant::now());
                 }
-            }
-            Message::StartPipChannel(index) => {
-                self.pip_tuner_tab = None;
-                let Some(mut channel) = self.tv_channels.get(index).cloned() else { self.status = "Choose a valid TV channel for PiP.".into(); return Task::none(); };
-                if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
-                else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
-                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
-                if let Some(player) = &mut self.pip_player { let _ = player.stop(); }
-                self.pip_channel = Some(index); self.pip_frame = None;
-                if let Some(player) = &mut self.pip_player {
-                    match Url::parse(&channel.url) {
-                        Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => match DvbCParams::from_satip_url(&url) {
-                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(200)) {
-                                Ok(input) => {
-                                    player.set_volume(self.volume); player.set_muted(true);
-                                    let host=url.host_str().unwrap_or_default().to_owned(); let port=url.port().unwrap_or(554);
-                                    let (tx,rx)=oneshot::channel(); self.pip_stop=Some(tx);
-                                    let pools=self.tuner_pools.clone(); let log=self.satip_log.clone(); let eit=self.eit_queue.clone(); let progress=self.pip_status.clone();
-                                    let bitrate=Arc::new(Mutex::new(None)); let quality=Arc::new(Mutex::new(None)); let activity=Arc::new(Mutex::new(None));
-                                    let names=self.tv_channels.iter().map(|entry|(normalize_epg_channel_name(&entry.name),entry.name.clone())).collect();
-                                    self.pip_task=Some(tokio::spawn(async move {
-                                        if let Err(error)=run_satip_stream(host,port,params,input,rx,names,eit,progress.clone(),bitrate,log,pools,quality,activity).await {
-                                            if let Ok(mut slot)=progress.lock(){*slot=Some(format!("PiP error: {error}"));}
-                                        }
-                                    }));
-                                    self.pip_mode=true; self.page=Page::Guide; self.status=format!("PiP tuned to {} on a separate tuner; audio muted.",channel.name);
-                                }
-                                Err(error)=>self.status=format!("Could not start PiP playback: {error}"),
-                            },
-                            Ok(None)=>{if let Err(error)=player.play_uri(&channel.url){self.status=format!("Could not play PiP channel: {error}");}else{player.set_muted(true);self.pip_mode=true;self.page=Page::Guide;self.status=format!("PiP tuned to {} (muted).",channel.name);}},
-                            Err(error)=>self.status=format!("Invalid PiP SAT>IP URL: {error}"),
-                        },
-                        Ok(_)=>{if let Err(error)=player.play_uri(&channel.url){self.status=format!("Could not play PiP channel: {error}");}else{player.set_muted(true);self.pip_mode=true;self.page=Page::Guide;self.status=format!("PiP tuned to {} (muted).",channel.name);}},
-                        Err(error)=>self.status=format!("Invalid PiP URL: {error}"),
-                    }
-                } else { self.status="GStreamer could not create the PiP player.".into(); }
             }
             Message::StopPip => {
                 if self.pip_tuner_tab.is_none() {
