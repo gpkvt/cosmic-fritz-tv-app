@@ -3827,18 +3827,32 @@ impl TvApp {
                     let progress = if is_current {
                         (now.saturating_sub(programme.start) as f64 / programme.duration_seconds().max(1) as f64).clamp(0.0, 1.0) as f32
                     } else { 0.0 };
-                    let mut card = widget::column::with_capacity(4)
-                        .push(widget::button::text(&programme.title)
-                            .on_press(Message::GuideSelectChannel(channel_index)))
-                        .push(widget::text::caption(format!("{start_label}–{end_label}")))
-                        .push(widget::row::with_capacity(3)
+                    let active_schedule = self.scheduled_recordings.iter().find(|job|
+                        job.programme_id == programme.id
+                            && matches!(job.status.as_str(), "pending" | "starting" | "recording")
+                    );
+                    let schedule_controls: Element<'_, Message> = if let Some(job) = active_schedule {
+                        let label = if job.status == "pending" {
+                            let remaining = job.starts_at.saturating_sub(job.pre_roll_seconds)
+                                .saturating_sub(now).max(0);
+                            format!("Scheduled · starts in {}:{:02}", remaining / 60, remaining % 60)
+                        } else { "Recording in progress".into() };
+                        widget::text::caption(label).into()
+                    } else {
+                        widget::row::with_capacity(3)
                             .push(widget::button::text("Remind")
                                 .on_press(Message::SetReminder(programme_index)))
                             .push(widget::button::text("Record −5m")
                                 .on_press(Message::ScheduleRecording(programme_index, 300)))
                             .push(widget::button::text("Record −10m")
                                 .on_press(Message::ScheduleRecording(programme_index, 600)))
-                            .spacing(4));
+                            .spacing(4).into()
+                    };
+                    let mut card = widget::column::with_capacity(4)
+                        .push(widget::button::text(&programme.title)
+                            .on_press(Message::GuideSelectChannel(channel_index)))
+                        .push(widget::text::caption(format!("{start_label}–{end_label}")))
+                        .push(schedule_controls);
                     if is_current {
                         card = card.push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
                     }
