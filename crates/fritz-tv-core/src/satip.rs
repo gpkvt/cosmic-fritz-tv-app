@@ -787,6 +787,7 @@ mod tests {
     #[test]
     fn allocates_distinct_rtp_pairs_for_four_tuners() {
         let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 4, 15000).unwrap();
+        assert_eq!(pool.capacity(), 4);
         let ports = pool.available_ports.lock().unwrap();
         assert_eq!(*ports, vec![15000, 15002, 15004, 15006]);
     }
