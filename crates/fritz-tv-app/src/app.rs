@@ -411,30 +411,89 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.selected_channel_page == Some(Page::Tv) {
-                let mut controls = widget::row::with_capacity(4)
-                    .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
-                        .on_press(Message::ToggleProgrammeInfo))
-                    .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
-                    .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
-                        .on_press(Message::TogglePlaybackPause));
-                if self.selected_channel.and_then(|index| self.tv_channels.get(index))
-                    .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some())
-                {
-                    controls = controls.push(
-                        widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
-                            .on_press(Message::ToggleChannelQuality)
-                    );
+            if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+                let now = chrono::Utc::now().timestamp();
+                let current_show = selected_channel.and_then(|channel| {
+                    self.programme_candidates(channel).into_iter()
+                        .filter_map(|index| self.programmes.get(index))
+                        .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                        .max_by_key(|programme| {
+                            let description = programme.description.as_deref().unwrap_or_default().trim();
+                            let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
+                            (description.len(), subtitle.len())
+                        })
+                });
+                let duration_label = |seconds: i64| {
+                    let seconds = seconds.max(0);
+                    let hours = seconds / 3600;
+                    let minutes = (seconds % 3600) / 60;
+                    let secs = seconds % 60;
+                    if hours > 0 { format!("{hours}:{minutes:02}:{secs:02}") }
+                    else { format!("{minutes}:{secs:02}") }
+                };
+                let mut programme_bar = widget::column::with_capacity(2).spacing(4);
+                if let Some(programme) = current_show {
+                    let duration = programme.duration_seconds().max(1);
+                    let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
+                    let remaining = programme.end.saturating_sub(now).max(0);
+                    let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
+                    programme_bar = programme_bar
+                        .push(widget::row::with_capacity(2)
+                            .push(widget::text::body(&programme.title))
+                            .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                            .push(widget::text::caption(format!(
+                                "{} elapsed · {} remaining",
+                                duration_label(elapsed), duration_label(remaining)
+                            )))
+                            .align_y(Alignment::Center))
+                        .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
+                } else {
+                    programme_bar = programme_bar
+                        .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
+                        .push(widget::text::caption("Programme timing unavailable — no current EPG entry"));
                 }
-                let controls: Element<'_, Message> = controls.spacing(6).into();
-                let info_toggle: Element<'_, Message> = widget::container(controls)
+                let left = widget::row::with_capacity(6)
+                    .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
+                        .on_press(Message::TogglePlaybackPause))
+                    .push(widget::text::caption("●  Record unavailable"))
+                    .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                    .push(widget::button::text("−").on_press(Message::VolumeDown))
+                    .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                    .push(widget::button::text("+").on_press(Message::VolumeUp))
+                    .spacing(8);
+                let has_quality = selected_channel
+                    .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
+                let mut right = widget::row::with_capacity(3)
+                    .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
+                        .on_press(Message::ToggleProgrammeInfo));
+                if has_quality {
+                    right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                        .on_press(Message::ToggleChannelQuality));
+                }
+                right = right.push(widget::button::text("Exit fullscreen")
+                    .on_press(Message::ExitFullscreen)).spacing(8);
+                let controls = widget::row::with_capacity(3)
+                    .push(left)
+                    .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                    .push(right)
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                let playbar = widget::column::with_capacity(2)
+                    .push(programme_bar)
+                    .push(controls)
+                    .padding([10, 14])
+                    .spacing(8);
+                let overlay: Element<'_, Message> = widget::container(playbar)
+                    .width(Length::Fill)
+                    .into();
+                let overlay: Element<'_, Message> = widget::container(overlay)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .align_x(Alignment::End)
-                    .align_y(Alignment::Start)
-                    .padding(16)
+                    .align_y(Alignment::End)
+                    .padding(24)
                     .into();
-                fullscreen = fullscreen.push(info_toggle);
+                fullscreen = fullscreen.push(overlay);
             }
             if self.programme_info_visible
                 && self.video_frame.is_some()
