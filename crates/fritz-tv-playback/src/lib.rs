@@ -5,8 +5,9 @@ pub use timeshift::{TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWi
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
+use std::time::Instant;
 use gstreamer as gst;
 use gst::prelude::*;
 use gstreamer_app as gst_app;
@@ -115,8 +116,16 @@ pub struct PlaybackStats {
     pub video_rendered: u64,
     pub video_width: u32,
     pub video_height: u32,
-    /// Negotiated output frame rate from the decoded video caps.
+    /// Negotiated output frame rate from the decoded video caps (not measured delivery FPS).
     pub video_average_fps: Option<f64>,
+    /// Age of the most recently delivered decoded video frame.
+    pub video_last_buffer_age_ms: Option<u64>,
+    /// Cumulative audio buffers observed at the audio sink input.
+    pub audio_buffers: u64,
+    /// Cumulative audio bytes observed at the audio sink input.
+    pub audio_bytes: u64,
+    /// Age of the most recent audio buffer entering the audio sink.
+    pub audio_last_buffer_age_ms: Option<u64>,
 }
 
 pub struct Player {
@@ -134,6 +143,10 @@ pub struct Player {
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     video_frame_sequence: Arc<AtomicU64>,
+    video_last_sample_ns: Arc<AtomicU64>,
+    audio_buffer_count: Arc<AtomicU64>,
+    audio_byte_count: Arc<AtomicU64>,
+    audio_last_buffer_ns: Arc<AtomicU64>,
     diagnostics: Arc<Mutex<Vec<String>>>,
 }
 
@@ -207,9 +220,13 @@ impl Player {
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
         let video_frame_sequence = Arc::new(AtomicU64::new(0));
+        let video_last_sample_ns = Arc::new(AtomicU64::new(0));
+        let audio_buffer_count = Arc::new(AtomicU64::new(0));
+        let audio_byte_count = Arc::new(AtomicU64::new(0));
+        let audio_last_buffer_ns = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         prefer_hardware_video_decoders(&diagnostics);
-        let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone());
+        let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
         let audio_sink = make_audio_sink("audio_output")?;
@@ -231,6 +248,10 @@ impl Player {
             latest_frame,
             latest_teletext_frame,
             video_frame_sequence,
+            video_last_sample_ns,
+            audio_buffer_count,
+            audio_byte_count,
+            audio_last_buffer_ns,
             diagnostics,
         })
     }
@@ -643,8 +664,24 @@ impl Player {
         });
 
         teletext_decoder.link(&teletext_sink_element)?;
-        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone());
-        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)));
+        let audio_sink_pad = audio_sink.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("audio sink has no input pad".into()))?;
+        let audio_buffer_count = self.audio_buffer_count.clone();
+        let audio_byte_count = self.audio_byte_count.clone();
+        let audio_last_buffer_ns = self.audio_last_buffer_ns.clone();
+        audio_sink_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
+            if let Some(buffer) = info.buffer() {
+                audio_buffer_count.fetch_add(1, Ordering::Relaxed);
+                audio_byte_count.fetch_add(buffer.size() as u64, Ordering::Relaxed);
+                audio_last_buffer_ns.store(monotonic_ns(), Ordering::Relaxed);
+            }
+            gst::PadProbeReturn::Ok
+        });
+        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone());
+        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        // Observe audio at the sink boundary: pad linking alone does not prove
+        // that decoded audio is being delivered. The probe only updates atomics
+        // and never parses, copies, logs or waits on the media data.
         pipeline.set_state(gst::State::Playing)?;
         let appsrc = appsrc.downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
@@ -773,6 +810,10 @@ impl Player {
             (frame.fps_n > 0 && frame.fps_d > 0)
                 .then_some(frame.fps_n as f64 / frame.fps_d as f64)
         });
+        let now_ns = monotonic_ns();
+        let video_last_ns = self.video_last_sample_ns.load(Ordering::Relaxed);
+        let audio_last_ns = self.audio_last_buffer_ns.load(Ordering::Relaxed);
+        let age_ms = |last_ns: u64| (last_ns > 0).then(|| now_ns.saturating_sub(last_ns) / 1_000_000);
         Some(PlaybackStats {
             jitter_latency_ms,
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
@@ -796,6 +837,10 @@ impl Player {
             video_width,
             video_height,
             video_average_fps,
+            video_last_buffer_age_ms: age_ms(video_last_ns),
+            audio_buffers: self.audio_buffer_count.load(Ordering::Relaxed),
+            audio_bytes: self.audio_byte_count.load(Ordering::Relaxed),
+            audio_last_buffer_age_ms: age_ms(audio_last_ns),
         })
     }
 
@@ -859,13 +904,19 @@ impl Drop for Player {
 }
 
 
+fn monotonic_ns() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
+}
+
 fn make_video_sink(
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     sequence: Arc<AtomicU64>,
+    last_sample_ns: Arc<AtomicU64>,
 ) -> gst_app::AppSink {
     let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
     let appsink = gst_app::AppSink::builder().caps(&caps).build();
-    configure_video_sink(&appsink, latest_frame, sequence);
+    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns);
     appsink
 }
 
@@ -873,9 +924,11 @@ fn configure_video_sink(
     appsink: &gst_app::AppSink,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     sequence: Arc<AtomicU64>,
+    last_sample_ns: Arc<AtomicU64>,
 ) {
     let frame_target = latest_frame;
     let frame_sequence = sequence;
+    let last_frame_ns = last_sample_ns;
     appsink.set_max_buffers(1);
     appsink.set_drop(true);
     appsink.set_callbacks(
@@ -912,6 +965,7 @@ fn configure_video_sink(
                     pixels
                 };
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
+                last_frame_ns.store(monotonic_ns(), Ordering::Relaxed);
                 let pixel_aspect = info.par();
                 if let Ok(mut latest) = frame_target.lock() {
                     *latest = Some(VideoFrame {
