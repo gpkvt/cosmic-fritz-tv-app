@@ -6313,6 +6313,7 @@ async fn run_satip_stream(
     // exactly like a dead SAT>IP stream even while UDP datagrams are arriving.
     let mut unexpected_rtp_sources = HashMap::<SocketAddr, (u64, u64, Option<u16>, Option<u32>)>::new();
     let mut diagnostic_packets = 0u64;
+    let mut diagnostic_valid_rtp = 0u64;
     let mut diagnostic_bytes = 0u64;
     let mut last_rtp_sequence: Option<u16> = None;
     let mut rtp_sequence_gaps = 0u64;
@@ -6418,13 +6419,14 @@ async fn run_satip_stream(
                 let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
                 if let Ok(mut entries) = satip_log.lock() {
                     entries.push(format!(
-                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets} (last {}s ago); tuner quality={tuner_quality:?}; unexpected sources=[{}]",
+                        "SAT>IP transport diagnostic: expected-source UDP={diagnostic_packets} datagrams/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); valid RTP={diagnostic_valid_rtp}; last valid RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets} (last {}s ago); tuner quality={tuner_quality:?}; unexpected sources=[{}]",
                         last_rtp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
                         last_rtcp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
                         if unexpected.is_empty() { "none".into() } else { unexpected }
                     ));
                 }
                 diagnostic_packets = 0;
+                diagnostic_valid_rtp = 0;
                 diagnostic_bytes = 0;
             }
             _ = keepalive.tick() => {
@@ -6554,6 +6556,7 @@ async fn run_satip_stream(
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
                         valid_rtp_packets += 1;
+                        diagnostic_valid_rtp += 1;
                         if let Some(previous) = last_rtp_sequence {
                             let delta = packet.sequence_number.wrapping_sub(previous);
                             if delta > 1 && delta < 0x8000 {
