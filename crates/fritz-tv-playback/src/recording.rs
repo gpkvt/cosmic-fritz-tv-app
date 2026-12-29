@@ -203,13 +203,26 @@ pub fn spawn_recording_reader(
                     continue;
                 }
 
-                let next = cursor.lock().ok()
-                    .and_then(|mut slot| slot.as_mut().map(|reader| reader.read_next(64 * 1024)));
+                let next = cursor.lock().ok().and_then(|mut slot| {
+                    let reader = slot.as_mut()?;
+                    match reader.read_next(64 * 1024) {
+                        Ok(Some(bytes)) => {
+                            // Keep the cursor lock through push so a seek can
+                            // pause, flush the pipeline, and reposition without
+                            // an already-read pre-seek chunk arriving afterward.
+                            input.push_ts(&bytes).map(|_| Some(bytes))
+                                .map_err(|error| error)
+                        }
+                        Ok(None) => Ok(None),
+                        Err(error) => Err(super::PlaybackError::Stream(format!(
+                            "Could not read recording: {error}"
+                        ))),
+                    }
+                });
                 match next {
                     Some(Ok(Some(bytes))) => {
                         let started = Instant::now();
                         let byte_count = bytes.len();
-                        input.push_ts(&bytes)?;
                         let target_queue_bytes = (bitrate / 8).clamp(256 * 1024, 2 * 1024 * 1024);
                         let queued = input.queued_bytes();
                         let feed_rate = if queued < target_queue_bytes / 4 {
@@ -230,11 +243,7 @@ pub fn spawn_recording_reader(
                         input.end_of_stream()?;
                         break;
                     }
-                    Some(Err(error)) => {
-                        return Err(super::PlaybackError::Stream(format!(
-                            "Could not read recording: {error}"
-                        )));
-                    }
+                    Some(Err(error)) => return Err(error),
                     None => {
                         return Err(super::PlaybackError::Stream(
                             "Recording playback cursor is unavailable".into()
