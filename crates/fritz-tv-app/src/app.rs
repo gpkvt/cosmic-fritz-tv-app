@@ -1092,6 +1092,14 @@ impl cosmic::Application for TvApp {
             }
             Message::SetLogTabVisible(visible) => {
                 self.log_tab_visible = visible;
+                self.page_tab_model = build_page_tab_model(visible);
+                if !visible && self.page == Page::Log {
+                    self.page = Page::Settings;
+                }
+                if let Some(entity) = self.page_tab_model.iter()
+                    .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&self.page)) {
+                    self.page_tab_model.activate(entity);
+                }
                 if let Err(error) = save_log_tab_visible(visible) {
                     self.status = format!("Could not save Log-tab preference: {error}");
                 }
