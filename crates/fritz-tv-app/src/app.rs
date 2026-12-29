@@ -744,6 +744,11 @@ impl cosmic::Application for TvApp {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
                 .map(|_| Message::ChannelLogoProgressTick));
         }
+        // Time long right-clicks even when no stream is playing.
+        if self.favorite_right_press.is_some() {
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(50))
+                .map(|_| Message::FrameTick));
+        }
         if self.playback_active || self.recording_active {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
@@ -1731,6 +1736,26 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
+                if let Some((page, index, started)) = self.favorite_right_press {
+                    if started.elapsed() >= Duration::from_millis(550) {
+                        self.favorite_right_press = None;
+                        let url = if page == Page::Radio {
+                            self.radio_channels.get(index)
+                        } else {
+                            self.tv_channels.get(index)
+                        }.map(|channel| channel.url.clone());
+                        if let Some(url) = url {
+                            if !self.favorite_urls.insert(url.clone()) {
+                                self.favorite_urls.remove(&url);
+                            }
+                            self.status = match save_favorite_urls(&self.favorite_urls) {
+                                Ok(()) if self.favorite_urls.contains(&url) => "Channel added to favourites.".into(),
+                                Ok(()) => "Channel removed from favourites.".into(),
+                                Err(error) => format!("Could not save favourites: {error}"),
+                            };
+                        }
+                    }
+                }
                 if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
                     self.recording_task.take();
                     self.recording_stop = None;
