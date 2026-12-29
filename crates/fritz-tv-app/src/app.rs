@@ -1012,8 +1012,18 @@ impl cosmic::Application for TvApp {
                 Ok((tv, radio, downloaded, total)) => {
                     let tv_by_url: HashMap<String, Option<String>> = tv.into_iter().map(|entry| (entry.2, entry.3)).collect();
                     let radio_by_url: HashMap<String, Option<String>> = radio.into_iter().map(|entry| (entry.2, entry.3)).collect();
-                    for channel in &mut self.tv_channels { if let Some(logo) = tv_by_url.get(&channel.url) { channel.logo = logo.clone(); } }
-                    for channel in &mut self.radio_channels { if let Some(logo) = radio_by_url.get(&channel.url) { channel.logo = logo.clone(); } }
+                    // Background resolution must never replace artwork already
+                    // displayed from the local cache, nor clear it on a miss.
+                    for channel in &mut self.tv_channels {
+                        if channel.logo.is_none() {
+                            if let Some(Some(logo)) = tv_by_url.get(&channel.url) { channel.logo = Some(logo.clone()); }
+                        }
+                    }
+                    for channel in &mut self.radio_channels {
+                        if channel.logo.is_none() {
+                            if let Some(Some(logo)) = radio_by_url.get(&channel.url) { channel.logo = Some(logo.clone()); }
+                        }
+                    }
                     if total > 0 { self.status = format!("Loaded cached channel list; resolved logos for {downloaded} of {total} channels."); }
                 }
                 Err(error) => self.status = format!("Loaded cached channel list; background logo refresh failed: {error}"),
@@ -3274,11 +3284,9 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         };
         let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
         if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
-        if avm_generated {
-            if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-                if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-            }
-        }
+        // Do not guess FRITZ!Box channel artwork from a third-party
+        // country-agnostic name catalogue. A collision (e.g. "One") can
+        // silently replace a correct broadcaster logo with another channel.
         None
     })).await;
     let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
@@ -3375,11 +3383,8 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
                 }
                 let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
                 if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
-                if avm_generated {
-                    if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-                        if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-                    }
-                }
+                // FRITZ!Box channel names are not globally unique; never
+                // substitute third-party artwork when AVM has no matching asset.
                 None
             }
         })).await;
