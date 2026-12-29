@@ -412,7 +412,12 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(info_toggle);
             }
-            if self.programme_info_visible {
+            if self.programme_info_visible
+                && self.video_frame.is_some()
+                && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+            {
+                // Hide programme overlays while buffering/reconnecting, but keep
+                // the selected channel's EPG information in the header.
                 // Keep the information panel at its natural content height.
                 let overlay: Element<'_, Message> = widget::container(
                     self.programme_info_overlay()
@@ -949,7 +954,11 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::EpgTick => {
-                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                if self.playback_active
+                    && self.selected_channel_page == Some(Page::Tv)
+                    && self.video_frame.is_some()
+                    && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+                {
                     if let Some(channel) = self.selected_channel.and_then(|index| self.tv_channels.get(index)) {
                         let now = chrono::Utc::now().timestamp();
                         let current_id = self.programme_candidates(channel).iter()
@@ -2183,7 +2192,11 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(info_toggle);
         }
-        if self.programme_info_visible && self.selected_channel_page == Some(Page::Tv) {
+        if self.programme_info_visible
+            && self.selected_channel_page == Some(Page::Tv)
+            && self.video_frame.is_some()
+            && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+        {
             let overlay: Element<'_, Message> = widget::container(
                 self.programme_info_overlay()
             )
