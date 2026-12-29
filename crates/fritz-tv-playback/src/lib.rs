@@ -253,6 +253,10 @@ impl Player {
         video_queue.set_property("max-size-time", 2_000_000_000u64);
         video_queue.set_property("max-size-bytes", 0u32);
         video_queue.set_property("max-size-buffers", 0u32);
+        // Live TV must not let a stalled codec back-pressure tsdemux. Keep
+        // the newest encoded data and discard stale queued data if decoding
+        // falls behind; the watchdog restarts a decoder that stops producing.
+        video_queue.set_property_from_str("leaky", "downstream");
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
@@ -279,6 +283,10 @@ impl Player {
         audio_queue.set_property("max-size-time", 2_000_000_000u64);
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
+        // A blocked/unsupported audio decoder or sink must never stop the
+        // shared MPEG-TS demuxer from feeding video. Audio is live, so discard
+        // the oldest queued audio instead of stalling the transport stream.
+        audio_queue.set_property_from_str("leaky", "downstream");
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
@@ -575,18 +583,17 @@ impl Player {
         let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
-            &[gst::MessageType::Error],
+            &[gst::MessageType::Error, gst::MessageType::Warning],
         )?;
-        match message.view() {
-            gst::MessageView::Error(error) => {
-                let message = error.error().to_string();
-                match error.debug() {
-                    Some(debug) if !debug.is_empty() => Some(format!("{message} ({debug})")),
-                    _ => Some(message),
-                }
-            },
-            _ => None,
-        }
+        let (kind, error, debug) = match message.view() {
+            gst::MessageView::Error(error) => ("error", error.error().to_string(), error.debug()),
+            gst::MessageView::Warning(warning) => ("warning", warning.error().to_string(), warning.debug()),
+            _ => return None,
+        };
+        Some(match debug {
+            Some(debug) if !debug.is_empty() => format!("GStreamer {kind}: {error} ({debug})"),
+            _ => format!("GStreamer {kind}: {error}"),
+        })
     }
 }
 
