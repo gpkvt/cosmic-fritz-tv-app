@@ -3718,13 +3718,18 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
 }
 
 fn format_playback_buffer(stats: &PlaybackStats) -> String {
+    const PREBUFFER_CAPACITY_NS: u64 = 60_000_000_000;
+    let prebuffer_ns = stats.prebuffer_queue_ns.min(PREBUFFER_CAPACITY_NS);
+    let prebuffer_percent = (prebuffer_ns.saturating_mul(100) / PREBUFFER_CAPACITY_NS).min(100);
+    let filled = ((prebuffer_percent * 12) / 100) as usize;
+    let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(12 - filled));
+    let prebuffer_seconds = prebuffer_ns as f64 / 1_000_000_000.0;
+
     let input_percent = if stats.input_buffer_capacity_bytes > 0 {
         (stats.input_buffer_bytes.saturating_mul(100) / stats.input_buffer_capacity_bytes).min(100)
     } else { 0 };
     let input_kb = stats.input_buffer_bytes / 1024;
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
-    let input_buffers = stats.input_buffer_buffers;
-    let input_capacity_buffers = stats.input_buffer_capacity_buffers;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
     let video_percent = if stats.video_queue_capacity_ns > 0 {
@@ -3736,7 +3741,8 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Prebuffer {}/60000 ms · RTP jitter {} ms · Input {input_percent}% {input_kb}/{input_capacity_kb} KiB · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms", stats.prebuffer_queue_ns / 1_000_000, stats.jitter_latency_ms
+        "Prebuffer {meter} {prebuffer_seconds:04.1}/60s ({prebuffer_percent}%) · RTP {}ms · Input {input_percent}% {input_kb}/{input_capacity_kb}KiB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms",
+        stats.jitter_latency_ms
     )
 }
 
@@ -3779,13 +3785,14 @@ fn status_row(
             "Stopped" => "STOP",
             _ => "LIVE",
         };
-        let mut row = widget::row::with_capacity(4);
+        let compact_buffer = truncate_status(buffer_detail, width_chars.saturating_sub(38).max(10));
+        let mut row = widget::row::with_capacity(5);
         if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
             row = row.push(widget::text::caption(SPINNER[frame % SPINNER.len()]));
         }
         return row
-            .push(widget::text::caption(compact_status).width(Length::Fill))
             .push(widget::text::caption(compact_state))
+            .push(widget::text::caption(compact_buffer).width(Length::Fill))
             .push(widget::text::caption(bitrate.to_owned()))
             .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
             .spacing(3)
