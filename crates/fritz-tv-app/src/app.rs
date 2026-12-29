@@ -2775,7 +2775,7 @@ impl TvApp {
                 .push(preview)
                 .spacing(20)
                 .height(Length::Fill))
-            .spacing(8)
+            .spacing(0)
             .height(Length::Fill)
             .into()
     }
