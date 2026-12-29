@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{mpsc::{sync_channel, SyncSender, TrySendError}, Arc, Mutex, RwLock},
+    sync::{mpsc::{sync_channel, SyncSender, TrySendError}, Arc, Mutex},
 };
 use thiserror::Error;
 
@@ -54,7 +54,7 @@ struct State {
     current_slot: usize,
     current_length: u64,
     next_offset: u64,
-    slot_locks: Vec<Arc<RwLock<()>>>,
+    random_access_offsets: VecDeque<u64>,
 }
 
 /// A cloneable handle to a bounded, segmented timeshift ring.
@@ -92,13 +92,13 @@ impl TimeshiftStore {
             current_slot: 0,
             current_length: 0,
             next_offset: 0,
-            slot_locks: (0..max_segments).map(|_| Arc::new(RwLock::new(()))).collect(),
+            random_access_offsets: VecDeque::new(),
         };
         Ok(Self { state: Arc::new(Mutex::new(state)) })
     }
 
     /// Append transport bytes. Callers should pass complete 188-byte TS packets.
-    /// This operation serializes only disk writes and never waits for playback.
+    /// Disk writes happen on the dedicated writer thread, never on the RTP task.
     pub fn append(&self, mut bytes: &[u8]) -> Result<u64, TimeshiftError> {
         if bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
@@ -108,7 +108,9 @@ impl TimeshiftStore {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
-            if state.current.is_none() || state.current_length == state.segment_bytes {
+            let needs_new_segment = state.current.is_none()
+                || state.current_length == state.segment_bytes;
+            if needs_new_segment {
                 let slot = if state.current.is_none() {
                     state.current_slot
                 } else {
@@ -131,16 +133,30 @@ impl TimeshiftStore {
 
             let remaining = state.segment_bytes - state.current_length;
             let take = (bytes.len() as u64).min(remaining) as usize;
-            // segment_bytes and every append are TS aligned, so rollover cannot
-            // split a 188-byte transport packet.
+            let base_offset = state.next_offset;
+            for (index, packet) in bytes[..take].chunks_exact(TS_PACKET_SIZE as usize).enumerate() {
+                if has_random_access_indicator(packet) {
+                    state.random_access_offsets.push_back(
+                        base_offset + index as u64 * TS_PACKET_SIZE,
+                    );
+                }
+            }
+
+            let write_offset = state.current_length;
             let file = state.current.as_mut().expect("segment opened above");
-            file.seek(SeekFrom::Start(state.current_length))?;
+            file.seek(SeekFrom::Start(write_offset))?;
             file.write_all(&bytes[..take])?;
             file.flush()?;
             state.current_length += take as u64;
             state.next_offset += take as u64;
             if let Some(segment) = state.segments.back_mut() {
                 segment.length = state.current_length;
+            }
+            let oldest = state.segments.front()
+                .map(|segment| segment.start)
+                .unwrap_or(state.next_offset);
+            while state.random_access_offsets.front().is_some_and(|offset| *offset < oldest) {
+                state.random_access_offsets.pop_front();
             }
             bytes = &bytes[take..];
         }
@@ -159,53 +175,47 @@ impl TimeshiftStore {
         })
     }
 
-    /// Read bytes at an absolute stream offset. Metadata is snapshotted under
-    /// the state mutex, then file I/O happens without holding that mutex.
-    /// Per-slot read locks prevent a ring rollover from truncating a segment
-    /// while a playback read is in progress, without serializing unrelated
-    /// appends and reads across the whole ring.
+    /// Read bytes at an absolute stream offset. The state lock protects the
+    /// segment map and file slot from being overwritten during this small read.
+    /// Network reception remains non-blocking because only the disk-writer worker
+    /// and playback reader contend for this lock.
     pub fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, TimeshiftError> {
         if output.len() as u64 % TS_PACKET_SIZE != 0 || offset % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "read offset and length must be aligned to 188-byte TS packets",
             ));
         }
-        let (directory, ranges, available) = {
-            let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-            let oldest = state.segments.front().map(|s| s.start).unwrap_or(state.next_offset);
-            if offset < oldest || offset > state.next_offset {
-                return Err(TimeshiftError::OutsideWindow);
-            }
-            let available = (state.next_offset - offset).min(output.len() as u64) as usize;
-            let mut ranges = Vec::new();
-            let mut copied = 0usize;
-            while copied < available {
-                let absolute = offset + copied as u64;
-                let segment = state.segments.iter()
-                    .find(|s| absolute >= s.start && absolute < s.start + s.length)
-                    .ok_or(TimeshiftError::OutsideWindow)?;
-                let within = absolute - segment.start;
-                let take = ((segment.length - within) as usize).min(available - copied);
-                ranges.push((
-                    segment.slot,
-                    within,
-                    take,
-                    state.slot_locks[segment.slot].clone(),
-                ));
-                copied += take;
-            }
-            (state.directory.clone(), ranges, available)
-        };
-
+        let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        let oldest = state.segments.front().map(|s| s.start).unwrap_or(state.next_offset);
+        if offset < oldest || offset > state.next_offset {
+            return Err(TimeshiftError::OutsideWindow);
+        }
+        let available = (state.next_offset - offset).min(output.len() as u64) as usize;
         let mut copied = 0usize;
-        for (slot, within, take, slot_lock) in ranges {
-            let _slot_guard = slot_lock.read().map_err(|_| TimeshiftError::Poisoned)?;
-            let mut file = File::open(segment_path(&directory, slot))?;
+        while copied < available {
+            let absolute = offset + copied as u64;
+            let segment = state.segments.iter()
+                .find(|s| absolute >= s.start && absolute < s.start + s.length)
+                .ok_or(TimeshiftError::OutsideWindow)?;
+            let within = absolute - segment.start;
+            let take = ((segment.length - within) as usize).min(available - copied);
+            let mut file = File::open(segment_path(&state.directory, segment.slot))?;
             file.seek(SeekFrom::Start(within))?;
             file.read_exact(&mut output[copied..copied + take])?;
             copied += take;
         }
         Ok(available)
+    }
+
+    /// Return the most recent transport random-access hint at or before offset.
+    /// Not all broadcasters set this adaptation-field flag; callers must retain
+    /// their packet-aligned fallback when no hint is available.
+    pub fn nearest_random_access(&self, offset: u64) -> Result<Option<u64>, TimeshiftError> {
+        let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        Ok(state.random_access_offsets.iter()
+            .copied()
+            .take_while(|candidate| *candidate <= offset)
+            .last())
     }
 
     pub fn clear(&self) -> Result<(), TimeshiftError> {
@@ -215,12 +225,27 @@ impl TimeshiftStore {
         state.current_slot = 0;
         state.next_offset = 0;
         state.segments.clear();
+        state.random_access_offsets.clear();
         for slot in 0..state.max_segments {
             let path = segment_path(&state.directory, slot);
             if path.exists() { fs::remove_file(path)?; }
         }
         Ok(())
     }
+}
+
+fn has_random_access_indicator(packet: &[u8]) -> bool {
+    if packet.len() != TS_PACKET_SIZE as usize || packet[0] != 0x47 {
+        return false;
+    }
+    let adaptation_control = (packet[3] >> 4) & 0x03;
+    if adaptation_control != 2 && adaptation_control != 3 {
+        return false;
+    }
+    let adaptation_length = packet[4] as usize;
+    adaptation_length >= 1
+        && 5 + adaptation_length <= packet.len()
+        && packet[5] & 0x40 != 0
 }
 
 fn segment_path(directory: &Path, slot: usize) -> PathBuf {
@@ -261,7 +286,9 @@ impl TimeshiftCursor {
     pub fn seek_to(&mut self, requested: u64) -> Result<u64, TimeshiftError> {
         let window = self.store.window()?;
         let aligned = requested - (requested % TS_PACKET_SIZE);
-        self.offset = aligned.clamp(window.oldest_offset, window.live_offset);
+        let random_access = self.store.nearest_random_access(aligned)?;
+        let target = random_access.unwrap_or(aligned);
+        self.offset = target.clamp(window.oldest_offset, window.live_offset);
         Ok(self.offset)
     }
 
@@ -444,6 +471,27 @@ mod tests {
         assert_eq!(store.read_at(window.oldest_offset, &mut output).unwrap(), output.len());
         assert_eq!(output, vec![7; 188 * 2]);
         assert!(matches!(store.read_at(0, &mut output), Err(TimeshiftError::OutsideWindow)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cursor_prefers_previous_transport_random_access_hint() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
+        let mut packets = vec![vec![0x47; 188]; 6];
+        for packet in &mut packets {
+            packet[0] = 0x47;
+            packet[3] = 0x10;
+        }
+        for index in [1usize, 4usize] {
+            packets[index][3] = 0x20;
+            packets[index][4] = 1;
+            packets[index][5] = 0x40;
+        }
+        let bytes: Vec<u8> = packets.into_iter().flatten().collect();
+        store.append(&bytes).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+        assert_eq!(cursor.seek_to(5 * 188).unwrap(), 4 * 188);
         let _ = fs::remove_dir_all(dir);
     }
 
