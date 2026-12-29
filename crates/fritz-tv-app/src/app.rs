@@ -836,7 +836,7 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &mut self.pip_player {
                     match Url::parse(&channel.url) {
                         Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => match DvbCParams::from_satip_url(&url) {
-                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (1_000..=15_000).contains(ms)).unwrap_or(10_000)) {
+                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(200)) {
                                 Ok(input) => {
                                     player.set_volume(self.volume); player.set_muted(true);
                                     let host=url.host_str().unwrap_or_default().to_owned(); let port=url.port().unwrap_or(554);
@@ -1565,7 +1565,7 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (1_000..=15_000).contains(ms)).unwrap_or(10_000)) {
+                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(200)) {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
