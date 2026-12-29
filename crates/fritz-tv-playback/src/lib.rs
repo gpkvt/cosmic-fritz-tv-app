@@ -116,8 +116,10 @@ pub struct PlaybackStats {
     pub video_rendered: u64,
     pub video_width: u32,
     pub video_height: u32,
-    /// Negotiated output frame rate from the decoded video caps (not measured delivery FPS).
+    /// Negotiated output frame rate from the decoded video caps.
     pub video_average_fps: Option<f64>,
+    /// Smoothed observed rate of decoded frames delivered to the application.
+    pub video_observed_fps: Option<f64>,
     /// Age of the most recently delivered decoded video frame.
     pub video_last_buffer_age_ms: Option<u64>,
     /// Cumulative audio buffers observed at the audio sink input.
@@ -126,6 +128,12 @@ pub struct PlaybackStats {
     pub audio_bytes: u64,
     /// Age of the most recent audio buffer entering the audio sink.
     pub audio_last_buffer_age_ms: Option<u64>,
+}
+
+struct VideoRateState {
+    last_sample_at: Instant,
+    last_frame_count: u64,
+    smoothed_fps: f64,
 }
 
 pub struct Player {
@@ -147,6 +155,7 @@ pub struct Player {
     audio_buffer_count: Arc<AtomicU64>,
     audio_byte_count: Arc<AtomicU64>,
     audio_last_buffer_ns: Arc<AtomicU64>,
+    video_rate_state: Mutex<VideoRateState>,
     diagnostics: Arc<Mutex<Vec<String>>>,
 }
 
@@ -252,6 +261,11 @@ impl Player {
             audio_buffer_count,
             audio_byte_count,
             audio_last_buffer_ns,
+            video_rate_state: Mutex::new(VideoRateState {
+                last_sample_at: Instant::now(),
+                last_frame_count: 0,
+                smoothed_fps: 0.0,
+            }),
             diagnostics,
         })
     }
@@ -804,6 +818,22 @@ impl Player {
         // new-sample callback for every decoded frame delivered to the app.
         let frame = self.latest_frame.lock().ok().and_then(|slot| slot.clone());
         let video_rendered = self.video_frame_sequence.load(Ordering::Relaxed);
+        let video_observed_fps = self.video_rate_state.lock().ok().and_then(|mut state| {
+            let now = Instant::now();
+            let elapsed = now.duration_since(state.last_sample_at).as_secs_f64();
+            let frames = video_rendered.saturating_sub(state.last_frame_count);
+            if elapsed >= 0.25 {
+                let sample_fps = frames as f64 / elapsed;
+                state.smoothed_fps = if state.smoothed_fps <= 0.0 {
+                    sample_fps
+                } else {
+                    state.smoothed_fps * 0.7 + sample_fps * 0.3
+                };
+                state.last_sample_at = now;
+                state.last_frame_count = video_rendered;
+            }
+            (state.smoothed_fps > 0.0).then_some(state.smoothed_fps)
+        });
         let video_width = frame.as_ref().map(|frame| frame.width).unwrap_or(0);
         let video_height = frame.as_ref().map(|frame| frame.height).unwrap_or(0);
         let video_average_fps = frame.as_ref().and_then(|frame| {
@@ -837,6 +867,7 @@ impl Player {
             video_width,
             video_height,
             video_average_fps,
+            video_observed_fps,
             video_last_buffer_age_ms: age_ms(video_last_ns),
             audio_buffers: self.audio_buffer_count.load(Ordering::Relaxed),
             audio_bytes: self.audio_byte_count.load(Ordering::Relaxed),
