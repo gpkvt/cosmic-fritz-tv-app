@@ -875,6 +875,7 @@ impl cosmic::Application for TvApp {
                     self.video_frame = tab.player.latest_frame();
                     self.playback_active = tab.selected_channel.is_some();
                 }
+                self.last_video_frame_at = self.video_frame.as_ref().map(|_| Instant::now());
                 self.selected_channel_page = self.selected_channel.map(|_| Page::Tv);
                 self.playback_paused = false;
                 self.page = Page::Tv;
@@ -1609,13 +1610,13 @@ impl cosmic::Application for TvApp {
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
-                if self.active_tuner_tab > 0 {
-                    return self.update(Message::TuneTunerTab(self.active_tuner_tab, index));
-                }
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
                     _ => self.page,
                 };
+                if self.active_tuner_tab > 0 && target_page == Page::Tv {
+                    return self.update(Message::TuneTunerTab(self.active_tuner_tab, index));
+                }
                 let selected = match target_page {
                     Page::Tv => self.tv_channels.get(index).cloned(),
                     Page::Radio => self.radio_channels.get(index).cloned(),
@@ -1975,9 +1976,17 @@ impl cosmic::Application for TvApp {
                         }
                     }
                 }
-                for (index, tab) in self.tuner_tabs.iter().enumerate() {
+                for (index, tab) in self.tuner_tabs.iter_mut().enumerate() {
+                    if tab.task.as_ref().is_some_and(|task| task.is_finished()) {
+                        tab.task = None;
+                        tab.stop = None;
+                    }
                     if self.active_tuner_tab == index + 1 {
-                        self.video_frame = tab.player.latest_frame();
+                        let latest = tab.player.latest_frame();
+                        if latest.as_ref().map(|frame| frame.sequence) != self.video_frame.as_ref().map(|frame| frame.sequence) {
+                            self.last_video_frame_at = Some(Instant::now());
+                        }
+                        self.video_frame = latest;
                     }
                 }
                 if let Some((page, index, started)) = self.favorite_right_press {
