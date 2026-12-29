@@ -2837,8 +2837,8 @@ impl TvApp {
         playbar: Option<Element<'a, Message>>,
         status: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        const RAIL_WIDTH: f32 = 320.0;
-        const CARD_WIDTH: f32 = 300.0;
+        const RAIL_WIDTH: f32 = 196.0;
+        const CARD_WIDTH: f32 = 180.0;
         const CARD_HEIGHT: f32 = 76.0;
         const LOGO_WIDTH: f32 = 160.0;
         const LOGO_HEIGHT: f32 = 60.0;
@@ -3096,11 +3096,12 @@ impl TvApp {
             .center_y(Length::Fill));
         widget::row::with_capacity(2)
             .push(widget::container(widget::scrollable(list))
-                .width(Length::Fixed(320.0))
+                .width(Length::Fixed(RAIL_WIDTH))
                 .height(Length::Fill))
             .push(widget::container(right)
                 .width(Length::Fill)
-                .height(Length::Fill))
+                .height(Length::Fill)
+                .padding([0, 0, 0, 12]))
             .spacing(0)
             .height(Length::Fill)
             .into()
