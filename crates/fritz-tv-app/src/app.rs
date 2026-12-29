@@ -3044,12 +3044,9 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
 
 fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
-    let fps = stats.video_average_fps
-        .map(|value| format!("{value:.1} fps"))
-        .unwrap_or_else(|| "FPS n/a".to_string());
     format!(
-        "{} · {} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
-        fps, stats.video_rendered, stats.video_dropped,
+        "{} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
+        stats.video_rendered, stats.video_dropped,
         stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
     )
 }
@@ -3078,12 +3075,12 @@ fn status_row(
     }
     primary = primary
         .push(widget::text::caption(compact_status).width(Length::Fill))
-        .push(widget::text::caption(buffer_state.to_owned()))
         .push(widget::text::caption(bitrate.to_owned()))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center);
-    let diagnostics = widget::row::with_capacity(2)
+    let diagnostics = widget::row::with_capacity(3)
+        .push(widget::text::caption(buffer_state.to_owned()))
         .push(widget::text::caption(compact_buffer).width(Length::Fill))
         .push(widget::text::caption(compact_frames).width(Length::Fill))
         .spacing(12)
