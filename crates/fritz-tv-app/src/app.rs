@@ -162,6 +162,7 @@ pub struct TvApp {
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
     satip_progress: Arc<Mutex<Option<String>>>,
+    satip_bitrate: Arc<Mutex<Option<String>>>,
     satip_quality: Arc<Mutex<Option<u8>>>,
     satip_rtp_activity: Arc<Mutex<Option<Instant>>>,
     signal_bad_since: Option<Instant>,
@@ -300,6 +301,7 @@ impl cosmic::Application for TvApp {
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
             satip_progress: Arc::new(Mutex::new(None)),
+            satip_bitrate: Arc::new(Mutex::new(None)),
             satip_quality: Arc::new(Mutex::new(None)),
             satip_rtp_activity: Arc::new(Mutex::new(None)),
             signal_bad_since: None,
@@ -1169,6 +1171,8 @@ impl cosmic::Application for TvApp {
                         }
                     }
                     if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
+                    if let Ok(mut slot) = self.satip_bitrate.lock() { *slot = None; }
+                    self.playback_bitrate = None;
                     if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                     let parsed_url = Url::parse(&channel.url).ok();
                     let satip_params = parsed_url.as_ref()
@@ -1192,6 +1196,7 @@ impl cosmic::Application for TvApp {
                                         let port = url.port().unwrap_or(554);
                                         let error_slot = self.satip_error.clone();
                                         let progress = self.satip_progress.clone();
+                                        let bitrate = self.satip_bitrate.clone();
                                         let signal_quality = self.satip_quality.clone();
                                         let rtp_activity = self.satip_rtp_activity.clone();
                                         if let Ok(mut activity) = rtp_activity.lock() { *activity = None; }
@@ -1205,7 +1210,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, satip_log, tuner_pools, signal_quality, rtp_activity).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -1243,6 +1248,7 @@ impl cosmic::Application for TvApp {
                 self.signal_good_since = None;
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                 if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
+                if let Ok(mut slot) = self.satip_bitrate.lock() { *slot = None; }
                 if let Ok(mut slot) = self.satip_error.lock() { *slot = None; }
                 if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                 if let Some(player) = &mut self.player { let _ = player.stop(); }
@@ -1397,10 +1403,10 @@ impl cosmic::Application for TvApp {
                 if let Ok(slot) = self.satip_progress.lock() {
                     if let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
-                        self.playback_bitrate = progress.split(" · ")
-                            .find(|part| part.ends_with(" kbit/s"))
-                            .map(str::to_owned);
                     }
+                }
+                if let Ok(slot) = self.satip_bitrate.lock() {
+                    self.playback_bitrate = slot.clone();
                 }
                 if let Ok(mut slot) = self.satip_error.lock() {
                     if let Some(error) = slot.take() {
@@ -4049,6 +4055,7 @@ async fn run_satip_stream(
     channel_names: HashMap<String, String>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
+    bitrate: Arc<Mutex<Option<String>>>,
     satip_log: Arc<Mutex<Vec<String>>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     signal_quality: Arc<Mutex<Option<u8>>>,
@@ -4204,6 +4211,13 @@ async fn run_satip_stream(
                     let bits_per_second = (window_bytes as f64 * 8.0) / elapsed;
                     let kilobits_per_second = bits_per_second / 1_000.0;
                     let megabits_per_second = bits_per_second / 1_000_000.0;
+                    if let Ok(mut slot) = bitrate.lock() {
+                        *slot = Some(if megabits_per_second >= 1.0 {
+                            format!("{megabits_per_second:.2} Mbit/s")
+                        } else {
+                            format!("{kilobits_per_second:.0} kbit/s")
+                        });
+                    }
                     let average_packet_bytes = window_bytes as f64 / window_packets.max(1) as f64;
                     if let Ok(mut slot) = progress.lock() {
                         *slot = Some(format!(
