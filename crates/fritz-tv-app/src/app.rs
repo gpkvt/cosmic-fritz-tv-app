@@ -6567,11 +6567,13 @@ async fn run_satip_stream(
                 diagnostic_bytes += length as u64;
                 window_packets += 1;
                 window_bytes += length as u64;
-                *packet_sizes.entry(length).or_default() += 1;
-                if packet_samples.len() < 3 {
-                    let sample = buffer[..length.min(16)].iter()
-                        .map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
-                    packet_samples.push(format!("{source} ({length} bytes): {sample}"));
+                if !packet_diagnostics_logged {
+                    *packet_sizes.entry(length).or_default() += 1;
+                    if packet_samples.len() < 3 {
+                        let sample = buffer[..length.min(16)].iter()
+                            .map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+                        packet_samples.push(format!("{source} ({length} bytes): {sample}"));
+                    }
                 }
                 if last_rate_update.elapsed() >= Duration::from_secs(2) {
                     let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
@@ -6613,7 +6615,9 @@ async fn run_satip_stream(
                     }
                     Err(error) => {
                         invalid_rtp_packets += 1;
-                        *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
+                        if !packet_diagnostics_logged {
+                            *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
+                        }
                         let packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
@@ -6643,7 +6647,9 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
-                *payload_types.entry(packet.payload_type).or_default() += 1;
+                if !packet_diagnostics_logged {
+                    *payload_types.entry(packet.payload_type).or_default() += 1;
+                }
                 if packet.payload.is_empty() {
                     empty_rtp_packets += 1;
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
@@ -6666,7 +6672,9 @@ async fn run_satip_stream(
                     }
                     Err(error) => {
                         invalid_ts_packets += 1;
-                        *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
+                        if !packet_diagnostics_logged {
+                            *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
+                        }
                         let packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
