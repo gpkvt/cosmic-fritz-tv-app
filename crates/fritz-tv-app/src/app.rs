@@ -1391,8 +1391,19 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if self.playback_active && self.video_frame.is_none() && !self.playback_paused {
-                    self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
+                if self.playback_active && !self.playback_paused {
+                    let rebuffering = self.video_frame.is_none()
+                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    if rebuffering && self.selected_channel_page == Some(Page::Tv) {
+                        // Do not resurrect a stale EPG overlay when video returns.
+                        // A rebuffer/reconnect ends the current automatic overlay;
+                        // the user can still open programme details explicitly.
+                        self.programme_info_visible = false;
+                        self.programme_info_until = None;
+                    }
+                    if self.video_frame.is_none() {
+                        self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
+                    }
                 }
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
