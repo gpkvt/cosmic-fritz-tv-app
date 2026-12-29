@@ -282,12 +282,13 @@ impl Player {
         // a bounded queue and discard the oldest queued RTP datagrams only
         // under sustained overload; the RTP jitter buffer then detects gaps.
         appsrc.set_property("block", false);
-        appsrc.set_property("max-bytes", 8 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 8192u64);
-        // Bound source backlog by media time as well as bytes. This keeps a
-        // decoder stall from accumulating several seconds of stale live TV
-        // when a low-bitrate service would otherwise stay below max-bytes.
-        appsrc.set_property("max-time", 2_000_000_000u64);
+        // Double the packet queue headroom for high-bitrate HD services.
+        // RTP datagrams are timestamped on arrival but have no per-buffer
+        // duration, so appsrc's current-level-time/max-time are not a reliable
+        // bound here. Bound this raw-packet queue by bytes and packet count.
+        appsrc.set_property("max-bytes", 16 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 16_384u64);
+        appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", "downstream");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
             .field("media", "video")
