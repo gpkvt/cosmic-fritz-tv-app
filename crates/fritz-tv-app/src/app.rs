@@ -1236,6 +1236,8 @@ impl cosmic::Application for TvApp {
                 if page == Page::Radio && self.active_tuner_tab > 0 {
                     for tab in &self.tuner_tabs { tab.player.set_muted(true); }
                     self.active_tuner_tab = 0;
+                    self.selected_channel = self.primary_selected_channel;
+                    self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
                     if let Some(player) = &self.player { player.set_muted(self.muted); }
                 }
                 if page == Page::Tv && self.selected_channel_page == Some(Page::Radio) {
