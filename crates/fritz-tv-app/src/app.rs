@@ -980,10 +980,11 @@ impl cosmic::Application for TvApp {
             let buffer_detail = buffer_detail;
             let frame_detail = frame_detail;
             let frame = self.buffering_animation_frame;
+            let pip_active = self.pip_channel.is_some();
             Some(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
-                    &buffer_detail, &frame_detail, size.width, self.pip_channel.is_some(),
+                    &buffer_detail, &frame_detail, size.width, pip_active,
                 )
             }))
                 .height(Length::Shrink)
