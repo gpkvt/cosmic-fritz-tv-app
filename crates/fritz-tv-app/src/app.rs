@@ -153,6 +153,8 @@ pub struct TvApp {
     drag_source: Option<(Page, usize)>,
     drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, String, Instant)>,
+    favorite_feedback: Option<(String, bool, Instant)>,
+
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
@@ -312,6 +314,8 @@ impl cosmic::Application for TvApp {
             drag_source: None,
             drag_target: None,
             favorite_right_press: None,
+            favorite_feedback: None,
+
             player,
             timeshift_store,
             timeshift_cursor: Arc::new(Mutex::new(None)),
@@ -1041,7 +1045,7 @@ impl cosmic::Application for TvApp {
                 .map(|_| Message::ChannelLogoProgressTick));
         }
         // Time long right-clicks even when no stream is playing.
-        if self.favorite_right_press.is_some() {
+        if self.favorite_right_press.is_some() || self.favorite_feedback.is_some() {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(50))
                 .map(|_| Message::FrameTick));
         }
@@ -2126,6 +2130,10 @@ impl cosmic::Application for TvApp {
                         self.toggle_favorite_url(&url);
                     }
                 }
+                if self.favorite_feedback.as_ref().is_some_and(|(_, _, shown)|
+                    shown.elapsed() >= Duration::from_millis(1800)) {
+                    self.favorite_feedback = None;
+                }
                 if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
                     self.recording_task.take();
                     self.recording_stop = None;
@@ -2967,8 +2975,10 @@ impl TvApp {
         if !self.favorite_urls.insert(url.to_owned()) {
             self.favorite_urls.remove(url);
         }
+        let added = self.favorite_urls.contains(url);
+        self.favorite_feedback = Some((url.to_owned(), added, Instant::now()));
         self.status = match save_favorite_urls(&self.favorite_urls) {
-            Ok(()) if self.favorite_urls.contains(url) => "Channel added to favourites.".into(),
+            Ok(()) if added => "Channel added to favourites.".into(),
             Ok(()) => "Channel removed from favourites.".into(),
             Err(error) => format!("Could not save favourites: {error}"),
         };
@@ -3079,7 +3089,34 @@ impl TvApp {
                         })),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
-                let channel_card = widget::container(draggable_logo)
+                let favorite_feedback = self.favorite_feedback.as_ref()
+                    .filter(|(url, _, shown)| url == &channel.url && shown.elapsed() < Duration::from_millis(1800));
+                let card_content: Element<'_, Message> = if let Some((_, added, _)) = favorite_feedback {
+                    let label = if *added { "★ Added to favourites" } else { "☆ Removed from favourites" };
+                    let feedback = widget::container(widget::text::caption(label))
+                        .padding([4, 7])
+                        .style(|_| widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.88)
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.28),
+                                width: 1.0,
+                                radius: 7.0.into(),
+                            }));
+                    cosmic::iced::widget::Stack::new()
+                        .push(draggable_logo)
+                        .push(widget::container(feedback)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .align_x(Alignment::End)
+                            .align_y(Alignment::End)
+                            .padding(4))
+                        .width(Length::Fixed(CARD_WIDTH))
+                        .height(Length::Fixed(CARD_HEIGHT))
+                        .into()
+                } else { draggable_logo };
+                let channel_card = widget::container(card_content)
                     .width(Length::Fixed(CARD_WIDTH))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .padding(0)
