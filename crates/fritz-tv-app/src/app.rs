@@ -19,8 +19,10 @@ fn channel_logo_display_size(path: &str) -> (f32, f32) {
         .ok()
         .filter(|(width, height)| *width > 0 && *height > 0)
         .map(|(width, height)| {
-            let scale = 256.0 / width.min(height) as f32;
-            (width as f32 * scale, height as f32 * scale)
+            // The requirement is a minimum rendered height, not a
+            // minimum of whichever source-image dimension happens to be smaller.
+            let scale = 256.0 / height as f32;
+            (width as f32 * scale, 256.0)
         })
         .unwrap_or((256.0, 256.0));
     if let Ok(mut cache) = cache.lock() { cache.insert(path.to_owned(), size); }
