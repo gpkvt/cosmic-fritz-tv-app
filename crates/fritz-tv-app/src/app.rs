@@ -2398,7 +2398,7 @@ impl TvApp {
                         let gap = ((block_start - cursor) as f32 / 3600.0 * pixels_per_hour).max(0.0);
                         timeline = timeline.push(widget::Space::new().width(Length::Fixed(gap)));
                     }
-                    let width = ((visible_end - block_start).max(0) as f32 / 3600.0 * pixels_per_hour).max(1.0);
+                    let width = ((visible_end - block_start).max(0) as f32 / 3600.0 * pixels_per_hour).max(12.0);
                     let start_label = chrono::DateTime::from_timestamp(programme.start, 0)
                         .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
                         .unwrap_or_else(|| "--:--".into());
