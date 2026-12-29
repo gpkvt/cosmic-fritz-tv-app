@@ -4856,7 +4856,7 @@ fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity
     if !(1..=16).contains(&gib) {
         return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
     }
-    const SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
     store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64)
         .map_err(|error| error.to_string())
 }
@@ -4884,7 +4884,7 @@ fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<Timeshift
     if !(1..=16).contains(&gib) {
         return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
     }
-    const SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
     let segment_count = (gib as usize) * 64;
     TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
