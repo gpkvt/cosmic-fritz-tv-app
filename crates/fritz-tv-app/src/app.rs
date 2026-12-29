@@ -2350,7 +2350,11 @@ impl cosmic::Application for TvApp {
                 let cursor = Arc::new(Mutex::new(Some(cursor)));
                 let paused = Arc::new(AtomicBool::new(false));
                 let stop = Arc::new(AtomicBool::new(false));
-                let growing = if filename.ends_with(".part") {
+                let is_active_capture = self.recording_current_path.lock().ok()
+                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
+                    .unwrap_or(false);
+                let growing = if is_active_capture {
                     self.recording_growing.clone()
                 } else {
                     Arc::new(AtomicBool::new(false))
@@ -2898,7 +2902,7 @@ impl TvApp {
         }
         self.recording_reader_task.take();
         self.recording_playback_input = None;
-        self.recording_playback_growing.store(false, Ordering::Release);
+        self.recording_playback_growing = Arc::new(AtomicBool::new(false));
         self.recording_reader_paused.store(false, Ordering::Release);
         if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
             *cursor = None;
@@ -3543,8 +3547,12 @@ impl TvApp {
             saved_rows = saved_rows.push(widget::text::caption("No saved recordings yet."));
         } else {
             for (filename, bytes) in saved_recordings {
-                let active = filename.ends_with(".part");
-                let partial = filename.ends_with(".partial.ts");
+                let active = self.recording_current_path.lock().ok()
+                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
+                    .unwrap_or(false);
+                let partial = filename.ends_with(".partial.ts")
+                    || (filename.ends_with(".part") && !active);
                 let title = filename.strip_suffix(".partial.ts")
                     .or_else(|| filename.strip_suffix(".part"))
                     .or_else(|| filename.strip_suffix(".ts")).unwrap_or(&filename);
@@ -3573,7 +3581,7 @@ impl TvApp {
                         .push(widget::column::with_capacity(3)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
-                            .push(widget::text::caption(if active { "Recording in progress" } else if partial { "Preserved partial recording" } else { "Completed" }))
+                            .push(widget::text::caption(if active { "Recording in progress" } else if partial { "Interrupted / partial recording" } else { "Completed" }))
                             .width(Length::Fill).spacing(3))
                         .push(actions)
                         .spacing(8).align_y(Alignment::Center).into()
