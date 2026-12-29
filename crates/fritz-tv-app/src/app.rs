@@ -2246,6 +2246,21 @@ impl TvApp {
             .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. Recording uses a separate tuner and continues when you change or stop live playback."))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
+        let saved_recordings = crate::recording::list_recordings();
+        let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
+        if saved_recordings.is_empty() {
+            saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
+        } else {
+            for (name, bytes) in saved_recordings {
+                saved_rows = saved_rows.push(widget::row::with_capacity(2)
+                    .push(widget::text::body(name).width(Length::Fill))
+                    .push(widget::text::caption(format_storage_size(bytes)))
+                    .align_y(Alignment::Center));
+            }
+        }
+        content = content
+            .push(widget::text::title3("Saved recordings"))
+            .push(widget::scrollable(saved_rows).height(Length::Fixed(160.0)));
         if self.recording_rules.is_empty() {
             content = content.push(widget::text::body(
                 "No series rules saved. Open programme information on a show and choose Record all future occurrences."
