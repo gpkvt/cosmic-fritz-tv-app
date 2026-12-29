@@ -9,6 +9,22 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
 
+fn contrasting_text_color(background: cosmic::iced::Color) -> cosmic::iced::Color {
+    // Compare WCAG relative luminance so progress text stays legible against
+    // whichever accent colour the active COSMIC theme uses for the filled bar.
+    let linear = |channel: f32| {
+        if channel <= 0.04045 { channel / 12.92 } else { ((channel + 0.055) / 1.055).powf(2.4) }
+    };
+    let luminance = 0.2126 * linear(background.r)
+        + 0.7152 * linear(background.g)
+        + 0.0722 * linear(background.b);
+    if luminance > 0.179 {
+        cosmic::iced::Color::from_rgb(0.05, 0.05, 0.05)
+    } else {
+        cosmic::iced::Color::from_rgb(1.0, 1.0, 1.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page { Tv, Guide, Recordings, Settings, Log }
 
@@ -488,10 +504,18 @@ impl cosmic::Application for TvApp {
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(widget::row::with_capacity(2)
                             .push(widget::text::caption(duration_label(elapsed))
-                                .class(cosmic::theme::Text::Default))
+                                .style({
+                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                    let color = (progress >= 0.08).then(|| contrasting_text_color(accent));
+                                    move |_| cosmic::iced::widget::text::Style { color }
+                                }))
                             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                             .push(widget::text::caption(format!("−{}", duration_label(remaining)))
-                                .class(cosmic::theme::Text::Default))
+                                .style({
+                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                    let color = (progress >= 0.92).then(|| contrasting_text_color(accent));
+                                    move |_| cosmic::iced::widget::text::Style { color }
+                                }))
                             .align_y(Alignment::Center)
                             .padding([0, 6]))
                             .width(Length::Fill)
@@ -676,10 +700,18 @@ impl cosmic::Application for TvApp {
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
                     .push(widget::container(widget::row::with_capacity(2)
                         .push(widget::text::caption(duration_label(elapsed))
-                            .class(cosmic::theme::Text::Default))
+                            .style({
+                                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                let color = (progress >= 0.08).then(|| contrasting_text_color(accent));
+                                move |_| cosmic::iced::widget::text::Style { color }
+                            }))
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                         .push(widget::text::caption(format!("−{}", duration_label(remaining)))
-                            .class(cosmic::theme::Text::Default))
+                            .style({
+                                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                let color = (progress >= 0.92).then(|| contrasting_text_color(accent));
+                                move |_| cosmic::iced::widget::text::Style { color }
+                            }))
                         .align_y(Alignment::Center)
                         .padding([0, 6]))
                         .width(Length::Fill)
