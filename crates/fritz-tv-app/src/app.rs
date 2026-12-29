@@ -627,8 +627,8 @@ impl cosmic::Application for TvApp {
         if self.page == Page::Tv && !self.tuner_tabs.is_empty() {
             let mut tabs = widget::row::with_capacity(self.tuner_tabs.len() + 2).spacing(6);
             for index in 0..=self.tuner_tabs.len() {
-                let channel_name = if index == 0 { self.primary_selected_channel }
-                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) }
+                let channel_name = (if index == 0 { self.primary_selected_channel }
+                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
                     .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
                 let label = channel_name.map(|name| format!("Tuner {} · {}", index + 1, name))
                     .unwrap_or_else(|| format!("Tuner {} · Empty", index + 1));
@@ -959,6 +959,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StartPipChannel(index) => {
+                self.pip_tuner_tab = None;
                 let Some(mut channel) = self.tv_channels.get(index).cloned() else { self.status = "Choose a valid TV channel for PiP.".into(); return Task::none(); };
                 if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
                 else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
