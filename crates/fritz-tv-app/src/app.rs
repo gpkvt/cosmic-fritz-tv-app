@@ -2284,8 +2284,24 @@ impl cosmic::Application for TvApp {
                     } else {
                         "Video decoder stalled; restarting the channel…".into()
                     };
+                    let playback_snapshot = self.player.as_ref().and_then(Player::playback_stats)
+                        .map(|stats| format!(
+                            " queues appsrc={}/{}MiB ({} buffers), prebuffer={}MiB, video={}ms, audio={}ms; RTP lost/late/dup={}/{}/{}; decoded frames={}",
+                            stats.input_buffer_bytes / (1024 * 1024),
+                            stats.input_buffer_capacity_bytes / (1024 * 1024),
+                            stats.input_buffer_buffers,
+                            stats.prebuffer_queue_bytes / (1024 * 1024),
+                            stats.video_queue_ns / 1_000_000,
+                            stats.audio_queue_ns / 1_000_000,
+                            stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates,
+                            stats.video_rendered,
+                        ))
+                        .unwrap_or_else(|| " playback queue snapshot unavailable".into());
+                    let rtp_age_text = last_rtp_age
+                        .map(|age| format!("last RTP {:.1}s ago", age.as_secs_f64()))
+                        .unwrap_or_else(|| "RTP activity not observed".into());
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for 45 seconds; {recovery_reason}; reconnecting channel.",
+                        "{}  Watching tuner: no decoded video for 45 seconds; {recovery_reason}; {rtp_age_text};{playback_snapshot}; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
