@@ -324,6 +324,15 @@ impl Player {
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         self.video_frame_sequence.store(0, Ordering::Relaxed);
+        self.video_last_sample_ns.store(0, Ordering::Relaxed);
+        self.audio_buffer_count.store(0, Ordering::Relaxed);
+        self.audio_byte_count.store(0, Ordering::Relaxed);
+        self.audio_last_buffer_ns.store(0, Ordering::Relaxed);
+        if let Ok(mut rate) = self.video_rate_state.lock() {
+            rate.last_sample_at = Instant::now();
+            rate.last_frame_count = 0;
+            rate.smoothed_fps = 0.0;
+        }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
