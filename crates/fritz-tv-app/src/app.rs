@@ -1481,12 +1481,17 @@ impl cosmic::Application for TvApp {
                     // If decoded video and transport packets both stop, reconnect
                     // without requiring a good RTCP quality reading: the status
                     // packet itself can be stale or missing after a stream failure.
-                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3));
+                    let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
+                    let stale = video_age >= Duration::from_secs(3);
                     let rtp_stalled = self.satip_rtp_activity.lock().ok()
                         .and_then(|activity| *activity)
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
-                    stale && (rtp_stalled || receiver_finished) && cooled_down
+                    // HD services can keep delivering RTP while the demuxer or
+                    // decoder has stopped producing frames. Recover that case
+                    // too, but allow a longer grace period than a dead transport.
+                    let decoder_stalled = video_age >= Duration::from_secs(8);
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
+                    stale && (rtp_stalled || receiver_finished || decoder_stalled) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
                     // SelectChannel resolves its index against the visible page.
