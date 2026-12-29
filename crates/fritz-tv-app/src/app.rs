@@ -3,7 +3,7 @@ use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{Player, TsInput, VideoFrame};
-use fritz_tv_store::Store;
+use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -94,6 +94,8 @@ pub enum Message {
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
+    AddSeriesRecording(usize),
+    RemoveSeriesRecording(String, String),
     ReminderTick,
     CopyStatus,
     CopyLog,
@@ -123,6 +125,7 @@ pub struct TvApp {
     radio_now_playing: RadioNowPlaying,
     radio_station_logo: Option<String>,
     programmes: Vec<Programme>,
+    recording_rules: Vec<RecordingRule>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
     guide_page_offset: usize,
@@ -244,6 +247,7 @@ impl cosmic::Application for TvApp {
             radio_now_playing: RadioNowPlaying::default(),
             radio_station_logo: None,
             programmes: Vec::new(),
+            recording_rules: load_recording_rules(),
             programme_index: HashMap::new(),
             guide_search: String::new(),
             guide_page_offset: 0,
@@ -402,7 +406,7 @@ impl cosmic::Application for TvApp {
             Page::Tv => self.channel_page(&self.tv_channels),
             Page::Radio => self.radio_page(),
             Page::Guide => self.guide_page(),
-            Page::Recordings => placeholder_page("Recordings", "Scheduled and completed recordings will appear here."),
+            Page::Recordings => self.recordings_page(),
             Page::Settings => self.settings_page(),
             Page::Log => self.log_page(),
         };
@@ -727,6 +731,34 @@ impl cosmic::Application for TvApp {
                 Err(error) if error == "EPG import cancelled" => {}
                 Err(error) => self.status = format!("EPG import failed: {error}"),
             },
+            Message::AddSeriesRecording(index) => {
+                if let Some(programme) = self.programmes.get(index).cloned() {
+                    let result = app_data_dir().and_then(|dir| {
+                        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                        let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                        store.add_recording_rule(&programme.channel_id, &programme.title).map_err(|error| error.to_string())?;
+                        store.load_recording_rules().map_err(|error| error.to_string())
+                    });
+                    match result {
+                        Ok(rules) => {
+                            self.recording_rules = rules;
+                            self.status = format!("Series rule saved for “{}” on {}. Future EPG matches are listed in Recordings.", programme.title, programme.channel_id);
+                        }
+                        Err(error) => self.status = format!("Could not save series rule: {error}"),
+                    }
+                }
+            }
+            Message::RemoveSeriesRecording(channel_id, title) => {
+                let result = app_data_dir().and_then(|dir| {
+                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    store.remove_recording_rule(&channel_id, &title).map_err(|error| error.to_string())?;
+                    store.load_recording_rules().map_err(|error| error.to_string())
+                });
+                match result {
+                    Ok(rules) => { self.recording_rules = rules; self.status = format!("Removed series rule for “{title}”."); }
+                    Err(error) => self.status = format!("Could not remove series rule: {error}"),
+                }
+            }
             Message::SetReminder(index) => {
                 if let Some(programme) = self.programmes.get(index).cloned() {
                     let notify_at = programme.start.saturating_sub(300);
@@ -1561,6 +1593,51 @@ impl TvApp {
                 )
             })
             .into()
+    }
+
+    fn recordings_page(&self) -> Element<'_, Message> {
+        let now = chrono::Utc::now().timestamp();
+        let mut rows = widget::column::with_capacity(32).spacing(8);
+        let mut count = 0usize;
+        for rule in &self.recording_rules {
+            for programme in self.programmes.iter().filter(|programme|
+                programme.start > now
+                    && programme.title.eq_ignore_ascii_case(&rule.title)
+                    && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
+            ) {
+                count += 1;
+                let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
+                    .unwrap_or_else(|| "Time unavailable".into());
+                rows = rows.push(widget::row::with_capacity(3)
+                    .push(widget::column::with_capacity(2)
+                        .push(widget::text::body(&programme.title))
+                        .push(widget::text::caption(format!("{} · {start}", rule.channel_id)))
+                        .width(Length::Fill)
+                        .spacing(2))
+                    .push(widget::text::caption("Scheduled"))
+                    .push(widget::button::text("Remove series")
+                        .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
+                    .spacing(12).align_y(Alignment::Center));
+            }
+        }
+        let mut content = widget::column::with_capacity(5)
+            .push(widget::text::title1("Recordings"))
+            .push(widget::text::title3("Upcoming recordings"))
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · {} series rule(s)", self.recording_rules.len())));
+        if count == 0 {
+            content = content.push(widget::text::body(
+                if self.recording_rules.is_empty() {
+                    "No series recordings scheduled. Open programme information on a show and choose Record all future occurrences."
+                } else {
+                    "No matching future EPG occurrences are currently available. Saved rules will match new guide data."
+                }
+            ));
+        } else {
+            content = content.push(widget::scrollable(rows).height(Length::Fill));
+        }
+        content.push(widget::text::caption("Scheduled entries are based on available EPG data. Stream capture and completed recordings are not implemented yet."))
+            .spacing(12).height(Length::Fill).into()
     }
 
     fn log_page(&self) -> Element<'_, Message> {
@@ -2861,6 +2938,13 @@ mod xmltv_encoding_tests {
         let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv><programme><title>Caf\xe9</title></programme></tv>";
         assert!(decode_xmltv_bytes(xml).is_err());
     }
+}
+
+fn load_recording_rules() -> Vec<RecordingRule> {
+    app_data_dir().ok()
+        .and_then(|dir| Store::open(dir.join("tv.sqlite3")).ok())
+        .and_then(|store| store.load_recording_rules().ok())
+        .unwrap_or_default()
 }
 
 async fn load_saved_programmes() -> Result<Vec<Programme>, String> {
