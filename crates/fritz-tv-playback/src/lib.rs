@@ -653,7 +653,7 @@ impl Player {
 
     /// Select the direct network source or the independent disk-backed
     /// timeshift source. The transport receiver remains active in both modes.
-    pub fn set_timeshift_source(&self, enabled: bool, remain_paused: bool) -> Result<(), PlaybackError> {
+    pub fn set_timeshift_source(&self, enabled: bool) -> Result<(), PlaybackError> {
         let selector = self.ts_input_selector.as_ref()
             .ok_or_else(|| PlaybackError::Stream("timeshift source is unavailable on this pipeline".into()))?;
         let pads = selector.sink_pads();
@@ -664,7 +664,6 @@ impl Player {
         selector.set_property("active-pad", &selected);
         // Do not cycle the pipeline through READY here: the UDP receiver must
         // continue publishing RTP throughout a timeshift source transition.
-        let _ = remain_paused;
         Ok(())
     }
 
@@ -702,6 +701,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
+        self.ts_input_selector = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
