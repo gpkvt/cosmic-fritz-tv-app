@@ -18,11 +18,19 @@ pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String,
     if !source.is_file() {
         return Err("Recording file no longer exists".into());
     }
-    let destination_name = format!("{title}.ts");
-    let destination = directory.join(&destination_name);
-    if destination.exists() && destination != source {
-        return Err("A recording with that title already exists".into());
+    let requested_destination = directory.join(format!("{title}.ts"));
+    if requested_destination == source {
+        return Ok(source_name.to_owned());
     }
+    let destination = if requested_destination.exists() {
+        unique_path(&directory, &title, "ts")
+    } else {
+        requested_destination
+    };
+    let destination_name = destination.file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Could not construct recording filename")?
+        .to_owned();
     std::fs::rename(&source, &destination)
         .map_err(|error| format!("Could not rename recording: {error}"))?;
     Ok(destination_name)
