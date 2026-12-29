@@ -790,10 +790,15 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
+            // Anchor every workspace directly below the navigation bar.
             let right = widget::column::with_capacity(2)
                 .push(toolbar)
-                .push(widget::container(main).width(Length::Fill).height(Length::Fill))
+                .push(widget::container(main)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Start))
                 .spacing(8)
+                .align_x(Alignment::Start)
                 .height(Length::Fill);
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
