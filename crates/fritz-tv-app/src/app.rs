@@ -2095,6 +2095,7 @@ impl cosmic::Application for TvApp {
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
+                if self.recording_playback_active { self.stop_recording_playback(); }
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
