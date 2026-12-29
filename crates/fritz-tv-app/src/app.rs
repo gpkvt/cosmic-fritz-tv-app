@@ -387,7 +387,7 @@ impl cosmic::Application for TvApp {
             .map(|id| app.set_window_title("COSMIC FRITZ! TV".to_owned(), id))
             .unwrap_or_else(Task::none);
         let maximize_task = app.core.main_window_id()
-            .map(|id| cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Maximized)
+            .map(|id| cosmic::iced::window::maximize(id, true)
                 .map(|_: ()| cosmic::Action::App(Message::Noop)))
             .unwrap_or_else(Task::none);
         let library_task = cosmic::task::future(async {
@@ -881,25 +881,6 @@ impl cosmic::Application for TvApp {
             subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
-    }
-
-    fn restore_last_channel(&mut self) -> Task<cosmic::Action<Message>> {
-        if self.playback_active || self.selected_channel.is_some() {
-            return Task::none();
-        }
-        let Some((page, url)) = load_last_channel() else {
-            return Task::none();
-        };
-        let channels = match page {
-            Page::Tv => &self.tv_channels,
-            Page::Radio => &self.radio_channels,
-            _ => return Task::none(),
-        };
-        let Some(index) = channels.iter().position(|channel| channel.url == url) else {
-            return Task::none();
-        };
-        self.page = page;
-        self.update(Message::SelectChannel(index))
     }
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
@@ -2343,6 +2324,25 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
+    fn restore_last_channel(&mut self) -> Task<cosmic::Action<Message>> {
+        if self.playback_active || self.selected_channel.is_some() {
+            return Task::none();
+        }
+        let Some((page, url)) = load_last_channel() else {
+            return Task::none();
+        };
+        let channels = match page {
+            Page::Tv => &self.tv_channels,
+            Page::Radio => &self.radio_channels,
+            _ => return Task::none(),
+        };
+        let Some(index) = channels.iter().position(|channel| channel.url == url) else {
+            return Task::none();
+        };
+        self.page = page;
+        self.update(Message::SelectChannel(index))
+    }
+
     fn start_background_epg_scan(&mut self) {
         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
         let mut channels = Vec::<String>::new();
