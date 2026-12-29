@@ -226,6 +226,9 @@ pub struct TvApp {
     recording_reader_stop: Option<Arc<AtomicBool>>,
     recording_reader_paused: Arc<AtomicBool>,
     recording_reader_task: Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
+    recording_playback_input: Option<TsInput>,
+    recording_playback_bitrate: u64,
+    recording_playback_growing: Arc<AtomicBool>,
     recording_editing: Option<String>,
     recording_edit_title: String,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
@@ -415,6 +418,9 @@ impl cosmic::Application for TvApp {
             recording_reader_stop: None,
             recording_reader_paused: Arc::new(AtomicBool::new(false)),
             recording_reader_task: None,
+            recording_playback_input: None,
+            recording_playback_bitrate: 8_000_000,
+            recording_playback_growing: Arc::new(AtomicBool::new(false)),
             recording_editing: None,
             recording_edit_title: String::new(),
             epg_scan_task: None,
@@ -2360,6 +2366,9 @@ impl cosmic::Application for TvApp {
                     }
                 };
                 self.recording_playback_cursor = cursor;
+                self.recording_playback_input = Some(input);
+                self.recording_playback_bitrate = bitrate;
+                self.recording_playback_growing = growing;
                 self.recording_reader_paused = paused;
                 self.recording_reader_stop = Some(stop);
                 self.recording_reader_task = Some(reader);
@@ -2888,6 +2897,8 @@ impl TvApp {
             stop.store(true, Ordering::Release);
         }
         self.recording_reader_task.take();
+        self.recording_playback_input = None;
+        self.recording_playback_growing.store(false, Ordering::Release);
         self.recording_reader_paused.store(false, Ordering::Release);
         if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
             *cursor = None;
@@ -2900,6 +2911,27 @@ impl TvApp {
             self.playback_paused = false;
             self.video_frame = None;
             self.last_video_frame_at = None;
+        }
+    }
+
+    fn restart_recording_reader_if_finished(&mut self) {
+        if !self.recording_reader_task.as_ref().is_some_and(|task| task.is_finished()) {
+            return;
+        }
+        self.recording_reader_task.take();
+        let Some(input) = self.recording_playback_input.clone() else { return; };
+        let Some(stop) = self.recording_reader_stop.clone() else { return; };
+        let reader = fritz_tv_playback::recording::spawn_recording_reader(
+            self.recording_playback_cursor.clone(),
+            input,
+            self.recording_playback_bitrate,
+            self.recording_playback_growing.clone(),
+            self.recording_reader_paused.clone(),
+            stop,
+        );
+        match reader {
+            Ok(reader) => self.recording_reader_task = Some(reader),
+            Err(error) => self.status = format!("Could not resume recording reader: {error}"),
         }
     }
 
@@ -2922,6 +2954,7 @@ impl TvApp {
                         return;
                     }
                 }
+                self.restart_recording_reader_if_finished();
                 self.status = format!("Recording seek complete · position {} · {} seconds behind file end.",
                     format_storage_size(offset), behind);
             }
@@ -2946,6 +2979,7 @@ impl TvApp {
                         return;
                     }
                 }
+                self.restart_recording_reader_if_finished();
                 self.status = format!("Moved to the latest recorded data · {} of {}.", format_storage_size(offset), format_storage_size(length));
             }
             Some(Err(error)) => self.status = format!("Could not jump to the recording's live edge: {error}"),
