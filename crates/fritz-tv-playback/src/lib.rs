@@ -198,6 +198,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
@@ -220,7 +221,7 @@ impl Player {
         // Keep a full second of RTP reordering headroom. The receiver timestamps
         // packet arrival; rtpjitterbuffer uses the RTP clock to restore media
         // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
-        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(1_000, 15_000));
+        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(200, 15_000));
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
@@ -452,6 +453,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
