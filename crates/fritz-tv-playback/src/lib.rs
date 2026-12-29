@@ -335,13 +335,11 @@ impl Player {
             selector.set_property("cache-buffers", false);
             Some(selector)
         } else { None };
-        // Retain transport data across short decoder/UI scheduling stalls.
-        // These are maximum queue capacities, not startup delays: in healthy
-        // playback the queues drain immediately. Never discard transport data
-        // here; losing PAT/PMT, codec headers or an IDR can force a full rebuffer.
+        // Keep only a short, bounded transport cushion. This is a maximum,
+        // not a startup delay; live freshness wins over retaining stale data.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 10_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 16 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 2_000_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
@@ -353,10 +351,10 @@ impl Player {
         // without repeatedly starving the decoder on transient packet jitter.
         demux.set_property("latency", 700i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
-        // Retain up to ten seconds of encoded video through short decoder
-        // scheduling stalls. This is capacity only; it adds no fixed latency.
-        video_queue.set_property("max-size-time", 10_000_000_000u64);
-        video_queue.set_property("max-size-bytes", 0u32);
+        // Bound encoded backlog to two seconds. Do not make this queue leaky:
+        // dropping compressed reference frames can break decoding until an IDR.
+        video_queue.set_property("max-size-time", 2_000_000_000u64);
+        video_queue.set_property("max-size-bytes", 8 * 1024 * 1024u32);
         video_queue.set_property("max-size-buffers", 0u32);
         // Do not discard encoded frames: a dropped reference frame can make
         // the decoder wait for the next random-access frame and rebuffer.
@@ -398,9 +396,9 @@ impl Player {
             // dropping queue bounds UI latency without changing stream timing.
             .max_buffers(1).drop(true).sync(true).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
-        // Keep audio independently buffered so brief sink scheduling delays
-        // do not immediately stall demuxing and starve the video branch.
-        audio_queue.set_property("max-size-time", 10_000_000_000u64);
+        // Keep a short independent audio cushion; long stale audio queues are
+        // worse than a recoverable underrun in a live stream.
+        audio_queue.set_property("max-size-time", 2_000_000_000u64);
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
         // Keep audio data instead of silently dropping it when the audio
@@ -441,8 +439,8 @@ impl Player {
         // to its reader thread instead, allowing it to pause until GStreamer
         // catches up without losing any transport-stream data.
         appsrc.set_property("block", !rtp_source);
-        appsrc.set_property("max-bytes", 32 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 32_768u64);
+        appsrc.set_property("max-bytes", 2 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 2_048u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", if rtp_source { "downstream" } else { "none" });
         let source_caps = if rtp_source {
