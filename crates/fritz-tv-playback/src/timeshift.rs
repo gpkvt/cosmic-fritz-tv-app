@@ -27,6 +27,8 @@ pub enum TimeshiftError {
     Poisoned,
     #[error("timeshift writer has stopped")]
     WriterStopped,
+    #[error("timeshift writer belongs to an obsolete channel session")]
+    StaleSession,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,7 @@ struct State {
     current_length: u64,
     next_offset: u64,
     random_access_offsets: VecDeque<u64>,
+    generation: u64,
 }
 
 /// A cloneable handle to a bounded, segmented timeshift ring.
@@ -93,19 +96,31 @@ impl TimeshiftStore {
             current_length: 0,
             next_offset: 0,
             random_access_offsets: VecDeque::new(),
+            generation: 0,
         };
         Ok(Self { state: Arc::new(Mutex::new(state)) })
     }
 
-    /// Append transport bytes. Callers should pass complete 188-byte TS packets.
-    /// Disk writes happen on the dedicated writer thread, never on the RTP task.
-    pub fn append(&self, mut bytes: &[u8]) -> Result<u64, TimeshiftError> {
+    /// Append transport bytes for callers that manage the store directly.
+    pub fn append(&self, bytes: &[u8]) -> Result<u64, TimeshiftError> {
+        let generation = self.generation()?;
+        self.append_for_generation(generation, bytes)
+    }
+
+    fn generation(&self) -> Result<u64, TimeshiftError> {
+        self.state.lock()
+            .map(|state| state.generation)
+            .map_err(|_| TimeshiftError::Poisoned)
+    }
+
+    fn append_for_generation(&self, generation: u64, mut bytes: &[u8]) -> Result<u64, TimeshiftError> {
         if bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "append length must contain complete 188-byte TS packets",
             ));
         }
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        if state.generation != generation { return Err(TimeshiftError::StaleSession); }
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
             let needs_new_segment = state.current.is_none()
@@ -221,20 +236,41 @@ impl TimeshiftStore {
             .last())
     }
 
+    /// Start a new channel session, invalidating all older writer handles.
+    fn begin_session(&self) -> Result<u64, TimeshiftError> {
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        state.generation = state.generation.wrapping_add(1);
+        reset_store_state(&mut state)?;
+        Ok(state.generation)
+    }
+
+    /// Reset the ring only if the caller still owns the active session.
+    fn clear_for_generation(&self, generation: u64) -> Result<(), TimeshiftError> {
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        if state.generation != generation { return Err(TimeshiftError::StaleSession); }
+        reset_store_state(&mut state)
+    }
+
+    /// Clear the ring and invalidate all existing writer handles.
     pub fn clear(&self) -> Result<(), TimeshiftError> {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        state.current = None;
-        state.current_length = 0;
-        state.current_slot = 0;
-        state.next_offset = 0;
-        state.segments.clear();
-        state.random_access_offsets.clear();
-        for slot in 0..state.max_segments {
-            let path = segment_path(&state.directory, slot);
-            if path.exists() { fs::remove_file(path)?; }
-        }
-        Ok(())
+        state.generation = state.generation.wrapping_add(1);
+        reset_store_state(&mut state)
     }
+}
+
+fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
+    state.current = None;
+    state.current_length = 0;
+    state.current_slot = 0;
+    state.next_offset = 0;
+    state.segments.clear();
+    state.random_access_offsets.clear();
+    for slot in 0..state.max_segments {
+        let path = segment_path(&state.directory, slot);
+        if path.exists() { fs::remove_file(path)?; }
+    }
+    Ok(())
 }
 
 fn has_random_access_indicator(packet: &[u8]) -> bool {
@@ -324,7 +360,7 @@ impl TimeshiftCursor {
             ));
         }
         let window = self.store.window()?;
-        if self.offset < window.oldest_offset {
+        if self.offset < window.oldest_offset || self.offset > window.live_offset {
             self.offset = window.oldest_offset;
         }
         if self.offset >= window.live_offset {
@@ -374,9 +410,9 @@ impl TimeshiftWriter {
                 "timeshift writer queue capacity must be positive",
             ));
         }
-        // Each tuned service starts a fresh transport window; never allow a
-        // previous channel's TS packets to remain seekable in the new session.
-        store.clear()?;
+        // Invalidate queued writes from an older tuned service before starting
+        // this writer, so two channel sessions can never interleave TS packets.
+        let generation = store.begin_session()?;
         let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
@@ -388,7 +424,10 @@ impl TimeshiftWriter {
                     let discontinuity = previous_sequence
                         .is_some_and(|previous| sequence != previous.wrapping_add(1));
                     if discontinuity {
-                        if let Err(error) = store.clear() {
+                        if let Err(error) = store.clear_for_generation(generation) {
+                            if matches!(error, TimeshiftError::StaleSession) {
+                                break;
+                            }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("could not reset timeshift after capture gap: {error}"));
                             }
@@ -396,17 +435,20 @@ impl TimeshiftWriter {
                             continue;
                         }
                     }
-                    match store.append(&bytes) {
+                    match store.append_for_generation(generation, &bytes) {
                         Ok(_) => {
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = None;
                             }
                         }
                         Err(error) => {
+                            if matches!(error, TimeshiftError::StaleSession) {
+                                break;
+                            }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk write failed: {error}"));
                             }
-                            let _ = store.clear();
+                            let _ = store.clear_for_generation(generation);
                         }
                     }
                     previous_sequence = Some(sequence);
@@ -478,6 +520,21 @@ mod tests {
     }
 
     #[test]
+    fn cursor_recovers_after_timeshift_window_reset() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
+        store.append(&vec![1; 188 * 2]).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![1; 188]);
+        store.clear().unwrap();
+        assert!(cursor.read_next(188).unwrap().is_none());
+        assert_eq!(cursor.offset(), 0);
+        store.append(&vec![2; 188]).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn cursor_prefers_previous_transport_random_access_hint() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
@@ -525,6 +582,27 @@ mod tests {
         let chunk = cursor.read_next(188).unwrap().unwrap();
         assert_eq!(chunk, vec![2; 188]);
         assert_eq!(cursor.offset(), 188 * 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn new_writer_session_invalidates_previous_writer_generation() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
+        let first = store.begin_session().unwrap();
+        store.append_for_generation(first, &vec![1; 188]).unwrap();
+        let second = store.begin_session().unwrap();
+        assert_ne!(first, second);
+        assert!(matches!(
+            store.append_for_generation(first, &vec![2; 188]),
+            Err(TimeshiftError::StaleSession)
+        ));
+        store.append_for_generation(second, &vec![3; 188]).unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.live_offset, 188);
+        let mut output = vec![0; 188];
+        store.read_at(0, &mut output).unwrap();
+        assert_eq!(output, vec![3; 188]);
         let _ = fs::remove_dir_all(dir);
     }
 
