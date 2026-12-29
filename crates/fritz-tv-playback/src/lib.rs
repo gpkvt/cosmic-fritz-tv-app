@@ -65,7 +65,7 @@ pub struct PlaybackStats {
     pub jitter_avg_ns: u64,
     pub video_dropped: u64,
     pub video_rendered: u64,
-    pub video_average_fps: f64,
+    pub video_average_fps: Option<f64>,
 }
 
 pub struct Player {
@@ -410,7 +410,7 @@ impl Player {
             jitter_avg_ns: jitter_stats.get::<u64>("avg-jitter").unwrap_or(0),
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
-            video_average_fps: sink_stats.get::<f64>("average-rate").unwrap_or(0.0),
+            video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
         })
     }
 
