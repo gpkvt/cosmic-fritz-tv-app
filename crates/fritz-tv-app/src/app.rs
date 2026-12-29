@@ -515,16 +515,19 @@ impl cosmic::Application for TvApp {
                     let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                     let remaining = programme.end.saturating_sub(now).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
-                    programme_bar = programme_bar
-                        .push(widget::row::with_capacity(2)
-                            .push(widget::text::body(&programme.title))
+                    let progress_with_times = cosmic::iced::widget::Stack::new()
+                        .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, progress)).width(Length::Fill))
+                        .push(widget::container(widget::row::with_capacity(2)
+                            .push(widget::text::caption(duration_label(elapsed)))
                             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                            .push(widget::text::caption(format!(
-                                "{} elapsed · {} remaining",
-                                duration_label(elapsed), duration_label(remaining)
-                            )))
-                            .align_y(Alignment::Center))
-                        .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
+                            .push(widget::text::caption(format!("−{}", duration_label(remaining))))
+                            .align_y(Alignment::Center)
+                            .padding([0, 6]))
+                            .width(Length::Fill))
+                        .width(Length::Fill);
+                    programme_bar = programme_bar
+                        .push(widget::text::body(&programme.title))
+                        .push(progress_with_times);
                 } else {
                     programme_bar = programme_bar
                         .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
@@ -670,14 +673,16 @@ impl cosmic::Application for TvApp {
                 let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                 let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
-                let progress_with_times = widget::column::with_capacity(2)
+                let progress_with_times = cosmic::iced::widget::Stack::new()
                     .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, progress)).width(Length::Fill))
-                    .push(widget::row::with_capacity(2)
+                    .push(widget::container(widget::row::with_capacity(2)
                         .push(widget::text::caption(duration_label(elapsed)))
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                         .push(widget::text::caption(format!("−{}", duration_label(remaining))))
-                        .align_y(Alignment::Center))
-                    .spacing(3);
+                        .align_y(Alignment::Center)
+                        .padding([0, 6]))
+                        .width(Length::Fill))
+                    .width(Length::Fill);
                 programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
                     .push(progress_with_times)
