@@ -1014,39 +1014,40 @@ impl cosmic::Application for TvApp {
                             .is_some_and(|channel| Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")));
                         self.playback_active = is_satip;
                         if is_satip {
-                            self.last_video_frame_at = Some(Instant::now());
-                            self.log_entries.push(format!("{}  SAT>IP stream interrupted; waiting for signal recovery before reconnecting.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                            // An explicit receiver/RTSP error means this session is
+                            // no longer trustworthy. Make the watchdog eligible to
+                            // reconnect as soon as transport activity is also gone.
+                            self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(10));
+                            self.log_entries.push(format!("{}  SAT>IP stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
                 }
                 // A recovered RF lock does not necessarily revive a decoder after
                 // packet loss. Restart the SAT>IP session once signal is healthy
                 // again and decoded frames have been absent for several seconds.
+                let receiver_finished = self.satip_task.as_ref().is_some_and(|task| task.is_finished());
                 let recovery_channel = self.selected_channel.filter(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
                     let Some(channel) = self.tv_channels.get(*index) else { return false; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
-                    let quality = self.satip_quality.lock().ok().and_then(|value| *value).unwrap_or(0);
-                    // Allow a full tune/decoder startup window before recovery.
-                    // FRITZ!Box channel changes can take several seconds to produce
-                    // the first decoded frame even while RTP and RF lock are healthy.
-                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(25));
-                    // A healthy RTP stream must not be torn down just because the
-                    // decoder has not delivered a frame yet. Recover the RTSP
-                    // session only when both decoded video and incoming TS packets
-                    // have stopped progressing.
+                    // If decoded video and transport packets both stop, reconnect
+                    // without requiring a good RTCP quality reading: the status
+                    // packet itself can be stale or missing after a stream failure.
+                    let stale = self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(10));
                     let rtp_stalled = self.satip_rtp_activity.lock().ok()
                         .and_then(|activity| *activity)
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(8));
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
-                    stale && rtp_stalled && quality >= 8 && cooled_down
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(4));
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(15));
+                    stale && (rtp_stalled || receiver_finished) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
+                    self.status = "SAT>IP stream stopped; reconnecting automatically…".into();
+                    self.log_entries.push(format!("{}  SAT>IP receiver stopped or transport stalled; reconnecting channel.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                    let task = self.update(Message::SelectChannel(index));
+                    // SelectChannel resets channel-local state. Set the cooldown
+                    // afterwards so a failed reconnect cannot trigger a tight loop.
                     self.last_recovery_attempt = Some(Instant::now());
-                    self.last_video_frame_at = Some(Instant::now());
-                    self.status = "Signal recovered but video stalled; restarting the SAT>IP stream…".into();
-                    self.log_entries.push(format!("{}  Restarting stalled SAT>IP playback after signal recovery.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
-                    return self.update(Message::SelectChannel(index));
+                    return task;
                 }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
