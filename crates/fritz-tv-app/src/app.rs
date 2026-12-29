@@ -598,8 +598,8 @@ impl cosmic::Application for TvApp {
                     left = left
                         .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
                         .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                        .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart)
-                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive)));
+                        .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart))
+                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive));
                 }
                 left = left
                     .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
@@ -845,8 +845,8 @@ impl cosmic::Application for TvApp {
                 left = left
                     .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
                     .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                    .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart)
-                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive)));
+                    .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart))
+                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive));
             }
             left = left
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
