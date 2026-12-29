@@ -3033,9 +3033,9 @@ impl TvApp {
         // and secondary controls beneath it so they never push video down.
         right = right.push(widget::container(preview)
             .width(Length::Fill)
-            .height(Length::Fill)
+            .height(Length::FillPortion(8))
             .center_x(Length::Fill)
-            .center_y(Length::Center));
+            .center_y(Length::Fill));
         right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
