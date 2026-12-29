@@ -293,6 +293,8 @@ impl Player {
         let volume = gst::ElementFactory::make("volume").name("radio_volume").build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
         let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
+        // Teletext is auxiliary: a slow page decoder must not block live A/V.
+        teletext_queue.set_property_from_str("leaky", "downstream");
         let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
         let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
@@ -362,6 +364,7 @@ impl Player {
         let teletext_queue_sink = teletext_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
         let pad_diagnostics = self.diagnostics.clone();
+        let pad_pipeline = pipeline.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             let media = caps.structure(0).map_or("", |structure| structure.name().as_str());
@@ -378,7 +381,28 @@ impl Player {
                 let result = if !target.is_linked() {
                     format!("{:?}", src_pad.link(target))
                 } else {
-                    "already linked".to_owned()
+                    // DVB services can expose several audio tracks and, on
+                    // some multiplexes, alternate video tracks. Leaving an
+                    // extra tsdemux pad unlinked returns NOT_LINKED upstream
+                    // and can stop the whole demuxer, starving the chosen
+                    // video stream. Consume unselected tracks explicitly.
+                    match gst::ElementFactory::make("fakesink").build() {
+                        Ok(discard) => {
+                            discard.set_property("sync", false);
+                            discard.set_property("async", false);
+                            match pad_pipeline.add(&discard) {
+                                Ok(()) => {
+                                    let sink_pad = discard.static_pad("sink");
+                                    let linked = sink_pad.as_ref()
+                                        .map(|sink_pad| src_pad.link(sink_pad));
+                                    let state = discard.sync_state_with_parent();
+                                    format!("additional {kind} stream discarded: {linked:?}; sink state: {state:?}")
+                                }
+                                Err(error) => format!("could not add discard sink for additional {kind} stream: {error}"),
+                            }
+                        }
+                        Err(error) => format!("could not create discard sink for additional {kind} stream: {error}"),
+                    }
                 };
                 if let Ok(mut entries) = pad_diagnostics.lock() {
                     entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result}", src_pad.name()));
