@@ -5129,7 +5129,16 @@ async fn run_satip_stream(
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
     let server: SocketAddr = addresses.find(|address| address.is_ipv4())
         .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
-    let pool = shared_tuner_pool(&tuner_pools, server).await?;
+    if let Ok(mut slot) = progress.lock() {
+        *slot = Some("Discovering SAT>IP tuner capacity…".into());
+    }
+    let pool = tokio::select! {
+        result = shared_tuner_pool(&tuner_pools, server) => result?,
+        _ = &mut stop => return Ok(()),
+    };
+    if let Ok(mut slot) = progress.lock() {
+        *slot = Some("Waiting for an available SAT>IP tuner…".into());
+    }
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
