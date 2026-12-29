@@ -453,6 +453,19 @@ mod tests {
     }
 
     #[test]
+    fn series_recording_rules_persist_deduplicate_and_can_be_removed() {
+        let store = Store::in_memory().unwrap();
+        store.add_recording_rule("NPO 1", "Evening News").unwrap();
+        store.add_recording_rule("NPO 1", "Evening News").unwrap();
+        let rules = store.load_recording_rules().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].channel_id, "NPO 1");
+        assert_eq!(rules[0].title, "Evening News");
+        store.remove_recording_rule("NPO 1", "Evening News").unwrap();
+        assert!(store.load_recording_rules().unwrap().is_empty());
+    }
+
+    #[test]
     fn reminders_are_due_once_and_persisted() {
         let store = Store::in_memory().unwrap();
         let programme = recent_programme("reminder-1", "news", "Evening News", 600, 60);
