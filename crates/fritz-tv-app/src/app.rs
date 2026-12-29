@@ -2489,10 +2489,13 @@ impl TvApp {
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
-                let actions = widget::row::with_capacity(1)
+                let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(26.0)))
+                        .width(Length::Fixed(24.0)))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(24.0)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(24.0)))
+                    .spacing(3)
                     .align_y(Alignment::Center);
                 list = list.push(widget::container(
                     widget::row::with_capacity(2)
@@ -2966,10 +2969,13 @@ impl TvApp {
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
-                let actions = widget::row::with_capacity(1)
+                let actions = widget::row::with_capacity(3)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(station.url.clone()))
-                        .width(Length::Fixed(26.0)))
+                        .width(Length::Fixed(24.0)))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(24.0)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(24.0)))
+                    .spacing(3)
                     .align_y(Alignment::Center);
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(2)
