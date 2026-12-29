@@ -3398,17 +3398,33 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
     Ok((tv, radio, downloaded, total))
 }
 
+fn cached_logo_path(url: Option<&Url>) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let url = url?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.as_str().hash(&mut hasher);
+    let stem = format!("{:016x}", hasher.finish());
+    let directory = app_data_dir().ok()?.join("logos");
+    for extension in ["png", "webp", "jpg"] {
+        let path = directory.join(format!("{stem}.{extension}"));
+        if path.is_file() { return Some(path.to_string_lossy().into_owned()); }
+    }
+    None
+}
+
 async fn load_saved_channels() -> Result<(Vec<ChannelData>, Vec<ChannelData>), String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() { return Ok((Vec::new(), Vec::new())); }
     let store = Store::open(database).map_err(|error| error.to_string())?;
     let channels = store.load_channels().map_err(|error| error.to_string())?;
-    // SQLite is the startup cache: never wait for remote logo hosts before showing rows.
+    // Paint already-cached artwork in the first library render. Network
+    // resolution happens in the separate background logo task.
     let mut tv_raw = Vec::new();
     let mut radio_raw = Vec::new();
     for channel in &channels {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
-        let entry = (channel.name.clone(), detail, channel.url.to_string(), None, channel.tvg_id.clone(), None, None,
+        let cached = cached_logo_path(channel.logo.as_ref());
+        let entry = (channel.name.clone(), detail, channel.url.to_string(), cached, channel.tvg_id.clone(), None, None,
             channel.attributes.get("cosmic-fritz-tv-quality").and_then(|quality| match quality.as_str() { "hd" => Some(true), "sd" => Some(false), _ => None }));
         if channel.kind == fritz_tv_core::ChannelKind::Tv { tv_raw.push(entry); } else { radio_raw.push(entry); }
     }
