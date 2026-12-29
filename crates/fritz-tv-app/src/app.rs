@@ -2544,10 +2544,9 @@ impl TvApp {
         let channel_list_width = channels.iter()
             .filter(|channel| !self.favorites_only || self.favorite_urls.contains(&channel.url))
             .filter_map(|channel| channel.logo.as_deref())
-            .map(|path| channel_logo_display_size(path).0)
-            .fold(276.0_f32, f32::max)
-            .add(56.0)
-            .min(320.0);
+            (.map(|path| channel_logo_display_size(path).0)
+                .fold(276.0_f32, f32::max) + 56.0)
+                .min(320.0);
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(8);
         list = list.push(widget::row::with_capacity(1)
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
