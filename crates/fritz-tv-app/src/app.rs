@@ -816,9 +816,12 @@ impl cosmic::Application for TvApp {
         if self.playback_active || self.recording_active {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
-            let frame_interval = if !self.playback_active || self.page != Page::Tv {
+            let active_player = if self.active_tuner_tab == 0 { self.player.as_ref() }
+                else { self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| &tab.player) };
+            let video_visible = self.page == Page::Tv || self.pip_mode;
+            let frame_interval = if !self.playback_active || !video_visible {
                 Duration::from_secs(1)
-            } else { self.player.as_ref()
+            } else { active_player
                 .and_then(Player::latest_frame)
                 .filter(|frame| frame.fps_n > 0 && frame.fps_d > 0)
                 .map(|frame| Duration::from_nanos(
