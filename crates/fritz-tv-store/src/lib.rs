@@ -609,6 +609,22 @@ mod tests {
     }
 
     #[test]
+    fn startup_marks_overdue_pending_recordings_as_missed() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-missed".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now - 60, ends_at: now + 1800,
+            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert_eq!(store.recover_interrupted_recordings().unwrap(), 1);
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "missed");
+    }
+
+    #[test]
     fn pending_scheduled_recordings_can_be_cancelled() {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
