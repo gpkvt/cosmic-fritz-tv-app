@@ -2091,17 +2091,24 @@ impl cosmic::Application for TvApp {
                     // without requiring a good RTCP quality reading: the status
                     // packet itself can be stale or missing after a stream failure.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    let stale = video_age >= Duration::from_secs(3);
-                    let rtp_stalled = self.satip_rtp_activity.lock().ok()
+                    let stale = video_age >= Duration::from_secs(5);
+                    // A receiver task ending is not, by itself, proof that the
+                    // SAT>IP transport is dead: datagrams may still be arriving and
+                    // the decoder may simply be waiting for its next usable frame.
+                    // In particular, never tear down a session while valid RTP has
+                    // arrived recently. Doing so resets demux/decoder acquisition and
+                    // can create the repeating ~60-second reconnect cycle seen with
+                    // FRITZ!Box sessions.
+                    let last_rtp_age = self.satip_rtp_activity.lock().ok()
                         .and_then(|activity| *activity)
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
-                    // Do not tear down a healthy SAT>IP transport just because
-                    // the decoder has not produced a frame yet. Re-tuning while RTP
-                    // is still arriving repeatedly resets the rolling live-edge queue and
-                    // prevents the demuxer/decoder from recovering. Only reconnect
-                    // when the RTP transport itself is idle or its receiver task ended.
+                        .map(|at| at.elapsed());
+                    let rtp_stalled = last_rtp_age
+                        .is_none_or(|age| age >= Duration::from_secs(5));
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
-                    stale && (rtp_stalled || receiver_finished) && cooled_down
+                    // Even if the receiver task ended, wait for a confirmed RTP
+                    // silence window before reconnecting. This also tolerates brief
+                    // UDP scheduling gaps without discarding a recoverable pipeline.
+                    stale && rtp_stalled && cooled_down
                 });
                 if let Some(index) = recovery_channel {
                     // Reconnect the selected TV service in the background without
