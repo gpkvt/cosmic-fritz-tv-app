@@ -90,6 +90,8 @@ pub struct PlaybackStats {
     pub input_buffer_capacity_bytes: u64,
     pub input_buffer_buffers: u64,
     pub input_buffer_capacity_buffers: u64,
+    pub input_buffer_time_ns: u64,
+    pub input_buffer_capacity_time_ns: u64,
     pub video_queue_ns: u64,
     pub video_queue_capacity_ns: u64,
     pub audio_queue_ns: u64,
@@ -282,6 +284,10 @@ impl Player {
         appsrc.set_property("block", false);
         appsrc.set_property("max-bytes", 8 * 1024 * 1024u64);
         appsrc.set_property("max-buffers", 8192u64);
+        // Bound source backlog by media time as well as bytes. This keeps a
+        // decoder stall from accumulating several seconds of stale live TV
+        // when a low-bitrate service would otherwise stay below max-bytes.
+        appsrc.set_property("max-time", 2_000_000_000u64);
         appsrc.set_property_from_str("leaky-type", "downstream");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
             .field("media", "video")
@@ -468,6 +474,8 @@ impl Player {
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
             input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
             input_buffer_capacity_buffers: appsrc.property::<u64>("max-buffers"),
+            input_buffer_time_ns: appsrc.property::<u64>("current-level-time"),
+            input_buffer_capacity_time_ns: appsrc.property::<u64>("max-time"),
             video_queue_ns: video_queue.property::<u64>("current-level-time"),
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
