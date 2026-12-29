@@ -183,7 +183,7 @@ pub fn spawn_recording_reader(
     cursor: std::sync::Arc<std::sync::Mutex<Option<RecordingCursor>>>,
     input: super::TsInput,
     bitrate_bits_per_second: u64,
-    growing: bool,
+    growing: std::sync::Arc<std::sync::atomic::AtomicBool>,
     paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<Result<(), super::PlaybackError>>> {
@@ -240,7 +240,7 @@ pub fn spawn_recording_reader(
                         );
                         thread::sleep(delay.saturating_sub(started.elapsed()));
                     }
-                    Some(Ok(None)) if growing => thread::sleep(Duration::from_millis(25)),
+                    Some(Ok(None)) if growing.load(Ordering::Acquire) => thread::sleep(Duration::from_millis(25)),
                     Some(Ok(None)) => {
                         input.end_of_stream()?;
                         break;
