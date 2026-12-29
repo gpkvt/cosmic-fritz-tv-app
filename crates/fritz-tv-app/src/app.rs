@@ -2607,7 +2607,8 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(28.0)))
+                        .width(Length::Fixed(28.0))
+                        .height(Length::Fixed(532.0)))
                     .spacing(8)
                     .align_y(Alignment::Center);
                 let is_drop_target = self.drag_target == Some((Page::Tv, index)) && self.drag_source.is_some();
