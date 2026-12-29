@@ -5685,27 +5685,6 @@ fn app_data_dir() -> Result<PathBuf, String> {
 
 
 
-pub(crate) async fn shared_tuner_pool(
-    pools: &Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
-    server: SocketAddr,
-) -> Result<TunerPool, String> {
-    if let Some(pool) = pools.lock()
-        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?
-        .get(&server).cloned()
-    {
-        return Ok(pool);
-    }
-
-    // SAT>IP SDP declares the number of frontends for each delivery system.
-    // Use the advertised DVB-C count exactly; do not silently substitute a
-    // fixed/default number when discovery fails.
-    let discovered = TunerPool::discover(server, 15000).await
-        .map_err(|error| format!("Could not discover SAT>IP DVB-C tuner capacity: {error}"))?;
-    let mut registry = pools.lock()
-        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
-    Ok(registry.entry(server).or_insert(discovered).clone())
-}
-
 fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
     if let Ok(mut entries) = queue.lock() {
         if entries.len() < 10_000 && !entries.iter().any(|entry| entry.id == programme.id) {
@@ -5750,7 +5729,7 @@ async fn run_background_epg_scan(
     loop {
         let mut tuner_busy = false;
         for (server, params) in &transponders {
-            let pool = match shared_tuner_pool(&pools, *server).await {
+            let pool = match crate::satip_pool::shared_tuner_pool(&pools, *server).await {
                 Ok(pool) => pool,
                 Err(_) => continue,
             };
@@ -5859,7 +5838,7 @@ async fn run_satip_stream(
         *slot = Some("Discovering SAT>IP tuner capacity…".into());
     }
     let pool = tokio::select! {
-        result = shared_tuner_pool(&tuner_pools, server) => result?,
+        result = crate::satip_pool::shared_tuner_pool(&tuner_pools, server) => result?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut slot) = progress.lock() {
