@@ -911,6 +911,17 @@ impl cosmic::Application for TvApp {
                     self.pip_mode = true;
                     self.page = Page::Guide;
                     self.status = format!("PiP now mirrors tuner {} without consuming another tuner.", index + 1);
+                    if self.fullscreen_video {
+                        self.fullscreen_video = false;
+                        if let Some(id) = self.core.main_window_id() {
+                            return Task::batch([
+                                cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
+                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                                cosmic::iced::window::toggle_decorations(id)
+                                    .map(|_: ()| cosmic::Action::App(Message::Noop)),
+                            ]);
+                        }
+                    }
                 } else { self.status = format!("Tune a channel on tuner {} before using it in PiP.", index + 1); }
             }
             Message::TuneTunerTab(tab_index, channel_index) => {
