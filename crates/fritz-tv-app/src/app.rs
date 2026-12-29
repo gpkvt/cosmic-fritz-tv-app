@@ -1675,13 +1675,13 @@ impl TvApp {
                     .padding([5, 8])
                     .width(Length::Fill)
                     .style(move |_| {
-                        // Keep EPG text readable over bright COSMIC accent
-                        // colors by using a near-black surface for every row.
-                        // The current programme gets a restrained accent tint.
+                        // Use light-touch translucent charcoal surfaces so
+                        // the EPG remains readable without becoming a solid
+                        // black block over the video.
                         let background = if is_current {
-                            cosmic::iced::Color::from_rgba(0.035, 0.04, 0.05, 0.98)
+                            cosmic::iced::Color::from_rgba(0.055, 0.06, 0.07, 0.76)
                         } else {
-                            cosmic::iced::Color::from_rgba(0.015, 0.02, 0.025, 0.94)
+                            cosmic::iced::Color::from_rgba(0.035, 0.04, 0.05, 0.48)
                         };
                         widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(background))
@@ -1817,7 +1817,7 @@ impl TvApp {
         .style(move |_| {
             widget::container::Style::default().background(
                 cosmic::iced::Background::Color(
-                    cosmic::iced::Color::from_rgba(0.025, 0.03, 0.04, 0.97)
+                    cosmic::iced::Color::from_rgba(0.045, 0.05, 0.06, 0.78)
                 )
             )
         });
@@ -1830,7 +1830,7 @@ impl TvApp {
             .style(move |_| {
                 widget::container::Style::default().background(
                     cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.008, 0.012, 0.018, 0.97)
+                        cosmic::iced::Color::from_rgba(0.025, 0.03, 0.04, 0.84)
                     )
                 )
             })
