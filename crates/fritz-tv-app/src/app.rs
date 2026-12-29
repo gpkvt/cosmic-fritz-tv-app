@@ -938,7 +938,9 @@ impl cosmic::Application for TvApp {
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_y(Alignment::Start))
-                .spacing(8)
+                // No vertical gap between the navigation tabs and the live
+                // video slot; the only horizontal inset is the channel rail.
+                .spacing(0)
                 .align_x(Alignment::Start)
                 .height(Length::Fill);
             widget::row::with_capacity(2)
