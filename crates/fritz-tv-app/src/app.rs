@@ -1931,6 +1931,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
                 self.signal_bad_since = None;
