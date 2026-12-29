@@ -3493,7 +3493,7 @@ impl TvApp {
             } else {
                 "Default: 14 days after a recording finishes. Automatic cleanup is not active yet; files remain on disk until you delete them manually."
             }))
-            .push(widget::divider::horizontal())
+            .push(widget::divider::horizontal::default())
             .push(widget::text::title3("Recording estimates and cleanup"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("8.0", &self.recording_bitrate_mbps)
@@ -3540,7 +3540,7 @@ impl TvApp {
             } else {
                 "Discovery checks the local network using SSDP, then tries fritz.box DNS if no SAT>IP response is found."
             }))
-            .push(widget::divider::horizontal())
+            .push(widget::divider::horizontal::default())
             .push(widget::text::title3("Manual FRITZ!Box address"))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("192.168.178.1", &self.fritzbox_address)
@@ -3607,7 +3607,7 @@ fn settings_section<'a>(
     widget::container(
         widget::column::with_capacity(2)
             .push(heading)
-            .push(widget::divider::horizontal())
+            .push(widget::divider::horizontal::default())
             .push(content)
             .spacing(12)
     )
