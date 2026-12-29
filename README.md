@@ -51,6 +51,12 @@ Useful targets include `make check`, `make test`, `make fmt`, `make fmt-check`, 
 
 `make` builds the optimized application. `make test` runs tests across the entire workspace.
 
+## Versioning and releases
+
+All workspace crates inherit one version from `[workspace.package]` in the root `Cargo.toml`. Before each release, run `make prepare-release`; this increments the patch version and builds the optimized application. Choose another SemVer component with `make prepare-release VERSION_PART=minor` or `VERSION_PART=major`. For a version-only change, use `make bump-version VERSION_PART=patch` (also accepts `minor` and `major`).
+
+The ordinary `make release` target remains build-only, so routine local builds do not change the version. After preparing a release, review and commit the updated version, then create and push the matching Git tag when publishing it. The preparation target does not commit, tag or publish automatically.
+
 ## SAT>IP
 
 DVB-C tuning is represented as SAT>IP query parameters, for example:
