@@ -2549,12 +2549,10 @@ impl TvApp {
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
         let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(8);
-        list = list.push(widget::row::with_capacity(2)
-            .push(widget::text::title3("Choose channel"))
+        list = list.push(widget::row::with_capacity(1)
             .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
                 .on_press(Message::ToggleChannelFilterMenu)
-                .width(Length::Fixed(24.0)))
-            .spacing(4));
+                .width(Length::Fixed(24.0))));
         if self.channel_filter_menu_open {
             list = list.push(widget::button::text(if self.favorites_only { "Show all channels" } else { "Show favourites" })
                 .on_press(Message::ToggleFavoritesOnly));
