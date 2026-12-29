@@ -1036,6 +1036,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ChannelPointerPress(page, index) => {
+                self.drag_source = None;
                 self.channel_pointer_press = Some((page, index, Instant::now()));
             }
             Message::ChannelPointerRelease(page, index) => {
