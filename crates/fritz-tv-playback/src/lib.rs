@@ -500,10 +500,12 @@ impl Player {
                 .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate timeshift input".into()))?;
             depay.static_pad("src")
                 .ok_or_else(|| PlaybackError::Pipeline("RTP depayloader has no source pad".into()))?
-                .link(&live_pad)?;
+                .link(&live_pad)
+                .map_err(|error| PlaybackError::Pipeline(format!("could not link live RTP selector input: {error:?}")))?;
             timeshift_source.static_pad("src")
                 .ok_or_else(|| PlaybackError::Pipeline("timeshift appsrc has no source pad".into()))?
-                .link(&timeshift_pad)?;
+                .link(&timeshift_pad)
+                .map_err(|error| PlaybackError::Pipeline(format!("could not link timeshift selector input: {error:?}")))?;
             selector.set_property("active-pad", &live_pad);
             live_selector_pad = Some(live_pad);
             timeshift_selector_pad = Some(timeshift_pad);
@@ -676,7 +678,7 @@ impl Player {
         } else {
             self.ts_live_selector_pad.as_ref()
         }.ok_or_else(|| PlaybackError::Pipeline("input-selector source pad is missing".into()))?;
-        selector.set_property("active-pad", &selected);
+        selector.set_property("active-pad", selected);
         // Do not cycle the pipeline through READY here: the UDP receiver must
         // continue publishing RTP throughout a timeshift source transition.
         Ok(())
