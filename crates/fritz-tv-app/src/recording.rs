@@ -2,11 +2,26 @@ use fritz_tv_core::{DvbCParams, RtpPacket, TunerPool};
 use std::{net::SocketAddr, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::{io::AsyncWriteExt, sync::oneshot};
 
+pub fn list_recordings() -> Vec<(String, u64)> {
+    let Ok(directory) = recordings_dir() else { return Vec::new(); };
+    let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new(); };
+    let mut files = entries.filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("ts") { return None; }
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() { return None; }
+            Some((path.file_name()?.to_string_lossy().into_owned(), metadata.len(), metadata.modified().ok()))
+        }).collect::<Vec<_>>();
+    files.sort_by_key(|(_, _, modified)| *modified);
+    files.into_iter().rev().map(|(name, size, _)| (name, size)).collect()
+}
+
 fn safe_name(value: &str) -> String {
     let name = value.chars().map(|ch| {
         if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') { ch } else { '_' }
     }).collect::<String>();
-    let name = name.trim_matches(['.', '_', '-']);
+    let name = name.trim_matches(|ch| matches!(ch, '.' | '_' | '-'));
     if name.is_empty() { "Recording".into() } else { name.chars().take(100).collect() }
 }
 
@@ -55,7 +70,7 @@ pub async fn record(
     std::fs::create_dir_all(&directory).map_err(|error| format!("Cannot create recording directory {}: {error}", directory.display()))?;
     let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let stem = format!("{}-{timestamp}", safe_name(&title));
-    let temporary = unique_path(&directory, &stem, "ts.part");
+    let temporary = unique_path(&directory, &stem, "part");
     let final_path = temporary.with_extension("ts");
     let mut file = tokio::fs::File::create(&temporary).await
         .map_err(|error| format!("Cannot create {}: {error}", temporary.display()))?;
