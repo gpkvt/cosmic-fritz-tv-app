@@ -88,6 +88,8 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
 pub struct PlaybackStats {
     pub input_buffer_bytes: u64,
     pub input_buffer_capacity_bytes: u64,
+    pub input_buffer_buffers: u64,
+    pub input_buffer_capacity_buffers: u64,
     pub video_queue_ns: u64,
     pub video_queue_capacity_ns: u64,
     pub audio_queue_ns: u64,
@@ -270,6 +272,10 @@ impl Player {
         // the RTP header's 90 kHz timestamps to reconstruct media presentation
         // timing. Leaving PTS unset makes the jitter calculation unreliable.
         appsrc.set_property("do-timestamp", true);
+        // This application pushes buffers directly and does not use appsrc's
+        // need-data/enough-data/seek-data signals. Disable their per-buffer
+        // emission overhead on the high-rate SAT>IP receive path.
+        appsrc.set_property("emit-signals", false);
         // Never let downstream decoding stall the UDP receive task. Keep
         // a bounded queue and discard the oldest queued RTP datagrams only
         // under sustained overload; the RTP jitter buffer then detects gaps.
@@ -460,6 +466,8 @@ impl Player {
         Some(PlaybackStats {
             input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
+            input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
+            input_buffer_capacity_buffers: appsrc.property::<u64>("max-buffers"),
             video_queue_ns: video_queue.property::<u64>("current-level-time"),
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
