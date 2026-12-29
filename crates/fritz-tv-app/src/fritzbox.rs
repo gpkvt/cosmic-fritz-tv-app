@@ -270,10 +270,19 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         ("qvcplus", "qvc_plus"), ("hse24extra", "hse24_extra"),
         ("hse24", "hse24"), ("channel21", "channel21"),
         ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
-        ("sonnenklartv", "sonnenklar"), ("welt", "n24"),
+        ("sonnenklartv", "sonnenklar"), ("welt", "n24"), ("n24doku", "n24"),
+        ("radiobremen", "radio_bremen"), ("rtl", "rtl"), ("sat1", "sat1"),
+        ("kabel1", "kabel1"), ("kabel1doku", "kabel1_doku"),
         ("ntv", "ntv"), ("cnn", "cnn"), ("bloomberg", "bloomberg"),
-        ("ardalpha", "ard_alpha"), ("kabel1doku", "kabel1_doku"),
-        ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
+        ("ardalpha", "ard_alpha"), ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
+        // These names are used by FRITZ!Box's legacy compact logo endpoint;
+        // the public archive does not currently list corresponding flat assets.
+        ("df1", "df1"), ("kbsworld", "kbsworld"), ("shoplc", "shoplc"),
+        ("dokusat", "dokusat"), ("france2", "france2"), ("france3", "france3"),
+        ("france5", "france5"), ("11international", "11international"),
+        ("tvr", "tvr"), ("deluxemusic", "deluxemusic"),
+        ("schlagerdeluxe", "schlagerdeluxe"), ("spirittv", "spirittv"),
+        ("ewtntv", "ewtn"),
     ];
     let canonical = aliases.iter().find(|(alias, _)| compact == *alias)
         .map(|(_, filename)| *filename)
@@ -426,6 +435,25 @@ mod tests {
             avm_logo_url("1-2-3.TV HD", "hd").unwrap().path(),
             "/tv/logos/hd/einszweidrei_tv_hd.png"
         );
+    }
+
+    #[test]
+    fn resolves_additional_german_and_international_channel_aliases() {
+        let cases = [
+            ("Radio Bremen", "/tv/logos/radio/radio_bremen.png"),
+            ("RTL", "/tv/logos/rtl.png"),
+            ("SAT.1", "/tv/logos/sat1.png"),
+            ("Kabel 1", "/tv/logos/kabel1.png"),
+            ("N24 Doku", "/tv/logos/n24.png"),
+            ("Kabel 1 Doku", "/tv/logos/kabel1_doku.png"),
+            ("France 2", "/tv/logos/france_2.png"),
+            ("1+1 International", "/tv/logos/11_international.png"),
+            ("Deluxe Music", "/tv/logos/deluxe_music.png"),
+            ("EWTN TV", "/tv/logos/ewtn.png"),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(avm_logo_url(name, if name == "Radio Bremen" { "radio" } else { "sd" }).unwrap().path(), expected, "{name}");
+        }
     }
 
     #[test]
