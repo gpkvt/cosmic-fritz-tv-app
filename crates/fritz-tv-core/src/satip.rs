@@ -444,7 +444,6 @@ impl<'a> RtpPacket<'a> {
 struct PortReservation {
     port: Option<u16>,
     available_ports: Arc<Mutex<Vec<u16>>>,
-    capacity: usize,
 }
 
 impl PortReservation {
