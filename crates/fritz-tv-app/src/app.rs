@@ -1565,7 +1565,7 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(3_000)) {
+                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (1_000..=15_000).contains(ms)).unwrap_or(10_000)) {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -4605,7 +4605,7 @@ fn load_network_buffer_ms() -> String {
 }
 
 fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
-    if !(500..=5_000).contains(&milliseconds) {
+    if !(1_000..=15_000).contains(&milliseconds) {
         return Err("Network buffer must be between 1000 and 15000 milliseconds.".into());
     }
     let dir = app_data_dir()?;
