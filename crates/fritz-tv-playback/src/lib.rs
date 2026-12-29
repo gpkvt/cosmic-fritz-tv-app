@@ -1,3 +1,5 @@
+pub mod recording;
+pub use recording::RecordingCursor;
 pub mod timeshift;
 pub use timeshift::{TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter};
 
