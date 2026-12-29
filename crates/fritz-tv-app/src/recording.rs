@@ -63,10 +63,13 @@ pub async fn record(
     let server = addresses.find(SocketAddr::is_ipv4)
         .ok_or("SAT>IP server has no IPv4 address")?;
     let pool = crate::app::shared_tuner_pool(&pools, server).await?;
+    // Live viewing holds its own lease in this same pool. try_tune only
+    // succeeds when another frontend is free; it never queues behind playback
+    // and can therefore never take over the viewer's tuner.
     let lease = tokio::select! {
         result = pool.try_tune(&params) => result
             .map_err(|error| format!("Could not acquire recording tuner: {error}"))?
-            .ok_or("All FRITZ!Box tuners are busy; recording was not started")?,
+            .ok_or("No spare FRITZ!Box tuner is available; recording was not started so live viewing can continue")?,
         _ = &mut stop => return Err("Recording cancelled before tuner allocation".into()),
     };
     let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
