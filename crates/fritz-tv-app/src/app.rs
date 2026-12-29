@@ -3345,15 +3345,20 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
                 });
                 if !avm_generated {
                     if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
-                }
-                if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-                    if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-                }
-                if avm_generated {
-                    if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+                    if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+                        if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+                    }
+                } else if let Some(path) = cached_logo(channel.logo.as_ref()).await {
+                    return Some(path);
                 }
                 let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
-                cached_logo(derived.as_ref()).await
+                if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
+                if avm_generated {
+                    if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+                        if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+                    }
+                }
+                None
             }
         })).await;
         for (channel, logo) in batch.iter().zip(logos) {
