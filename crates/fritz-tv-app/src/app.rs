@@ -52,6 +52,7 @@ pub enum Message {
     ChannelPointerPress(Page, usize),
     ChannelPointerRelease(Page, usize),
     ToggleFavoritesOnly,
+    ToggleChannelFilterMenu,
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
@@ -135,6 +136,7 @@ pub struct TvApp {
     radio_channels: Vec<ChannelEntry>,
     favorite_urls: HashSet<String>,
     favorites_only: bool,
+    channel_filter_menu_open: bool,
     drag_source: Option<(Page, usize)>,
     channel_pointer_press: Option<(Page, usize, Instant)>,
     player: Option<Player>,
@@ -282,6 +284,7 @@ impl cosmic::Application for TvApp {
             radio_channels: Vec::new(),
             favorite_urls,
             favorites_only,
+            channel_filter_menu_open: false,
             drag_source: None,
             channel_pointer_press: None,
             player,
@@ -1024,7 +1027,13 @@ impl cosmic::Application for TvApp {
                     Err(error) => self.status = format!("Could not save favourites: {error}"),
                 }
             }
-            Message::ToggleFavoritesOnly => { self.favorites_only = !self.favorites_only; }
+            Message::ToggleFavoritesOnly => {
+                self.favorites_only = !self.favorites_only;
+                self.channel_filter_menu_open = false;
+            }
+            Message::ToggleChannelFilterMenu => {
+                self.channel_filter_menu_open = !self.channel_filter_menu_open;
+            }
             Message::StartChannelDrag(page, index) => {
                 self.drag_source = Some((page, index));
                 self.channel_pointer_press = None;
@@ -2532,11 +2541,17 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(3);
+        let mut list = widget::column::with_capacity(channels.len().max(1)).spacing(1);
         list = list.push(widget::row::with_capacity(2)
             .push(widget::text::title3("TV CHANNELS"))
-            .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
-            .spacing(10));
+            .push(widget::button::text(if self.channel_filter_menu_open { "▴" } else { "▾" })
+                .on_press(Message::ToggleChannelFilterMenu)
+                .width(Length::Fixed(24.0)))
+            .spacing(4));
+        if self.channel_filter_menu_open {
+            list = list.push(widget::button::text(if self.favorites_only { "Show all channels" } else { "Show favourites" })
+                .on_press(Message::ToggleFavoritesOnly));
+        }
         if channels.is_empty() {
             list = list.push(widget::text::body("No channels loaded. Import an M3U or M3U8 playlist to get started."));
         } else {
@@ -2549,8 +2564,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(68.0)).height(Length::Fixed(38.0)))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                             .width(Length::Fixed(48.0)).height(Length::Fixed(27.0)))
+                            .width(Length::Fixed(52.0)).height(Length::Fixed(30.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2560,7 +2575,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                            .width(Length::Fixed(52.0)).height(Length::Fixed(30.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -2570,7 +2585,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(74.0)).height(Length::Fixed(44.0))
+                            .width(Length::Fixed(52.0)).height(Length::Fixed(30.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::ChannelPointerPress(Page::Tv, index))
@@ -2582,7 +2597,7 @@ impl TvApp {
                 let drag_handle: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(widget::text::caption("⠿"))
-                            .width(Length::Fixed(14.0)).height(Length::Fixed(30.0))
+                            .width(Length::Fixed(10.0)).height(Length::Fixed(20.0))
                             .center_y(Length::Fill).center_x(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
@@ -2593,19 +2608,19 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(24.0)))
+                        .width(Length::Fixed(18.0)))
                     .align_y(Alignment::Center);
                 list = list.push(widget::container(
                     widget::row::with_capacity(3)
                         .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                        .spacing(3)
+                        .spacing(1)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 2, 0, 0]));
+                .padding(0));
             }
         }
 
