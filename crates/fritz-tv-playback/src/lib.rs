@@ -365,7 +365,9 @@ impl Player {
         teletext_decoder.set_property("subpage", -1i32);
 
         appsrc.set_property("is-live", true);
-        appsrc.set_property("format", gst::Format::Time);
+        // RTP is timestamped in running-time; raw MPEG-TS is a byte stream
+        // whose PCR/PTS values are recovered by tsdemux.
+        appsrc.set_property("format", if rtp_source { gst::Format::Time } else { gst::Format::Bytes });
         // Timestamp each incoming RTP datagram with its arrival running-time.
         // rtpjitterbuffer uses these PTS values to measure network jitter and
         // the RTP header's 90 kHz timestamps to reconstruct media presentation
