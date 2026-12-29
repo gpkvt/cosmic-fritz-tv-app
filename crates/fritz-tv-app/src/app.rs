@@ -1838,10 +1838,9 @@ impl cosmic::Application for TvApp {
                         match result {
                             Ok(jobs) => {
                                 self.scheduled_recordings = jobs;
-                                let lead = pre_roll_seconds / 60;
-                                self.status = format!("Recording scheduled: {} · starts {} minutes before the programme. Keep the app running.", programme.title, lead);
+                                self.status = format!("Recording scheduled: {} · starts 5 minutes before and ends 10 minutes after the programme. Keep the app running.", programme.title);
                                 let _ = notify_rust::Notification::new().summary("Recording scheduled")
-                                    .body(&format!("{} · {} minute lead-in", programme.title, lead))
+                                    .body(&format!("{} · 5 minutes early, 10 minutes late", programme.title))
                                     .appname("COSMIC FRITZ! TV").show();
                             }
                             Err(error) => self.status = format!("Could not schedule recording: {error}"),
