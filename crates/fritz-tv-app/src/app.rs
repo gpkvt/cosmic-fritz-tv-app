@@ -1906,13 +1906,11 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         widget::image(handle).width(Length::Fixed(104.0)).height(Length::Fixed(58.0)).into()
                     })
-                    .unwrap_or_else(|| cosmic::iced::widget::Space::new()
-                        .width(Length::Fixed(104.0)).height(Length::Fixed(58.0)).into());
+                    .unwrap_or_else(|| widget::container(widget::text::title2("▣"))
+                        .width(Length::Fixed(104.0)).height(Length::Fixed(58.0))
+                        .center_x(Length::Fill).center_y(Length::Fill).into());
                 let selected: Element<'_, Message> = widget::button::custom(
-                    widget::container(widget::row::with_capacity(2)
-                        .push(logo)
-                        .push(widget::text::body(&channel.name).width(Length::Fill))
-                        .spacing(10).align_y(Alignment::Center))
+                    widget::container(logo)
                         .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
                     .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
@@ -2295,13 +2293,11 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         widget::image(handle).width(Length::Fixed(56.0)).height(Length::Fixed(56.0)).into()
                     })
-                    .unwrap_or_else(|| cosmic::iced::widget::Space::new()
-                        .width(Length::Fixed(56.0)).height(Length::Fixed(56.0)).into());
+                    .unwrap_or_else(|| widget::container(widget::text::title2("♫"))
+                        .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
+                        .center_x(Length::Fill).center_y(Length::Fill).into());
                 let selected: Element<'_, Message> = widget::button::custom(
-                    widget::container(widget::row::with_capacity(2)
-                        .push(logo)
-                        .push(widget::text::body(&station.name).width(Length::Fill))
-                        .spacing(10).align_y(Alignment::Center))
+                    widget::container(logo)
                         .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
                     .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&station.url);
@@ -3024,7 +3020,16 @@ fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
             consumed[index] = true;
         }
     }
-    grouped
+    deduplicate_channel_entries(grouped)
+}
+
+fn deduplicate_channel_entries(channels: Vec<ChannelData>) -> Vec<ChannelData> {
+    let mut seen_urls = HashSet::new();
+    let mut seen_names = HashSet::new();
+    channels.into_iter().filter(|channel| {
+        let identity = normalized_channel_identity(&channel.0);
+        seen_urls.insert(channel.2.clone()) && seen_names.insert(identity)
+    }).collect()
 }
 
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
