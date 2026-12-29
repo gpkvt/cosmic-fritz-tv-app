@@ -3661,26 +3661,7 @@ impl TvApp {
                 .push(widget::text::title3("Current recording"))
                 .push(recording_controls)
                 .padding(12))
-                .width(Length::Fill))
-            .push(widget::text::title3("Scheduled recordings"))
-            .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
-            .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
-            .push(widget::text::title3("Recording library"))
-            .push(widget::text::caption("Rename completed recordings or delete completed and preserved partial recordings. Active recordings are protected."))
-            .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
-            .push(widget::text::title3("Series rules"))
-            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
-        if self.recording_rules.is_empty() {
-            content = content.push(widget::text::body(
-                "No series rules saved. Open programme information on a show and choose Record all future occurrences."
-            ));
-        } else {
-            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(150.0)));
-        }
-        content = content
-            .push(widget::text::title3("Upcoming recording windows"))
-            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
-            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
+                .width(Length::Fill));
         if self.recording_playback_active {
             let filename = self.recording_playback_filename.as_deref().unwrap_or("Recording");
             let behind = self.recording_playback_cursor.lock().ok()
@@ -3707,6 +3688,25 @@ impl TvApp {
                 .width(Length::Fill)
                 .padding([10, 12]));
         }
+        content = content.push(widget::text::title3("Scheduled recordings"))
+            .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
+            .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
+            .push(widget::text::title3("Recording library"))
+            .push(widget::text::caption("Rename completed recordings or delete completed and preserved partial recordings. Active recordings are protected."))
+            .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
+            .push(widget::text::title3("Series rules"))
+            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
+        if self.recording_rules.is_empty() {
+            content = content.push(widget::text::body(
+                "No series rules saved. Open programme information on a show and choose Record all future occurrences."
+            ));
+        } else {
+            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(150.0)));
+        }
+        content = content
+            .push(widget::text::title3("Upcoming recording windows"))
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
+            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
         if count == 0 {
             content = content.push(widget::text::body(
                 "No matching future EPG occurrences are currently available. Saved rules remain available for future guide updates."
