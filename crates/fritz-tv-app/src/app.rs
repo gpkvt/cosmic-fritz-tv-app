@@ -42,6 +42,8 @@ pub enum Message {
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
+    FullscreenActivity,
+    FullscreenIdleTick,
     ImportPlaylist,
     PlaylistLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
     FritzBoxAutoSyncLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>, String), String>),
@@ -173,6 +175,8 @@ pub struct TvApp {
     playback_paused: bool,
     prefer_hd: bool,
     fullscreen_video: bool,
+    fullscreen_infobar_visible: bool,
+    fullscreen_infobar_until: Option<Instant>,
     pip_mode: bool,
     pip_channel: Option<usize>,
     pip_tuner_tab: Option<usize>,
@@ -333,6 +337,8 @@ impl cosmic::Application for TvApp {
             playback_paused: false,
             prefer_hd: true,
             fullscreen_video: false,
+            fullscreen_infobar_visible: true,
+            fullscreen_infobar_until: None,
             pip_mode: false,
             pip_channel: None,
             pip_tuner_tab: None,
@@ -414,7 +420,7 @@ impl cosmic::Application for TvApp {
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
             let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                video_shader_view(frame)
+                video_shader_view(frame, true)
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
@@ -482,7 +488,7 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            if self.fullscreen_infobar_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                 let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 let now = chrono::Utc::now().timestamp();
                 let current_show = selected_channel.and_then(|channel| {
@@ -570,7 +576,8 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.programme_info_visible
+            if self.fullscreen_infobar_visible
+                && self.programme_info_visible
                 && self.video_frame.is_some()
                 && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
             {
@@ -814,7 +821,7 @@ impl cosmic::Application for TvApp {
         if self.pip_mode {
             let pip_name = self.pip_channel.and_then(|index| self.tv_channels.get(index)).map(|channel| channel.name.as_str()).unwrap_or("Choose channel");
             let mini_video: Element<'_, Message> = if let Some(frame) = &self.pip_frame {
-                video_shader_view(frame)
+                video_shader_view(frame, false)
             } else {
                 widget::container(widget::text::body("Buffering…"))
                     .width(Length::Fill).height(Length::Fill)
@@ -849,6 +856,23 @@ impl cosmic::Application for TvApp {
             cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
+        if self.fullscreen_video {
+            subscriptions.push(cosmic::iced::event::listen_with(|event, _status, _window| {
+                match event {
+                    cosmic::iced::Event::Mouse(
+                        cosmic::iced::mouse::Event::CursorMoved { .. }
+                        | cosmic::iced::mouse::Event::ButtonPressed(_)
+                        | cosmic::iced::mouse::Event::WheelScrolled { .. }
+                    ) => Some(Message::FullscreenActivity),
+                    cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed { .. }) => {
+                        Some(Message::FullscreenActivity)
+                    }
+                    _ => None,
+                }
+            }));
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
+                .map(|_| Message::FullscreenIdleTick));
+        }
         if self.fritzbox_discovery_active {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
                 .map(|_| Message::FritzBoxDiscoveryTick));
@@ -896,9 +920,25 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
+            Message::FullscreenActivity => {
+                if self.fullscreen_video {
+                    self.fullscreen_infobar_visible = true;
+                    self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
+                }
+            }
+            Message::FullscreenIdleTick => {
+                if self.fullscreen_video
+                    && self.fullscreen_infobar_until.is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    self.fullscreen_infobar_visible = false;
+                    self.fullscreen_infobar_until = None;
+                }
+            }
             Message::EnterFullscreen => {
                 if !self.fullscreen_video {
                     self.fullscreen_video = true;
+                    self.fullscreen_infobar_visible = true;
+                    self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
                     if let Some(id) = self.core.main_window_id() {
                         return Task::batch([
                             cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Fullscreen)
@@ -913,6 +953,8 @@ impl cosmic::Application for TvApp {
             Message::ExitFullscreen => {
                 if self.fullscreen_video {
                     self.fullscreen_video = false;
+                    self.fullscreen_infobar_until = None;
+                    self.fullscreen_infobar_visible = true;
                     if let Some(id) = self.core.main_window_id() {
                         return Task::batch([
                             cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Windowed)
@@ -2132,6 +2174,12 @@ impl cosmic::Application for TvApp {
                         self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
                     }
                 }
+                if self.fullscreen_video
+                    && self.fullscreen_infobar_until.is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    self.fullscreen_infobar_visible = false;
+                    self.fullscreen_infobar_until = None;
+                }
                 if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
                     self.programme_info_until = None;
@@ -3030,13 +3078,13 @@ impl TvApp {
             if let Some(tiles) = &self.teletext_image {
                 video_image_view(tiles)
             } else if let Some(frame) = &self.video_frame {
-                video_shader_view(frame)
+                video_shader_view(frame, false)
             } else {
                 widget::container(cosmic::iced::widget::Space::new())
                     .width(Length::Fill).height(Length::Fill).into()
             }
         } else if let Some(frame) = &self.video_frame {
-            video_shader_view(frame)
+            video_shader_view(frame, false)
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
@@ -3679,6 +3727,7 @@ impl TvApp {
 #[derive(Debug, Clone)]
 struct VideoProgram {
     frame: VideoFrame,
+    top_aligned: bool,
 }
 
 impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
@@ -3691,13 +3740,14 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
         _cursor: cosmic::iced::mouse::Cursor,
         _bounds: cosmic::iced::Rectangle,
     ) -> Self::Primitive {
-        VideoPrimitive { frame: self.frame.clone() }
+        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned }
     }
 }
 
 #[derive(Debug, Clone)]
 struct VideoPrimitive {
     frame: VideoFrame,
+    top_aligned: bool,
 }
 
 impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
@@ -3792,7 +3842,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             / self.frame.par_d.max(1) as f32)
             / height as f32;
         let mut uniform = Vec::with_capacity(16);
-        for value in [screen_aspect, image_aspect, 0.0_f32, 0.0_f32] {
+        for value in [screen_aspect, image_aspect, if self.top_aligned { 1.0_f32 } else { 0.0_f32 }, 0.0_f32] {
             uniform.extend_from_slice(&value.to_ne_bytes());
         }
         queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
@@ -3872,7 +3922,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         uv.x = (uv.x - 0.5) / content_width + 0.5;
     } else {
         let content_height = video_uniforms.screen_aspect / video_uniforms.image_aspect;
-        uv.y = (uv.y - 0.5) / content_height + 0.5;
+        if (video_uniforms.padding.x > 0.5) {
+            uv.y = uv.y / content_height;
+        } else {
+            uv.y = (uv.y - 0.5) / content_height + 0.5;
+        }
     }
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
@@ -3975,24 +4029,25 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 }
 
-fn video_shader_view(frame: &VideoFrame) -> Element<'_, Message> {
-    // The shader fills the available viewport, while its fragment shader
-    // letterboxes/pillarboxes the source around the viewport centre using
-    // the frame's display aspect ratio. Keep the viewport itself centred on
-    // both axes so fullscreen, main preview and floating PiP share the same
-    // no-stretch/no-crop behavior.
+fn video_shader_view(frame: &VideoFrame, top_aligned: bool) -> Element<'_, Message> {
+    // The shader fills the viewport and preserves display aspect ratio. In
+    // fullscreen, unused vertical space stays below the picture instead of
+    // centring the image; windowed preview and PiP remain centred.
     let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
-        VideoProgram { frame: frame.clone() },
+        VideoProgram { frame: frame.clone(), top_aligned },
     )
     .width(Length::Fill)
     .height(Length::Fill)
     .into();
-    widget::container(video)
+    let container = widget::container(video)
         .width(Length::Fill)
         .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .into()
+        .center_x(Length::Fill);
+    if top_aligned {
+        container.align_y(Alignment::Start).into()
+    } else {
+        container.center_y(Length::Fill).into()
+    }
 }
 
 fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
