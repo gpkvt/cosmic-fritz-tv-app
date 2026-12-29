@@ -874,7 +874,12 @@ impl cosmic::Application for TvApp {
                 return self.update(Message::SelectTunerTab(index));
             }
             Message::SelectTunerTab(index) => {
-                if let Some(entity) = self.tuner_tab_model.iter().find(|entity| self.tuner_tab_model.data::<usize>(*entity) == Some(&index)) {
+                let selected_entity = {
+                    self.tuner_tab_model
+                        .iter()
+                        .find(|entity| self.tuner_tab_model.data::<usize>(*entity) == Some(&index))
+                };
+                if let Some(entity) = selected_entity {
                     self.tuner_tab_model.activate(entity);
                 }
                 if index == self.active_tuner_tab || index > self.tuner_tabs.len() { return Task::none(); }
