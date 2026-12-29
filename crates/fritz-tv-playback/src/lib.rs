@@ -41,33 +41,34 @@ pub enum PlaybackError {
     Stream(String),
 }
 
-/// Prefer installed hardware video decoders when GStreamer exposes them.
-/// Keep GStreamer's normal autoplugging and software decoders available: decodebin
-/// can still choose a software decoder when a hardware factory cannot handle a
-/// particular stream. Respect an explicit administrator/user rank override.
+/// Prefer installed hardware video decoders for formats they advertise.
+/// Give known GPU decoder factories a rank above software decoders so decodebin
+/// tries them first. Decodebin still falls back to software when the hardware
+/// element cannot negotiate the stream's codec profile or memory format.
 fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
-    // Do not override GStreamer's factory ranks. A hardware decoder may be
-    // installed yet lack support for the exact profile, level, interlace mode,
-    // or memory format of a DVB service. decodebin's normal autoplugging and
-    // factory ranks provide the safest hardware/software selection.
     let hardware = [
-        "vah264dec", "vah265dec", "vavp9dec",
+        "vah264dec", "vah265dec", "vavp9dec", "vaav1dec",
         "vaapih264dec", "vaapih265dec",
-        "nvh264dec", "nvh265dec",
+        "nvh264dec", "nvh265dec", "nvav1dec",
         "v4l2h264dec", "v4l2h265dec",
-        "qsvh264dec", "qsvh265dec",
+        "qsvh264dec", "qsvh265dec", "qsvav1dec",
         "amfh264dec", "amfh265dec",
     ];
-    let available: Vec<&str> = hardware.iter()
-        .copied()
-        .filter(|name| gst::ElementFactory::find(name).is_some())
-        .collect();
+    let mut available = Vec::new();
+    for name in hardware {
+        if let Some(factory) = gst::ElementFactory::find(name) {
+            // Rank above the standard PRIMARY software decoder rank. GStreamer
+            // still checks caps/negotiation and can select a software fallback.
+            factory.set_rank(gst::Rank::PRIMARY + 100);
+            available.push(name);
+        }
+    }
     if let Ok(mut entries) = diagnostics.lock() {
         if available.is_empty() {
-            entries.push("Using GStreamer's default decoder selection; no listed hardware decoder factories are installed.".into());
+            entries.push("No supported hardware video decoder factories found; GStreamer will use software decoding.".into());
         } else {
             entries.push(format!(
-                "Using GStreamer's default decoder ranking; available hardware decoders: {}.",
+                "Hardware video decoding preferred (priority rank PRIMARY+100): {}. Software fallback remains enabled.",
                 available.join(", ")
             ));
         }
