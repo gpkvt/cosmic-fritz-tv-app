@@ -41,11 +41,10 @@ pub fn delete_recording(filename: &str) -> Result<(), String> {
         .and_then(|value| value.to_str())
         .ok_or("Invalid recording filename")?;
     if source_name != filename
-        || !source_name.ends_with(".ts")
-        || source_name.ends_with(".partial.ts")
+        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts"))
         || source_name.is_empty()
     {
-        return Err("Only completed recording files can be deleted".into());
+        return Err("Only completed or preserved partial recording files can be deleted".into());
     }
     let directory = recordings_dir()?;
     let path = directory.join(source_name);
@@ -64,8 +63,7 @@ pub fn list_recordings() -> Vec<(String, u64)> {
     let mut files = entries.filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("ts")
-                || path.file_name().and_then(|value| value.to_str()).is_some_and(|name| name.ends_with(".partial.ts")) {
+            if path.extension().and_then(|value| value.to_str()) != Some("ts") {
                 return None;
             }
             let metadata = entry.metadata().ok()?;
