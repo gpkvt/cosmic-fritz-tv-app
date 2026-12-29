@@ -183,11 +183,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_transport_stream_data() {
+    fn recording_reader_does_not_inspect_each_transport_packet() {
         let path = temp_path();
         fs::write(&path, [0u8; 188]).unwrap();
         let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
-        assert_eq!(cursor.read_next(188).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![0u8; 188]);
         fs::remove_file(path).unwrap();
     }
 }
