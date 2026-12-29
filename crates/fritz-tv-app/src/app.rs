@@ -482,11 +482,18 @@ impl cosmic::Application for TvApp {
                 .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
                 .unwrap_or_else(|| "Frames: n/a".to_owned());
-            content = content.push(widget::container(status_row(
-                &self.status, buffer_state, self.buffering_animation_frame,
-                self.playback_bitrate.as_deref().unwrap_or("Unavailable"),
-                &buffer_detail, &frame_detail,
-            ))
+            let status_text = self.status.clone();
+            let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
+            let buffer_state = buffer_state.to_owned();
+            let buffer_detail = buffer_detail;
+            let frame_detail = frame_detail;
+            let frame = self.buffering_animation_frame;
+            content = content.push(widget::container(widget::responsive(move |size| {
+                status_row(
+                    &status_text, &buffer_state, frame, &bitrate,
+                    &buffer_detail, &frame_detail, size.width,
+                )
+            }))
                 .padding([8, 12])
                 .width(Length::Fill));
         }
@@ -3064,11 +3071,15 @@ fn status_row(
     bitrate: &str,
     buffer_detail: &str,
     frame_detail: &str,
+    available_width: f32,
 ) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-    let compact_status = truncate_status(status, 64);
-    let compact_buffer = truncate_status(buffer_detail, 82);
-    let compact_frames = truncate_status(frame_detail, 82);
+    // Recalculate truncation from the live layout width on every resize.
+    let width_chars = (available_width.max(0.0) / 7.2).floor() as usize;
+    let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(8));
+    let detail_chars = width_chars.saturating_sub(18).max(12) / 2;
+    let compact_buffer = truncate_status(buffer_detail, detail_chars);
+    let compact_frames = truncate_status(frame_detail, detail_chars);
     let mut primary = widget::row::with_capacity(4);
     if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
