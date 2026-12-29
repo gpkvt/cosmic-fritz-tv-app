@@ -289,7 +289,7 @@ impl Store {
              WHERE id NOT IN (
                  SELECT id FROM programmes
                  ORDER BY starts_at ASC, id
-                 LIMIT 2500
+                 LIMIT 5000
              )",
             [],
         )?;
@@ -505,10 +505,10 @@ mod tests {
     }
 
     #[test]
-    fn programme_store_is_capped_at_2500_entries() {
+    fn programme_store_is_capped_at_5000_entries() {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
-        for index in 0..2_501 {
+        for index in 0..5_001 {
             let start = now + index;
             let programme = Programme {
                 id: format!("p{index}"), channel_id: "news".into(), title: format!("Programme {index}"),
@@ -518,7 +518,7 @@ mod tests {
             store.upsert_programme(&programme).unwrap();
         }
         store.prune_programmes(now).unwrap();
-        assert_eq!(store.load_programmes().unwrap().len(), 2_500);
+        assert_eq!(store.load_programmes().unwrap().len(), 5_000);
     }
 
     #[test]
