@@ -22,6 +22,8 @@ pub enum VideoColorMatrix { Bt601, Bt709, Bt2020 }
 
 #[derive(Debug, Clone)]
 pub struct VideoFrame {
+    /// Stable identity for this Player instance; separate GPU resources are kept per stream.
+    pub stream_id: u64,
     pub width: u32,
     pub height: u32,
     pub sequence: u64,
@@ -167,6 +169,7 @@ impl OutputRateState {
 }
 
 pub struct Player {
+    stream_id: u64,
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
@@ -253,10 +256,13 @@ impl TsInput {
     }
 }
 
+static NEXT_STREAM_ID: AtomicU64 = AtomicU64::new(1);
+
 impl Player {
     pub fn new() -> Result<Self, PlaybackError> {
         gst::init()?;
 
+        let stream_id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
         let video_frame_sequence = Arc::new(AtomicU64::new(0));
@@ -266,7 +272,7 @@ impl Player {
         let audio_last_buffer_ns = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         prefer_hardware_video_decoders(&diagnostics);
-        let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone());
+        let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone(), stream_id);
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
         let audio_sink = make_audio_sink("audio_output")?;
@@ -274,6 +280,7 @@ impl Player {
         playbin.set_property("audio-sink", &audio_sink);
 
         Ok(Self {
+            stream_id,
             playbin,
             ts_pipeline: None,
             ts_appsrc: None,
@@ -745,8 +752,8 @@ impl Player {
             }
             gst::PadProbeReturn::Ok
         });
-        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Nv12);
-        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), VideoPixelFormat::Rgba);
+        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Nv12, self.stream_id);
+        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), VideoPixelFormat::Rgba, self.stream_id);
         // Observe audio at the sink boundary: pad linking alone does not prove
         // that decoded audio is being delivered. The probe only updates atomics
         // and never parses, copies, logs or waits on the media data.
@@ -988,10 +995,11 @@ fn make_video_sink(
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     sequence: Arc<AtomicU64>,
     last_sample_ns: Arc<AtomicU64>,
+    stream_id: u64,
 ) -> gst_app::AppSink {
     let caps = gst::Caps::builder("video/x-raw").field("format", "NV12").build();
     let appsink = gst_app::AppSink::builder().caps(&caps).build();
-    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Nv12);
+    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Nv12, stream_id);
     appsink
 }
 
@@ -1001,6 +1009,7 @@ fn configure_video_sink(
     sequence: Arc<AtomicU64>,
     last_sample_ns: Arc<AtomicU64>,
     pixel_format: VideoPixelFormat,
+    stream_id: u64,
 ) {
     let frame_target = latest_frame;
     let frame_sequence = sequence;
@@ -1085,6 +1094,7 @@ fn configure_video_sink(
                 let pixel_aspect = info.par();
                 if let Ok(mut latest) = frame_target.lock() {
                     *latest = Some(VideoFrame {
+                        stream_id,
                         width, height, sequence: id,
                         fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
