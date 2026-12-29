@@ -1318,15 +1318,22 @@ impl cosmic::Application for TvApp {
                 let capacity = self.timeshift_capacity_gib.parse::<u32>();
                 match capacity {
                     Ok(gib) if (1..=16).contains(&gib) => {
-                        match save_timeshift_directory(&self.timeshift_directory)
-                            .and_then(|_| save_timeshift_capacity_gib(gib))
-                            .and_then(|_| open_timeshift_store(&self.timeshift_directory, &self.timeshift_capacity_gib)) {
-                            Ok(store) => {
-                                self.timeshift_store = Some(store);
-                                self.status = format!("Timeshift storage set to {} with a {} GiB circular limit. It applies to the next channel tune.", self.timeshift_directory, gib);
+                        let saved = save_timeshift_directory(&self.timeshift_directory)
+                            .and_then(|_| save_timeshift_capacity_gib(gib));
+                        match saved {
+                            Err(error) => self.status = format!("Could not save timeshift storage settings: {error}"),
+                            Ok(()) if self.playback_active => {
+                                self.status = format!("Timeshift storage settings saved. They will be applied safely on the next channel tune.");
                             }
-                            Err(error) => {
-                                self.status = format!("Could not apply timeshift storage settings: {error}");
+                            Ok(()) => {
+                                match configure_timeshift_store(
+                                    &mut self.timeshift_store,
+                                    &self.timeshift_directory,
+                                    &self.timeshift_capacity_gib,
+                                ) {
+                                    Ok(()) => self.status = format!("Timeshift storage set to {} with a {} GiB circular limit.", self.timeshift_directory, gib),
+                                    Err(error) => self.status = format!("Could not apply timeshift storage settings: {error}"),
+                                }
                             }
                         }
                     }
@@ -1825,6 +1832,14 @@ impl cosmic::Application for TvApp {
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
                                     .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
+                                if let Err(error) = configure_timeshift_store(
+                                    &mut self.timeshift_store,
+                                    &self.timeshift_directory,
+                                    &self.timeshift_capacity_gib,
+                                ) {
+                                    self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
+                                    self.timeshift_store = None;
+                                }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = match timeshift_store.as_ref() {
                                     Some(store) => match TimeshiftWriter::spawn(store.clone(), 2048) {
@@ -4906,6 +4921,34 @@ fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity_gib: &str) -> Result<(), String> {
+    let path = Path::new(directory.trim());
+    if !path.is_absolute() {
+        return Err("Timeshift directory must be an absolute path.".into());
+    }
+    let gib = capacity_gib.trim().parse::<u32>()
+        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
+    if !(1..=16).contains(&gib) {
+        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    }
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
+    store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64)
+        .map_err(|error| error.to_string())
+}
+
+fn configure_timeshift_store(
+    store: &mut Option<TimeshiftStore>,
+    directory: &str,
+    capacity_gib: &str,
+) -> Result<(), String> {
+    if let Some(existing) = store.as_ref() {
+        reconfigure_timeshift_store(existing, directory, capacity_gib)
+    } else {
+        *store = Some(open_timeshift_store(directory, capacity_gib)?);
+        Ok(())
+    }
+}
+
 fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<TimeshiftStore, String> {
     let path = Path::new(directory.trim());
     if !path.is_absolute() {
@@ -4916,7 +4959,7 @@ fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<Timeshift
     if !(1..=16).contains(&gib) {
         return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
     }
-    const SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
     let segment_count = (gib as usize) * 64;
     TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
