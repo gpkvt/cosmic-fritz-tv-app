@@ -317,7 +317,26 @@ impl Store {
         )?;
         let rows = statement.query_map([], programme_from_row)?;
         let programmes = rows.collect::<Result<Vec<_>, _>>()?;
-        Ok(fritz_tv_core::deduplicate_programmes(programmes))
+        drop(statement);
+
+        let unique = fritz_tv_core::deduplicate_programmes(programmes.clone());
+        let retained_ids: std::collections::HashSet<&str> =
+            unique.iter().map(|programme| programme.id.as_str()).collect();
+        for duplicate in programmes.iter().filter(|programme| !retained_ids.contains(programme.id.as_str())) {
+            if let Some(replacement) = unique.iter().find(|candidate|
+                fritz_tv_core::programmes_are_duplicates(candidate, duplicate)
+            ) {
+                // Preserve an existing reminder when duplicate provider rows
+                // collapse to the same broadcast.
+                self.connection.execute(
+                    "UPDATE OR IGNORE reminders SET programme_id=?1 WHERE programme_id=?2",
+                    params![replacement.id, duplicate.id],
+                )?;
+            }
+            self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [&duplicate.id])?;
+            self.connection.execute("DELETE FROM programmes WHERE id=?1", [&duplicate.id])?;
+        }
+        Ok(unique)
     }
 
     /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
