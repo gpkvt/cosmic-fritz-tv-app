@@ -1,0 +1,149 @@
+use fritz_tv_core::{DvbCParams, RtpPacket, TunerPool};
+use std::{net::SocketAddr, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use tokio::{io::AsyncWriteExt, sync::oneshot};
+
+fn safe_name(value: &str) -> String {
+    let name = value.chars().map(|ch| {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') { ch } else { '_' }
+    }).collect::<String>();
+    let name = name.trim_matches(['.', '_', '-']);
+    if name.is_empty() { "Recording".into() } else { name.chars().take(100).collect() }
+}
+
+fn recordings_dir() -> Result<PathBuf, String> {
+    let base = std::env::var_os("XDG_VIDEOS_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Videos")))
+        .ok_or("Neither XDG_VIDEOS_DIR nor HOME is set")?;
+    Ok(base.join("COSMIC FRITZ TV"))
+}
+
+fn negotiated_rtp_port(transport: &str) -> Option<u16> {
+    let value = transport.split(';').find_map(|part| part.trim().strip_prefix("server_port="))?;
+    value.split('-').next()?.parse().ok()
+}
+
+pub async fn record(
+    raw_url: String,
+    title: String,
+    pools: Arc<Mutex<std::collections::HashMap<SocketAddr, TunerPool>>>,
+    mut stop: oneshot::Receiver<()>,
+    status: Arc<Mutex<String>>,
+) -> Result<PathBuf, String> {
+    let url = url::Url::parse(&raw_url).map_err(|error| error.to_string())?;
+    let params = DvbCParams::from_satip_url(&url)
+        .map_err(|error| error.to_string())?
+        .ok_or("Direct recording currently requires a SAT>IP DVB-C channel")?;
+    let host = url.host_str().ok_or("SAT>IP URL has no server host")?.to_owned();
+    let port = url.port().unwrap_or(554);
+    let mut addresses = tokio::net::lookup_host((host.as_str(), port)).await
+        .map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
+    let server = addresses.find(SocketAddr::is_ipv4)
+        .ok_or("SAT>IP server has no IPv4 address")?;
+    let pool = crate::app::shared_tuner_pool(&pools, server)?;
+    let mut lease = tokio::select! {
+        result = pool.try_tune(&params) => result
+            .map_err(|error| format!("Could not acquire recording tuner: {error}"))?
+            .ok_or("All FRITZ!Box tuners are busy; recording was not started")?,
+        _ = &mut stop => return Err("Recording cancelled before tuner allocation".into()),
+    };
+    let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
+    let server_rtp_port = negotiated_rtp_port(transport)
+        .ok_or_else(|| format!("SAT>IP did not negotiate a server RTP port: {transport}"))?;
+    let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
+    let directory = recordings_dir()?;
+    std::fs::create_dir_all(&directory).map_err(|error| format!("Cannot create recording directory {}: {error}", directory.display()))?;
+    let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let stem = format!("{}-{timestamp}", safe_name(&title));
+    let temporary = unique_path(&directory, &stem, "ts.part");
+    let final_path = temporary.with_extension("ts");
+    let mut file = tokio::fs::File::create(&temporary).await
+        .map_err(|error| format!("Cannot create {}: {error}", temporary.display()))?;
+    if let Ok(mut value) = status.lock() {
+        *value = format!("Recording {} · acquiring transport", title);
+    }
+
+    let mut buffer = vec![0u8; 65536];
+    let mut rtcp_buffer = vec![0u8; 8192];
+    let mut keepalive = tokio::time::interval(Duration::from_secs(25));
+    keepalive.tick().await;
+    let mut last_status = Instant::now();
+    let mut bytes_written = 0u64;
+    let mut failure = None;
+    loop {
+        tokio::select! {
+            _ = &mut stop => break,
+            _ = keepalive.tick() => {
+                if let Err(error) = lease.session().keep_alive().await {
+                    failure = Some(format!("SAT>IP recording keepalive failed: {error}"));
+                    break;
+                }
+            }
+            result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
+                if let Err(error) = result {
+                    failure = Some(format!("SAT>IP RTCP receive failed: {error}"));
+                    break;
+                }
+            }
+            result = lease.session().receive_rtp(&mut buffer) => {
+                match result {
+                    Ok((length, source)) if source == expected_rtp => {
+                        let packet = match RtpPacket::parse(&buffer[..length]) {
+                            Ok(packet) => packet,
+                            Err(_) => continue,
+                        };
+                        let transport_stream = match packet.mpeg_ts() {
+                            Ok(data) => data,
+                            Err(_) => continue,
+                        };
+                        if let Err(error) = file.write_all(transport_stream).await {
+                            failure = Some(format!("Writing recording failed: {error}"));
+                            break;
+                        }
+                        bytes_written = bytes_written.saturating_add(transport_stream.len() as u64);
+                        if last_status.elapsed() >= Duration::from_secs(2) {
+                            if let Ok(mut value) = status.lock() {
+                                *value = format!("Recording {} · {:.2} GB · {}",
+                                    title, bytes_written as f64 / 1_000_000_000.0, temporary.display());
+                            }
+                            last_status = Instant::now();
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        failure = Some(format!("SAT>IP recording receive failed: {error}"));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    file.flush().await.map_err(|error| format!("Could not flush recording: {error}"))?;
+    file.sync_all().await.map_err(|error| format!("Could not sync recording: {error}"))?;
+    drop(file);
+    let _ = lease.teardown().await;
+    if bytes_written == 0 {
+        let _ = tokio::fs::remove_file(&temporary).await;
+        return Err(failure.unwrap_or_else(|| "No valid MPEG-TS data was received; empty recording discarded".into()));
+    }
+    if let Some(error) = failure {
+        let partial = temporary.with_extension("partial.ts");
+        tokio::fs::rename(&temporary, &partial).await
+            .map_err(|rename| format!("{error}; could not preserve partial file: {rename}"))?;
+        return Err(format!("{error}; partial recording saved to {}", partial.display()));
+    }
+    tokio::fs::rename(&temporary, &final_path).await
+        .map_err(|error| format!("Could not finalize recording {}: {error}", final_path.display()))?;
+    Ok(final_path)
+}
+
+fn unique_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
+    let first = directory.join(format!("{stem}.{extension}"));
+    if !first.exists() { return first; }
+    for suffix in 1..10_000 {
+        let candidate = directory.join(format!("{stem}-{suffix}.{extension}"));
+        if !candidate.exists() { return candidate; }
+    }
+    directory.join(format!("{stem}-{}.{}", std::process::id(), extension))
+}
