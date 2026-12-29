@@ -2719,6 +2719,17 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         if let Ok(public) = Url::parse(&format!("https://download.avm.de{public_path}")) {
             candidates.push(public);
         }
+        // Older imports may have stored concatenated ZDF names. The AVM
+        // archive uses zdf_neo*.png and zdf_info*.png instead.
+        let canonical = stem
+            .strip_prefix("zdfneo")
+            .map(|suffix| format!("zdf_neo{suffix}.png"))
+            .or_else(|| stem.strip_prefix("zdfinfo").map(|suffix| format!("zdf_info{suffix}.png")));
+        if let Some(canonical) = canonical {
+            if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{canonical}")) {
+                candidates.push(public);
+            }
+        }
     }
 
     let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
