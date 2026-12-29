@@ -872,9 +872,13 @@ impl cosmic::Application for TvApp {
                     self.pip_mode = false;
                     self.status = "Picture-in-picture display closed; PiP stream remains tuned.".into();
                 } else if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    if self.pip_channel.is_none() {
+                        let index = self.selected_channel.unwrap_or(0);
+                        return self.update(Message::StartPipChannel(index));
+                    }
                     self.pip_mode = true;
                     self.page = Page::Guide;
-                    self.status = "Picture-in-picture enabled. The current live stream stays in a floating preview while you browse.".into();
+                    self.status = "Picture-in-picture enabled. The selected independent PiP stream stays in a floating preview while you browse.".into();
                     if self.fullscreen_video {
                         self.fullscreen_video = false;
                         if let Some(id) = self.core.main_window_id() {
