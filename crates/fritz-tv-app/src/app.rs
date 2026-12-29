@@ -6328,7 +6328,6 @@ async fn run_satip_stream(
         let reader_input = input.clone();
         let reader_stop_thread = reader_stop.clone();
         let reader_cursor = timeshift_cursor.clone();
-        let reader_bitrate = bitrate.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
@@ -6337,50 +6336,17 @@ async fn run_satip_stream(
                         .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(64 * 1024)));
                     match next {
                         Some(Ok(Some(bytes))) => {
-                            let byte_count = bytes.len();
-                            // Include any time spent waiting for GStreamer in the
-                            // pacing interval. Sleeping for a full interval after
-                            // a blocking push would throttle the reader twice and
-                            // let live capture run progressively farther ahead.
-                            let chunk_started = Instant::now();
+                            // Read and feed as quickly as GStreamer accepts the
+                            // data. Its bounded, blocking appsrc queue provides
+                            // back-pressure if decoding falls behind; the pipeline
+                            // clock, not a software sleep, controls presentation
+                            // speed. This avoids throttling live playback according
+                            // to a bitrate estimate that can fluctuate between
+                            // measurement windows.
                             if reader_input.push_ts(&bytes).is_err() {
                                 if reader_stop_thread.load(Ordering::Acquire) { break; }
                                 std::thread::sleep(Duration::from_millis(10));
-                                continue;
                             }
-
-                            // Disk reads can run much faster than the broadcast.
-                            // Pace MPEG-TS at the measured transport bitrate, but
-                            // use larger batches to reduce per-buffer GStreamer and
-                            // file-read overhead during continuous live playback.
-                            let bits_per_second = reader_bitrate.lock().ok()
-                                .and_then(|slot| slot.as_ref().and_then(|value| {
-                                    let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
-                                    if value.contains("Mbit/s") {
-                                        Some((number * 1_000_000.0) as u64)
-                                    } else if value.contains("kbit/s") {
-                                        Some((number * 1_000.0) as u64)
-                                    } else {
-                                        None
-                                    }
-                                }))
-                                .filter(|rate| *rate > 0)
-                                .unwrap_or(8_000_000);
-                            // Keep a small reserve in appsrc when the decoder
-                            // pipeline is draining faster than the disk reader can
-                            // deliver. This changes only the feeder rate: GStreamer
-                            // still presents the original media timestamps at normal
-                            // speed, so audio pitch and programme duration are intact.
-                            // The reader is never slowed below the broadcast rate.
-                            // Feed the growing timeshift buffer at its measured transport rate.
-                            // Catch-up acceleration (1.04–1.08x) makes live playback
-                            // arrive in bursts and can overwhelm the decoder even though
-                            // the stored stream itself is intact.
-                            let pacing = Duration::from_secs_f64(
-                                (byte_count as f64 * 8.0 / bits_per_second as f64)
-                                    .clamp(0.0005, 1.0)
-                            );
-                            std::thread::sleep(pacing.saturating_sub(chunk_started.elapsed()));
                         }
                         Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
                         Some(Err(_)) => {
