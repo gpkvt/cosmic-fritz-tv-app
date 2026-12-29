@@ -235,7 +235,7 @@ impl RtspSession {
         // operating-system default receive queue can be only a few hundred
         // kilobytes, which is not enough to absorb brief scheduling/decoder
         // stalls on a busy desktop. Give RTP a larger bounded kernel queue.
-        let (rtp, rtp_receive_buffer_bytes) = bind_udp_socket(target.rtp_port, 8 * 1024 * 1024)?;
+        let (rtp, rtp_receive_buffer_bytes) = bind_udp_socket(target.rtp_port, 32 * 1024 * 1024)?;
         let (rtcp, _) = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
         let mut control = timeout(target.timeout, TcpStream::connect(target.server))
             .await.map_err(|_| SatIpError::Timeout)??;
