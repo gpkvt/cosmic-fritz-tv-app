@@ -446,6 +446,82 @@ impl<'a> RtpPacket<'a> {
     }
 }
 
+
+/// Result of inserting one RTP payload into a bounded reorder window.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RtpReorderResult {
+    /// MPEG-TS payloads emitted in RTP sequence order.
+    pub payloads: Vec<Vec<u8>>,
+    /// True when the reorder window had to skip a missing packet.
+    pub discontinuity: bool,
+}
+
+/// Small bounded RTP sequence reorderer for disk capture.
+///
+/// GStreamer continues to own the live RTP jitterbuffer in the normal live
+/// pipeline. Timeshift capture uses this bounded reorder window so the stored
+/// MPEG-TS byte stream is not written in UDP arrival order.
+pub struct RtpReorderBuffer {
+    expected: Option<u16>,
+    pending: std::collections::HashMap<u16, Vec<u8>>,
+    max_pending: usize,
+}
+
+impl RtpReorderBuffer {
+    pub fn new(max_pending: usize) -> Self {
+        Self {
+            expected: None,
+            pending: std::collections::HashMap::new(),
+            max_pending: max_pending.max(1),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.expected = None;
+        self.pending.clear();
+    }
+
+    pub fn push(&mut self, sequence: u16, payload: &[u8]) -> RtpReorderResult {
+        if self.expected.is_none() {
+            self.expected = Some(sequence);
+        }
+        let expected = self.expected.unwrap();
+        let distance = sequence.wrapping_sub(expected);
+        // A distance in the upper half of the sequence space is an old or
+        // duplicate packet relative to the current window.
+        if distance >= 0x8000 {
+            return RtpReorderResult::default();
+        }
+        self.pending.entry(sequence).or_insert_with(|| payload.to_vec());
+
+        let mut result = RtpReorderResult::default();
+        self.drain_contiguous(&mut result.payloads);
+
+        if self.pending.len() >= self.max_pending && !self.pending.is_empty() {
+            let expected = self.expected.unwrap();
+            let next = self.pending.keys().copied()
+                .min_by_key(|sequence| sequence.wrapping_sub(expected));
+            if let Some(next) = next {
+                if next != expected {
+                    self.expected = Some(next);
+                    result.discontinuity = true;
+                    self.drain_contiguous(&mut result.payloads);
+                }
+            }
+        }
+        result
+    }
+
+    fn drain_contiguous(&mut self, output: &mut Vec<Vec<u8>>) {
+        while let Some(expected) = self.expected {
+            let Some(payload) = self.pending.remove(&expected) else { break; };
+            output.push(payload);
+            self.expected = Some(expected.wrapping_add(1));
+        }
+    }
+}
+
+
 /// RAII reservation for a local RTP/RTCP port pair while RTSP SETUP is in flight.
 /// Unlike TunerLease, this also covers cancellation before a session is constructed.
 struct PortReservation {
@@ -702,6 +778,33 @@ mod tests {
         let reservation = PortReservation::new(port, ports.clone());
         assert_eq!(reservation.release(), 15000);
         assert!(ports.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rtp_reorder_buffer_restores_sequence_order_and_ignores_duplicates() {
+        let mut reorder = RtpReorderBuffer::new(8);
+        assert_eq!(reorder.push(10, b"a").payloads, vec![b"a".to_vec()]);
+        assert!(reorder.push(12, b"c").payloads.is_empty());
+        assert_eq!(reorder.push(11, b"b").payloads, vec![b"b".to_vec(), b"c".to_vec()]);
+        assert!(reorder.push(11, b"duplicate").payloads.is_empty());
+    }
+
+    #[test]
+    fn rtp_reorder_buffer_handles_sequence_wraparound() {
+        let mut reorder = RtpReorderBuffer::new(8);
+        assert_eq!(reorder.push(u16::MAX, b"a").payloads, vec![b"a".to_vec()]);
+        assert!(reorder.push(1, b"c").payloads.is_empty());
+        assert_eq!(reorder.push(0, b"b").payloads, vec![b"b".to_vec(), b"c".to_vec()]);
+    }
+
+    #[test]
+    fn rtp_reorder_buffer_reports_a_gap_when_window_fills() {
+        let mut reorder = RtpReorderBuffer::new(2);
+        assert_eq!(reorder.push(100, b"a").payloads, vec![b"a".to_vec()]);
+        assert!(reorder.push(102, b"c").payloads.is_empty());
+        let result = reorder.push(103, b"d");
+        assert!(result.discontinuity);
+        assert_eq!(result.payloads, vec![b"c".to_vec(), b"d".to_vec()]);
     }
 
     #[test]
