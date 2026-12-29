@@ -127,7 +127,6 @@ pub struct Player {
 }
 
 /// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
-#[derive(Clone)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TsInputMode {
     Rtp,
