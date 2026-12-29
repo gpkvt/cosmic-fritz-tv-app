@@ -476,8 +476,8 @@ impl Player {
         // itself create combing, flicker and unstable output.
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
+        // The appsink's NV12 caps drive negotiation directly; no extra capsfilter is needed.
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
-        let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "NV12").build())
             // Keep video on the same GStreamer pipeline clock as audio.
@@ -551,8 +551,6 @@ impl Player {
                 .build()
         };
         appsrc.set_property("caps", &source_caps);
-        video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
-            .field("format", "NV12").build());
 
         let mut live_selector_pad: Option<gst::Pad> = None;
         let mut timeshift_selector_pad: Option<gst::Pad> = None;
@@ -567,8 +565,7 @@ impl Player {
         }
         pipeline.add_many(&[
             &prebuffer_queue, &demux, &video_queue, &video_decode,
-            &video_decode_queue, &deinterlace, &video_convert, &video_caps,
-            &video_sink_element, &audio_queue, &audio_decode,
+            &video_decode_queue, &deinterlace, &video_convert, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
@@ -608,8 +605,7 @@ impl Player {
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
         deinterlace.link(&video_convert)?;
-        video_convert.link(&video_caps)?;
-        video_caps.link(&video_sink_element)?;
+        video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
