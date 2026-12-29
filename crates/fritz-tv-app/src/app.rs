@@ -2192,6 +2192,23 @@ impl cosmic::Application for TvApp {
                         if self.active_tuner_tab == index + 1 {
                             self.status = format!("Tuner {tuner_number} playback error: {error}");
                         }
+                    } else if self.active_tuner_tab == index + 1 {
+                        // Each tuner owns an independent decoder and frame slot.
+                        // Polling diagnostics alone leaves secondary tuners' decoded
+                        // frames stranded in Player::latest_frame(), so their video
+                        // area remains on the buffering screen despite healthy RTP/TS.
+                        if let Some(frame) = tab.player.latest_frame() {
+                            let is_new = self.video_frame.as_ref()
+                                .map(|current| current.sequence) != Some(frame.sequence);
+                            if is_new {
+                                let first_frame = self.video_frame.is_none();
+                                self.video_frame = Some(frame);
+                                self.last_video_frame_at = Some(Instant::now());
+                                if first_frame {
+                                    self.status = format!("Tuner {tuner_number}: live video decoded.");
+                                }
+                            }
+                        }
                     }
                 }
                 if self.log_entries.len() > 500 {
