@@ -517,7 +517,7 @@ impl RtpReorderBuffer {
                 if next != expected {
                     self.expected = Some(next);
                     result.discontinuity = true;
-                    self.drain_ready_force(Instant::now(), &mut result.payloads);
+                    self.drain_ready_force(&mut result.payloads);
                 }
             }
         }
@@ -548,13 +548,10 @@ impl RtpReorderBuffer {
         }
     }
 
-    fn drain_ready_force(&mut self, now: Instant, output: &mut Vec<Vec<u8>>) {
+    fn drain_ready_force(&mut self, output: &mut Vec<Vec<u8>>) {
         loop {
             let Some(expected) = self.expected else { break; };
             let Some(packet) = self.pending.get(&expected) else { break; };
-            if now.saturating_duration_since(packet.arrived) < self.latency {
-                break;
-            }
             let packet = self.pending.remove(&expected).unwrap();
             output.push(packet.payload);
             self.expected = Some(expected.wrapping_add(1));
