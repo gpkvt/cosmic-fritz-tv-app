@@ -113,7 +113,7 @@ impl Player {
         Ok(())
     }
 
-    pub fn start_mpeg_ts(&mut self) -> Result<TsInput, PlaybackError> {
+    pub fn start_mpeg_ts(&mut self, network_buffer_ms: u32) -> Result<TsInput, PlaybackError> {
         // Recreate the MPEG-TS pipeline for each tuned service. A flush of
         // appsrc alone does not reliably reset tsdemux's program state and
         // dynamically linked audio/video pads when the SAT>IP service changes.
@@ -138,7 +138,7 @@ impl Player {
         // Keep a full second of RTP reordering headroom. The receiver timestamps
         // packet arrival; rtpjitterbuffer uses the RTP clock to restore media
         // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
-        rtp_jitterbuffer.set_property("latency", 1_000u32);
+        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(500, 5_000));
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
