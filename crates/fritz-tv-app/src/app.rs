@@ -85,6 +85,9 @@ pub enum Message {
     ClearChannelImports,
     ClearChannelsOnImportChanged(bool),
     SetStatusBarVisible(bool),
+    SetAutoDeleteViewed(bool),
+    SetAutoDeleteOlder(bool),
+    RecordingRetentionDaysChanged(String),
     AddManualFritzBox,
     FritzBoxDiscovered(Result<String, String>),
     FritzBoxDiscoveryTick,
@@ -159,6 +162,9 @@ pub struct TvApp {
     fritzbox_discovery_active: bool,
     status: String,
     status_bar_visible: bool,
+    auto_delete_viewed: bool,
+    auto_delete_older: bool,
+    recording_retention_days: String,
     log_entries: Vec<String>,
 }
 
@@ -281,6 +287,9 @@ impl cosmic::Application for TvApp {
             fritzbox_discovery_active: false,
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
+            auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
+            auto_delete_older: load_bool_preference("auto-delete-older", false),
+            recording_retention_days: load_recording_retention_days(),
             status,
         };
         let title_task = app.core.main_window_id()
@@ -586,6 +595,36 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ClearLog => self.log_entries.clear(),
+            Message::SetAutoDeleteViewed(enabled) => {
+                self.auto_delete_viewed = enabled;
+                if let Err(error) = save_bool_preference("auto-delete-viewed", enabled) {
+                    self.status = format!("Could not save watched-recording cleanup preference: {error}");
+                } else {
+                    self.status = if enabled { "Watched recordings will be eligible for automatic deletion when recording support is available.".into() }
+                        else { "Automatic deletion of watched recordings is disabled.".into() };
+                }
+            }
+            Message::SetAutoDeleteOlder(enabled) => {
+                self.auto_delete_older = enabled;
+                if let Err(error) = save_bool_preference("auto-delete-older", enabled) {
+                    self.status = format!("Could not save recording retention preference: {error}");
+                } else {
+                    self.status = if enabled { format!("Recordings older than {} days will be eligible for automatic deletion when recording support is available.", self.recording_retention_days) }
+                        else { "Age-based automatic recording deletion is disabled.".into() };
+                }
+            }
+            Message::RecordingRetentionDaysChanged(value) => {
+                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
+                    self.recording_retention_days = value.clone();
+                    if let Ok(days) = value.parse::<u32>() {
+                        if (1..=3650).contains(&days) {
+                            if let Err(error) = save_recording_retention_days(days) {
+                                self.status = format!("Could not save recording retention period: {error}");
+                            }
+                        }
+                    }
+                }
+            }
             Message::SetStatusBarVisible(visible) => {
                 self.status_bar_visible = visible;
                 if let Err(error) = save_status_bar_visible(visible) {
@@ -1975,6 +2014,22 @@ impl TvApp {
                 .push(widget::text::body("Show status bar at the bottom of the window"))
                 .spacing(8)
                 .align_y(Alignment::Center))
+            .push(widget::text::title3("Recording storage"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.auto_delete_viewed).on_toggle(Message::SetAutoDeleteViewed))
+                .push(widget::text::body("Automatically delete recordings after they have been watched"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.auto_delete_older).on_toggle(Message::SetAutoDeleteOlder))
+                .push(widget::text::body("Automatically delete recordings older than"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text_input("Days", &self.recording_retention_days)
+                    .on_input(Message::RecordingRetentionDaysChanged)
+                    .width(Length::Fixed(100.0)))
+                .push(widget::text::body("days"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("Retention preferences are saved now. Automatic cleanup will take effect when local recording and watched-status tracking are implemented."))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
@@ -2964,6 +3019,39 @@ fn save_teletext_enabled(enabled: bool) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("teletext-enabled"), if enabled { "true" } else { "false" })
+        .map_err(|error| error.to_string())
+}
+
+fn load_bool_preference(name: &str, default: bool) -> bool {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join(name)).ok())
+        .map(|value| value.trim() == "true")
+        .unwrap_or(default)
+}
+
+fn save_bool_preference(name: &str, value: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(name), if value { "true" } else { "false" })
+        .map_err(|error| error.to_string())
+}
+
+fn load_recording_retention_days() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("recording-retention-days")).ok())
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|days| (1..=3650).contains(days))
+        .unwrap_or(30)
+        .to_string()
+}
+
+fn save_recording_retention_days(days: u32) -> Result<(), String> {
+    if !(1..=3650).contains(&days) {
+        return Err("Retention period must be between 1 and 3650 days.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("recording-retention-days"), days.to_string())
         .map_err(|error| error.to_string())
 }
 
