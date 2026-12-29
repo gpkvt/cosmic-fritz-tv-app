@@ -6413,6 +6413,28 @@ async fn run_satip_stream(
     keepalive.tick().await;
     let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
     transport_diagnostics.tick().await;
+    let keepalive_task = async {
+        loop {
+            keepalive.tick().await;
+            match lease.session().keep_alive().await {
+                Ok((request, response)) => {
+                    if let Ok(mut entries) = satip_log.lock() {
+                        entries.push(format!("RTSP keepalive request:\n{request}"));
+                        entries.push(format!("RTSP keepalive response:\n{response}"));
+                    }
+                }
+                Err(error) => {
+                    if let Ok(mut entries) = satip_log.lock() {
+                        entries.push(format!("RTSP keepalive failed: {error}"));
+                    }
+                    return Err(format!("SAT>IP keepalive failed: {error}"));
+                }
+            }
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), String>(())
+    };
+    tokio::pin!(keepalive_task);
     let mut requested_stop = false;
     let receive_result = loop {
         match tokio::select! {
@@ -6445,23 +6467,10 @@ async fn run_satip_stream(
                 diagnostic_packets = 0;
                 diagnostic_valid_rtp = 0;
                 diagnostic_bytes = 0;
-            }
-            _ = keepalive.tick() => {
-                match lease.session().keep_alive().await {
-                    Ok((request, response)) => {
-                        if let Ok(mut entries) = satip_log.lock() {
-                            entries.push(format!("RTSP keepalive request:\n{request}"));
-                            entries.push(format!("RTSP keepalive response:\n{response}"));
-                        }
-                    }
-                    Err(error) => {
-                        if let Ok(mut entries) = satip_log.lock() {
-                            entries.push(format!("RTSP keepalive failed: {error}"));
-                        }
-                        break Err(format!("SAT>IP keepalive failed: {error}"));
-                    }
-                }
                 continue;
+            }
+            keepalive_result = &mut keepalive_task => {
+                break keepalive_result;
             }
             _ = &mut stop => {
                 requested_stop = true;
