@@ -186,6 +186,7 @@ pub struct TvApp {
     fullscreen_video: bool,
     pip_mode: bool,
     pip_channel: Option<usize>,
+    pip_tuner_tab: Option<usize>,
     pip_player: Option<Player>,
     pip_frame: Option<VideoFrame>,
     pip_task: Option<tokio::task::JoinHandle<()>>,
@@ -344,6 +345,7 @@ impl cosmic::Application for TvApp {
             fullscreen_video: false,
             pip_mode: false,
             pip_channel: None,
+            pip_tuner_tab: None,
             pip_player: Player::new().ok(),
             pip_frame: None,
             pip_task: None,
@@ -887,9 +889,17 @@ impl cosmic::Application for TvApp {
                 let channel_index = if index == 0 { self.primary_selected_channel }
                     else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) };
                 if let Some(channel_index) = channel_index {
-                    return self.update(Message::StartPipChannel(channel_index));
-                }
-                self.status = format!("Tune a channel on tuner {} before using it in PiP.", index + 1);
+                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                    if let Some(player) = &mut self.pip_player { let _ = player.stop(); }
+                    self.pip_task = None;
+                    self.pip_tuner_tab = Some(index);
+                    self.pip_channel = Some(channel_index);
+                    self.pip_frame = if index == 0 { self.player.as_ref().and_then(Player::latest_frame) }
+                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.player.latest_frame()) };
+                    self.pip_mode = true;
+                    self.page = Page::Guide;
+                    self.status = format!("PiP now mirrors tuner {} without consuming another tuner.", index + 1);
+                } else { self.status = format!("Tune a channel on tuner {} before using it in PiP.", index + 1); }
             }
             Message::TuneTunerTab(tab_index, channel_index) => {
                 let Some(mut channel) = self.tv_channels.get(channel_index).cloned() else {
@@ -984,10 +994,13 @@ impl cosmic::Application for TvApp {
                 } else { self.status="GStreamer could not create the PiP player.".into(); }
             }
             Message::StopPip => {
-                if let Some(stop)=self.pip_stop.take(){let _=stop.send(());}
-                if let Some(player)=&mut self.pip_player{let _=player.stop();}
-                self.pip_task=None;self.pip_frame=None;self.pip_channel=None;self.pip_mode=false;
-                self.status="PiP playback stopped and tuner released.".into();
+                if self.pip_tuner_tab.is_none() {
+                    if let Some(stop)=self.pip_stop.take(){let _=stop.send(());}
+                    if let Some(player)=&mut self.pip_player{let _=player.stop();}
+                    self.pip_task=None;
+                }
+                self.pip_tuner_tab=None;self.pip_frame=None;self.pip_channel=None;self.pip_mode=false;
+                self.status="PiP closed.".into();
             }
             Message::TogglePip => {
                 if self.pip_mode {
@@ -1026,13 +1039,16 @@ impl cosmic::Application for TvApp {
             Message::TogglePlaybackPause => {
                 if self.playback_active {
                     self.playback_paused = !self.playback_paused;
-                    if let Some(player) = &self.player {
-                        if let Err(error) = player.set_paused(self.playback_paused) {
-                            self.status = format!("Playback pause failed: {error}");
-                            self.playback_paused = !self.playback_paused;
-                        } else {
-                            self.status = if self.playback_paused { "Playback paused (live stream; no rewind buffer yet).".into() } else { "Live playback resumed.".into() };
-                        }
+                    let pause_result = if self.active_tuner_tab == 0 {
+                        self.player.as_ref().map(|player| player.set_paused(self.playback_paused))
+                    } else {
+                        self.tuner_tabs.get(self.active_tuner_tab - 1).map(|tab| tab.player.set_paused(self.playback_paused))
+                    };
+                    if let Some(Err(error)) = pause_result {
+                        self.status = format!("Playback pause failed: {error}");
+                        self.playback_paused = !self.playback_paused;
+                    } else {
+                        self.status = if self.playback_paused { "Playback paused (live stream; no rewind buffer yet).".into() } else { "Live playback resumed.".into() };
                     }
                 }
             }
@@ -1991,7 +2007,10 @@ impl cosmic::Application for TvApp {
                         self.status = value.clone();
                     }
                 }
-                if let Some(player) = &self.pip_player { self.pip_frame = player.latest_frame(); }
+                if let Some(index) = self.pip_tuner_tab {
+                    self.pip_frame = if index == 0 { self.player.as_ref().and_then(Player::latest_frame) }
+                        else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.player.latest_frame()) };
+                } else if let Some(player) = &self.pip_player { self.pip_frame = player.latest_frame(); }
                 let mut frame_tasks = Vec::new();
                 if self.playback_active && !self.playback_paused {
                     let rebuffering = self.video_frame.is_none()
