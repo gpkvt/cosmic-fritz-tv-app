@@ -2499,17 +2499,29 @@ impl TvApp {
     }
 
     fn move_channel_to(&mut self, page: Page, from: usize, to: usize) {
+        let favorites_only = self.favorites_only;
+        let favorites = &self.favorite_urls;
         let channels = if page == Page::Radio { &mut self.radio_channels } else { &mut self.tv_channels };
         if from >= channels.len() || to >= channels.len() || from == to { return; }
-        let channel = channels.remove(from);
-        channels.insert(to, channel);
-        if self.selected_channel_page == Some(page) {
-            if let Some(selected) = self.selected_channel {
-                self.selected_channel = Some(if selected == from { to }
-                    else if from < selected && selected <= to { selected - 1 }
-                    else if to <= selected && selected < from { selected + 1 }
-                    else { selected });
-            }
+        let selected_url = if self.selected_channel_page == Some(page) {
+            self.selected_channel.and_then(|index| channels.get(index)).map(|channel| channel.url.clone())
+        } else { None };
+        if favorites_only {
+            let slots: Vec<usize> = channels.iter().enumerate()
+                .filter(|(_, channel)| favorites.contains(&channel.url))
+                .map(|(index, _)| index).collect();
+            let Some(from_position) = slots.iter().position(|index| *index == from) else { return; };
+            let Some(to_position) = slots.iter().position(|index| *index == to) else { return; };
+            let mut visible: Vec<ChannelEntry> = slots.iter().map(|index| channels[*index].clone()).collect();
+            let moved = visible.remove(from_position);
+            visible.insert(to_position, moved);
+            for (slot, channel) in slots.into_iter().zip(visible) { channels[slot] = channel; }
+        } else {
+            let channel = channels.remove(from);
+            channels.insert(to, channel);
+        }
+        if let Some(url) = selected_url {
+            self.selected_channel = channels.iter().position(|channel| channel.url == url);
         }
         let urls: Vec<String> = channels.iter().map(|channel| channel.url.clone()).collect();
         self.status = match save_channel_order(page, &urls) {
@@ -2633,7 +2645,21 @@ impl TvApp {
             } else if let Some(channel) = channel {
                 indicator = indicator.push(widget::text::title2(&channel.name));
             }
-            let overlay: Element<'_, Message> = widget::container(indicator)
+            let logo_panel = widget::container(indicator)
+                .padding([16, 22])
+                .width(Length::Shrink)
+                .style(|_| {
+                    widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.58)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
+                            width: 1.0,
+                            radius: 16.0.into(),
+                        })
+                });
+            let overlay: Element<'_, Message> = widget::container(logo_panel)
                 .width(Length::Fill).height(Length::Fill)
                 .center_x(Length::Fill).center_y(Length::Fill)
                 .into();
