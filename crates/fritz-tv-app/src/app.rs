@@ -2619,9 +2619,10 @@ impl cosmic::Application for TvApp {
                     let stem = self.recording_playback_filename.as_deref()
                         .and_then(|name| name.strip_suffix(".part")).map(str::to_owned);
                     if let Some(stem) = stem {
+                        let completed_name = format!("{stem}.ts");
+                        let partial_name = format!("{stem}.partial.ts");
                         if let Some((finished_name, _)) = crate::recording::list_recordings().into_iter()
-                            .find(|(name, _)| name.starts_with(&stem)
-                                && (name.ends_with(".ts") || name.ends_with(".partial.ts")))
+                            .find(|(name, _)| name == &completed_name || name == &partial_name)
                         {
                             self.recording_playback_filename = Some(finished_name);
                         }
