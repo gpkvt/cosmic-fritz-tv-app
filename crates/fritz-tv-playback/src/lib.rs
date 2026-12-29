@@ -719,20 +719,30 @@ impl Player {
         self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default()
     }
 
+    /// Return fatal pipeline errors to the app. Warnings are retained as
+    /// diagnostics instead of being surfaced as playback failures: MPEG-TS
+    /// continuity and decoder warnings can be recoverable during tune/startup.
     pub fn poll_error(&self) -> Option<String> {
         let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
-        let message = bus.timed_pop_filtered(
+        while let Some(message) = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
-            &[gst::MessageType::Error, gst::MessageType::Warning],
-        )?;
-        let (kind, error, debug) = match message.view() {
-            gst::MessageView::Error(error) => ("error", error.error().to_string(), error.debug()),
-            gst::MessageView::Warning(warning) => ("warning", warning.error().to_string(), warning.debug()),
-            _ => return None,
-        };
-        Some(match debug {
-            Some(debug) if !debug.is_empty() => format!("GStreamer {kind}: {error} ({debug})"),
-            _ => format!("GStreamer {kind}: {error}"),
+            &[gst::MessageType::Warning],
+        ) {
+            if let gst::MessageView::Warning(warning) = message.view() {
+                let text = match warning.debug() {
+                    Some(debug) if !debug.is_empty() => format!("GStreamer warning: {} ({debug})", warning.error()),
+                    _ => format!("GStreamer warning: {}", warning.error()),
+                };
+                if let Ok(mut entries) = self.diagnostics.lock() {
+                    entries.push(text);
+                }
+            }
+        }
+        let message = bus.timed_pop_filtered(gst::ClockTime::ZERO, &[gst::MessageType::Error])?;
+        let gst::MessageView::Error(error) = message.view() else { return None; };
+        Some(match error.debug() {
+            Some(debug) if !debug.is_empty() => format!("GStreamer error: {} ({debug})", error.error()),
+            _ => format!("GStreamer error: {}", error.error()),
         })
     }
 }
