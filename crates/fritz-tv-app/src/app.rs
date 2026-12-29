@@ -2093,12 +2093,13 @@ impl cosmic::Application for TvApp {
                     let rtp_stalled = self.satip_rtp_activity.lock().ok()
                         .and_then(|activity| *activity)
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
-                    // HD services can keep delivering RTP while the demuxer or
-                    // decoder has stopped producing frames. Recover that case
-                    // too, but allow a longer grace period than a dead transport.
-                    let decoder_stalled = video_age >= Duration::from_secs(8);
+                    // Do not tear down a healthy SAT>IP transport just because
+                    // the decoder has not produced a frame yet. Re-tuning while RTP
+                    // is still arriving repeatedly resets the 60-second reserve and
+                    // prevents the demuxer/decoder from recovering. Only reconnect
+                    // when the RTP transport itself is idle or its receiver task ended.
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
-                    stale && (rtp_stalled || receiver_finished || decoder_stalled) && cooled_down
+                    stale && (rtp_stalled || receiver_finished) && cooled_down
                 });
                 if let Some(index) = recovery_channel {
                     // Reconnect the selected TV service in the background without
