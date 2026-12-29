@@ -2078,7 +2078,7 @@ impl TvApp {
                             .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
                             .into()
                     })
@@ -2088,7 +2088,7 @@ impl TvApp {
                             .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
                             .into()
                     });
@@ -2493,7 +2493,7 @@ impl TvApp {
                             .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
                             .into()
                     })
@@ -2503,7 +2503,7 @@ impl TvApp {
                             .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
-                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
                             .into()
                     });
@@ -3013,17 +3013,23 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Buffer: Input {input_percent}% ({input_kb}/{input_capacity_kb} KB) · Video {video_percent}% ({video_ms}/{video_capacity_ms} ms) · Audio {audio_percent}% ({audio_ms}/{audio_capacity_ms} ms)"
+        "In {input_percent}% {input_kb}/{input_capacity_kb}KB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms"
     )
 }
 
 fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
     format!(
-        "Video: {:.1} fps · {} rendered / {} dropped · RTP loss {} · late {} · dup {} · jitter {:.1} ms",
+        "{:.1} fps · {} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
         stats.video_average_fps, stats.video_rendered, stats.video_dropped,
         stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
     )
+}
+
+fn truncate_status(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let truncated: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() { format!("{truncated}…") } else { truncated }
 }
 
 fn status_row<'a>(
@@ -3035,21 +3041,24 @@ fn status_row<'a>(
     frame_detail: &'a str,
 ) -> Element<'a, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
+    let compact_status = truncate_status(status, 64);
+    let compact_buffer = truncate_status(buffer_detail, 82);
+    let compact_frames = truncate_status(frame_detail, 82);
     let mut primary = widget::row::with_capacity(4);
     if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     primary = primary
-        .push(widget::text::caption(status).width(Length::Fill))
-        .push(widget::text::caption(format!("State: {buffer_state}")))
-        .push(widget::text::caption(format!("Bitrate: {bitrate}")))
+        .push(widget::text::caption(compact_status).width(Length::Fill))
+        .push(widget::text::caption(buffer_state))
+        .push(widget::text::caption(bitrate))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center);
     let diagnostics = widget::row::with_capacity(2)
-        .push(widget::text::caption(buffer_detail))
-        .push(widget::text::caption(frame_detail))
-        .spacing(16)
+        .push(widget::text::caption(compact_buffer).width(Length::Fill))
+        .push(widget::text::caption(compact_frames).width(Length::Fill))
+        .spacing(12)
         .align_y(Alignment::Center);
     widget::column::with_capacity(2)
         .push(primary)
