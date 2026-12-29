@@ -3018,9 +3018,11 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
 }
 
 fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
+    let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
     format!(
-        "Frames: {} rendered · {} dropped · RTP {} lost / {} late",
-        stats.video_rendered, stats.video_dropped, stats.jitter_lost, stats.jitter_late
+        "Video: {:.1} fps · {} rendered / {} dropped · RTP loss {} · late {} · dup {} · jitter {:.1} ms",
+        stats.video_average_fps, stats.video_rendered, stats.video_dropped,
+        stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
     )
 }
 
