@@ -2951,14 +2951,6 @@ fn nav_button(label: &'static str, target: Page) -> Element<'static, Message> {
     widget::button::text(label).on_press(Message::SelectPage(target)).into()
 }
 
-fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Message> {
-    widget::column::with_capacity(2)
-        .push(widget::text::title1(title))
-        .push(widget::text::body(description))
-        .spacing(16)
-        .into()
-}
-
 static IPTV_ORG_LOGO_CATALOG: tokio::sync::OnceCell<HashMap<String, String>> = tokio::sync::OnceCell::const_new();
 
 async fn iptv_org_logo_catalog() -> HashMap<String, String> {
