@@ -4146,7 +4146,14 @@ fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
 
 fn normalize_epg_channel_name(name: &str) -> String {
     let base = channel_variant_suffix(name).map(|(base, _)| base).unwrap_or(name);
-    normalized_channel_identity(base)
+    let identity = normalized_channel_identity(base);
+    // The Dutch cable service formerly branded as Disney Channel is now
+    // announced in DVB SDT/XMLTV data as Disney TV. Keep both names on one
+    // EPG identity so the playlist's existing channel entry keeps its guide.
+    match identity.as_str() {
+        "disney tv" | "disney channel" => "disney channel".into(),
+        _ => identity,
+    }
 }
 
 fn programme_matches_channel(programme: &Programme, channel: &ChannelEntry) -> bool {
@@ -5437,6 +5444,32 @@ mod channel_variant_tests {
 #[cfg(test)]
 mod epg_matching_tests {
     use super::{programme_matches_channel, ChannelEntry, Programme};
+
+    #[test]
+    fn matches_disney_tv_epg_after_channel_rename() {
+        let channel = ChannelEntry {
+            name: "Disney Channel".into(), detail: "TV".into(), url: "rtsp://example/disney".into(),
+            logo: None, tvg_id: None, hd_url: None, sd_url: None,
+        };
+        let programme = Programme {
+            id: "disney-1".into(), channel_id: "Disney TV".into(), title: "Programme".into(),
+            subtitle: None, description: None, category: None, start: 1, end: 2,
+        };
+        assert!(programme_matches_channel(&programme, &channel));
+    }
+
+    #[test]
+    fn matches_disney_channel_name_when_playlist_uses_new_brand() {
+        let channel = ChannelEntry {
+            name: "Disney TV".into(), detail: "TV".into(), url: "rtsp://example/disney".into(),
+            logo: None, tvg_id: None, hd_url: None, sd_url: None,
+        };
+        let programme = Programme {
+            id: "disney-2".into(), channel_id: "Disney Channel".into(), title: "Programme".into(),
+            subtitle: None, description: None, category: None, start: 1, end: 2,
+        };
+        assert!(programme_matches_channel(&programme, &channel));
+    }
 
     #[test]
     fn matches_epg_entries_after_hd_sd_suffix_normalization() {
