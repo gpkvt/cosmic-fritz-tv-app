@@ -2329,6 +2329,9 @@ impl TvApp {
         let behind = self.timeshift_cursor.lock().ok()
             .and_then(|slot| slot.as_ref().map(|cursor| cursor.behind_live_seconds(bitrate)))
             .unwrap_or(0);
+        // Treat the small read/capture lead-lag at the live edge as live.
+        // Otherwise programme progress can visibly wobble by a second.
+        let behind = if behind <= 3 { 0 } else { behind };
         now.saturating_sub(behind.min(i64::MAX as u64) as i64)
     }
 
@@ -2353,9 +2356,10 @@ impl TvApp {
         self.timeshift_cursor.lock().ok().and_then(|slot| slot.as_ref().map(|cursor| {
             let buffered = cursor.buffered_seconds(bitrate);
             let behind = cursor.behind_live_seconds(bitrate);
-            let at_live_edge = cursor.window()
-                .map(|window| cursor.offset() >= window.live_offset)
-                .unwrap_or(false);
+            // The reader naturally trails the writer by a few packets and
+            // scheduling ticks. Use a tolerance instead of exact byte equality
+            // so the LIVE label does not flicker on every capture write.
+            let at_live_edge = behind <= 3;
             let format = |seconds: u64| {
                 let hours = seconds / 3600;
                 let minutes = (seconds % 3600) / 60;
