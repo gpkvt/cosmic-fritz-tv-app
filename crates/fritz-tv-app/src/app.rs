@@ -76,6 +76,7 @@ pub enum Message {
     StopPlayback,
     TogglePip,
     SelectTunerTab(usize),
+    ActivateTunerTab(cosmic::widget::segmented_button::Entity),
     TuneTunerTab(usize, usize),
     StartPipTunerTab(usize),
     StopPip,
@@ -149,6 +150,7 @@ pub struct TvApp {
     selected_channel_page: Option<Page>,
     tuner_tabs: Vec<TunerTab>,
     tuner_capacity: usize,
+    tuner_tab_model: cosmic::widget::segmented_button::SingleSelectModel,
     active_tuner_tab: usize,
     tv_channels: Vec<ChannelEntry>,
     radio_channels: Vec<ChannelEntry>,
@@ -308,6 +310,7 @@ impl cosmic::Application for TvApp {
             selected_channel_page: None,
             tuner_tabs: Vec::new(),
             tuner_capacity: 0,
+            tuner_tab_model: cosmic::widget::segmented_button::Model::default(),
             active_tuner_tab: 0,
             tv_channels: Vec::new(),
             radio_channels: Vec::new(),
@@ -865,7 +868,15 @@ impl cosmic::Application for TvApp {
                 }
                 return Task::none();
             }
+            Message::ActivateTunerTab(entity) => {
+                let Some(index) = self.tuner_tab_model.data::<usize>(entity).copied() else { return Task::none(); };
+                self.tuner_tab_model.activate(entity);
+                return self.update(Message::SelectTunerTab(index));
+            }
             Message::SelectTunerTab(index) => {
+                if let Some(entity) = self.tuner_tab_model.iter().find(|entity| self.tuner_tab_model.data::<usize>(*entity) == Some(&index)) {
+                    self.tuner_tab_model.activate(entity);
+                }
                 if index == self.active_tuner_tab || index > self.tuner_tabs.len() { return Task::none(); }
                 if let Some(player) = &self.player { player.set_muted(true); }
                 for tab in &self.tuner_tabs { tab.player.set_muted(true); }
@@ -1945,6 +1956,15 @@ impl cosmic::Application for TvApp {
                     .and_then(|pools| pools.values().next().map(TunerPool::capacity));
                 if let Some(capacity) = discovered_capacity {
                     self.tuner_capacity = capacity;
+                    let mut tab_model = cosmic::widget::segmented_button::Model::builder();
+                    for index in 0..capacity {
+                        let label = format!("T{}", index + 1);
+                        tab_model = tab_model.insert(|builder| {
+                            let item = builder.text(label).data(index);
+                            if index == self.active_tuner_tab { item.activate() } else { item }
+                        });
+                    }
+                    self.tuner_tab_model = tab_model.build();
                     while self.tuner_tabs.len() + 1 < capacity {
                         match Player::new() {
                             Ok(player) => self.tuner_tabs.push(TunerTab {
@@ -3066,25 +3086,19 @@ impl TvApp {
         // The channel browser is a full-height left rail. All TV workspace
         // controls and the live picture occupy the flexible area to its right.
         let mut right = widget::column::with_capacity(9)
-            .push(toolbar)
-            .push(self.tv_page_heading());
+            .push(toolbar);
         if self.teletext_enabled {
             right = right.push(teletext_controls);
         }
         if self.page == Page::Tv && self.tuner_capacity > 0 {
-            let label_chars = (96 / self.tuner_capacity.max(1)).max(8);
-            let mut tabs = widget::row::with_capacity(self.tuner_capacity).spacing(6);
-            for index in 0..self.tuner_capacity {
-                let channel_name = (if index == 0 { self.primary_selected_channel }
-                    else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
-                    .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
-                let label = channel_name.map(|name| format!("T{} · {}", index + 1, truncate_status(name, label_chars)))
-                    .unwrap_or_else(|| format!("T{} · Empty", index + 1));
-                tabs = tabs.push(widget::button::text(if self.active_tuner_tab == index { format!("● {label}") } else { label })
-                    .on_press(Message::SelectTunerTab(index)).width(Length::FillPortion(1)));
-            }
+            let tabs = widget::tab_bar::horizontal(&self.tuner_tab_model)
+                .button_height(36)
+                .button_spacing(4)
+                .on_activate(Message::ActivateTunerTab)
+                .width(Length::Fill);
             right = right.push(widget::container(tabs).width(Length::Fill));
         }
+        right = right.push(self.tv_page_heading());
         // Let the video occupy the flexible middle area; playback controls
         // and diagnostics remain anchored beneath it at the bottom.
         right = right.push(widget::container(preview)
