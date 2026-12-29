@@ -86,6 +86,8 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
 /// Snapshot of live SAT>IP pipeline queue levels and sink/transport counters.
 #[derive(Debug, Clone, Default)]
 pub struct PlaybackStats {
+    /// Configured RTP jitter-buffer playout delay; this is a target, not queue occupancy.
+    pub jitter_latency_ms: u32,
     pub input_buffer_bytes: u64,
     pub input_buffer_capacity_bytes: u64,
     pub input_buffer_buffers: u64,
@@ -213,7 +215,7 @@ impl Player {
         // Keep a full second of RTP reordering headroom. The receiver timestamps
         // packet arrival; rtpjitterbuffer uses the RTP clock to restore media
         // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
-        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(500, 5_000));
+        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(1_000, 15_000));
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
@@ -470,6 +472,7 @@ impl Player {
         let jitter_stats = jitterbuffer.property::<gst::Structure>("stats");
         let sink_stats = video_sink.property::<gst::Structure>("stats");
         Some(PlaybackStats {
+            jitter_latency_ms: jitterbuffer.property::<u32>("latency"),
             input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
             input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
