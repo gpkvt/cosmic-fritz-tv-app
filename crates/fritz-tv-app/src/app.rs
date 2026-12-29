@@ -70,6 +70,8 @@ pub enum Message {
     ChannelFirst,
     ChannelLast,
     StopPlayback,
+    StartRecording,
+    StopRecording,
     ToggleMute,
     VolumeDown,
     VolumeUp,
@@ -160,6 +162,10 @@ pub struct TvApp {
     volume_indicator_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
     satip_stop: Option<oneshot::Sender<()>>,
+    recording_task: Option<tokio::task::JoinHandle<()>>,
+    recording_stop: Option<oneshot::Sender<()>>,
+    recording_active: bool,
+    recording_status: Arc<Mutex<String>>,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_error: Arc<Mutex<Option<String>>>,
@@ -300,6 +306,10 @@ impl cosmic::Application for TvApp {
             volume_indicator_until: None,
             satip_task: None,
             satip_stop: None,
+            recording_task: None,
+            recording_stop: None,
+            recording_active: false,
+            recording_status: Arc::new(Mutex::new("No active recording".into())),
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_error: Arc::new(Mutex::new(None)),
@@ -456,7 +466,8 @@ impl cosmic::Application for TvApp {
                 let left = widget::row::with_capacity(6)
                     .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                         .on_press(Message::TogglePlaybackPause))
-                    .push(widget::text::caption("●  Record unavailable"))
+                    .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
+                    .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
                     .push(widget::button::text("Stop").on_press(Message::StopPlayback))
                     .push(widget::button::text("−").on_press(Message::VolumeDown))
                     .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
@@ -1450,6 +1461,51 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::StartRecording => {
+                if self.recording_active {
+                    self.status = "A recording is already active.".into();
+                } else if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
+                    if let Some(channel) = self.tv_channels.get(index) {
+                        let raw_url = if self.prefer_hd {
+                            channel.hd_url.as_deref().unwrap_or(&channel.url)
+                        } else {
+                            channel.sd_url.as_deref().unwrap_or(&channel.url)
+                        }.to_owned();
+                        let title = channel.name.clone();
+                        let (stop, receiver) = oneshot::channel();
+                        let pools = self.tuner_pools.clone();
+                        let status = self.recording_status.clone();
+                        if let Ok(mut value) = status.lock() {
+                            *value = format!("Starting recording: {title}");
+                        }
+                        self.recording_stop = Some(stop);
+                        self.recording_active = true;
+                        self.recording_task = Some(tokio::spawn(async move {
+                            let result = crate::recording::record(raw_url, title, pools, receiver, status.clone()).await;
+                            if let Ok(mut value) = status.lock() {
+                                *value = match result {
+                                    Ok(path) => format!("Recording saved: {}", path.display()),
+                                    Err(error) => format!("Recording stopped: {error}"),
+                                };
+                            }
+                        }));
+                        self.status = "Recording started on a separate SAT>IP tuner.".into();
+                    } else {
+                        self.status = "Select a TV channel before recording.".into();
+                    }
+                } else {
+                    self.status = "Select a SAT>IP TV channel before recording.".into();
+                }
+            }
+            Message::StopRecording => {
+                if let Some(stop) = self.recording_stop.take() {
+                    let _ = stop.send(());
+                    self.status = "Stopping recording and finalizing the transport-stream file…".into();
+                    if let Ok(mut value) = self.recording_status.lock() {
+                        *value = "Stopping and finalizing recording…".into();
+                    }
+                }
+            }
             Message::StopPlayback => {
                 self.signal_bad_since = None;
                 self.signal_good_since = None;
@@ -1582,6 +1638,14 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
+                if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
+                    self.recording_task.take();
+                    self.recording_stop = None;
+                    self.recording_active = false;
+                    if let Ok(value) = self.recording_status.lock() {
+                        self.status = value.clone();
+                    }
+                }
                 let mut frame_tasks = Vec::new();
                 if self.playback_active && !self.playback_paused {
                     let rebuffering = self.video_frame.is_none()
@@ -2174,8 +2238,12 @@ impl TvApp {
         }
 
         let total_size = format_storage_size(total_bytes.min(u64::MAX as u128) as u64);
-        let mut content = widget::column::with_capacity(10)
+        let recording_status = self.recording_status.lock().map(|value| value.clone()).unwrap_or_else(|_| "Recording status unavailable".into());
+        let mut content = widget::column::with_capacity(12)
             .push(widget::text::title1("Recordings"))
+            .push(widget::text::title3("Live recording"))
+            .push(widget::text::body(recording_status))
+            .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. Recording uses a separate tuner and continues when you change or stop live playback."))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
         if self.recording_rules.is_empty() {
@@ -2196,7 +2264,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Estimates use programme duration and the configured average bitrate; actual storage depends on the source stream. Scheduled entries are based on available EPG data. Stream capture and completed recordings are not implemented yet."))
+        content.push(widget::text::caption("Series rules and upcoming EPG matches are still planning entries; automatic scheduled recording is not enabled yet. Manual recordings are captured directly from SAT>IP without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
@@ -4290,7 +4358,7 @@ fn app_data_dir() -> Result<PathBuf, String> {
 
 
 
-fn shared_tuner_pool(
+pub(crate) fn shared_tuner_pool(
     pools: &Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     server: SocketAddr,
 ) -> Result<TunerPool, String> {
