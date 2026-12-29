@@ -836,7 +836,7 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &mut self.pip_player {
                     match Url::parse(&channel.url) {
                         Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => match DvbCParams::from_satip_url(&url) {
-                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(3_000)) {
+                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (1_000..=15_000).contains(ms)).unwrap_or(10_000)) {
                                 Ok(input) => {
                                     player.set_volume(self.volume); player.set_muted(true);
                                     let host=url.host_str().unwrap_or_default().to_owned(); let port=url.port().unwrap_or(554);
@@ -1065,7 +1065,7 @@ impl cosmic::Application for TvApp {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.network_buffer_ms = value.clone();
                     if let Ok(milliseconds) = value.parse::<u32>() {
-                        if (500..=5_000).contains(&milliseconds) {
+                        if (1_000..=15_000).contains(&milliseconds) {
                             if let Err(error) = save_network_buffer_ms(milliseconds) {
                                 self.status = format!("Could not save network buffer: {error}");
                             } else {
@@ -3057,7 +3057,7 @@ impl TvApp {
                     .width(Length::Fixed(110.0)))
                 .push(widget::text::body("SAT>IP network buffer (milliseconds)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("3000 ms is the new default for extra SAT>IP jitter headroom; try 1500 ms on a stable wired link or 3000–5000 ms on an unstable link. Higher values delay channel starts and add live latency. Applies on the next channel tune. The raw RTP input queue now has 16 MiB of bounded headroom."))
+            .push(widget::text::caption("10000 ms is the default deep SAT>IP jitter buffer. Use 10000–15000 ms if avoiding brief network/decoder stalls matters more than low channel-change delay. This deliberately adds live latency: playback waits for the RTP jitter buffer; it does not mean the raw input queue should be full. The raw RTP input queue has 64 MiB of burst headroom and normally stays near 0% because packets are handed to the jitter buffer immediately."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -3736,7 +3736,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Input {input_percent}% {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP packets · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
+        "RTP delay {} ms · Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB ({input_buffers}/{input_capacity_buffers} packets) · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms", stats.jitter_latency_ms
     )
 }
 
@@ -4599,14 +4599,14 @@ fn load_network_buffer_ms() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|milliseconds| (500..=5_000).contains(milliseconds))
-        .unwrap_or(3_000)
+        .filter(|milliseconds| (1_000..=15_000).contains(milliseconds))
+        .unwrap_or(10_000)
         .to_string()
 }
 
 fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
     if !(500..=5_000).contains(&milliseconds) {
-        return Err("Network buffer must be between 500 and 5000 milliseconds.".into());
+        return Err("Network buffer must be between 1000 and 15000 milliseconds.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
