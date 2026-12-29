@@ -2995,7 +2995,23 @@ fn group_channel_variants(raw: Vec<ChannelData>) -> Vec<ChannelData> {
 
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
     let channels: Vec<_> = channels.collect();
-    let logos = futures_util::future::join_all(channels.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
+    let logos = futures_util::future::join_all(channels.iter().map(|channel| {
+        let quality = if channel.kind == fritz_tv_core::ChannelKind::Radio {
+            "radio"
+        } else {
+            channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
+        };
+        let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
+        async move {
+            let resolved = if let Some(url) = derived.as_ref() {
+                cached_logo(Some(url)).await
+            } else { None };
+            match resolved {
+                Some(path) => Some(path),
+                None => cached_logo(channel.logo.as_ref()).await,
+            }
+        }
+    })).await;
     let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
         (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None,
