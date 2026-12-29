@@ -2309,7 +2309,7 @@ impl TvApp {
             .push(widget::text::title1("Recordings"))
             .push(widget::text::title3("Live recording"))
             .push(recording_controls)
-            .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. Recording uses a separate tuner and continues when you change or stop live playback."))
+            .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. A separate tuner is used; all multiplex PIDs are captured to retain Teletext and DVB subtitles, so files can be larger than single-service recordings."))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
         let saved_recordings = crate::recording::list_recordings();
@@ -3461,7 +3461,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "In {input_percent}% {input_kb}/{input_capacity_kb}KB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms"
+        "Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB · Video queue {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio queue {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
     )
 }
 
