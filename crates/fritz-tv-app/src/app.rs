@@ -2724,9 +2724,7 @@ impl TvApp {
             .center_y(Length::Fill)
             .into();
 
-        let teletext_controls: Element<'_, Message> = if !self.teletext_enabled {
-            widget::text::caption("").into()
-        } else if self.teletext_visible {
+        let teletext_controls: Element<'_, Message> = if self.teletext_visible {
             widget::row::with_capacity(13)
                 .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
                 .push(widget::button::text("VT subtitles (888)").on_press(Message::SetTeletextPage(888)))
@@ -2751,9 +2749,12 @@ impl TvApp {
             widget::button::text("Teletext").on_press(Message::ToggleTeletext).into()
         };
 
-        widget::column::with_capacity(9)
-            .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() })
-            .push(teletext_controls)
+        let mut content = widget::column::with_capacity(3)
+            .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() });
+        if self.teletext_enabled {
+            content = content.push(teletext_controls);
+        }
+        content
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
                     .width(Length::Shrink)
