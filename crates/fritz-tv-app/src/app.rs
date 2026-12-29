@@ -1985,15 +1985,26 @@ impl TvApp {
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
                             .width(Length::Fixed(104.0)).height(Length::Fixed(58.0)))
                             .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
-                            .class(cosmic::theme::Container::Card).into()
+                            .style(move |_| widget::container::Style::default()
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                            .into()
                     })
-                    .unwrap_or_else(|| widget::container(widget::text::title2("▣"))
-                        .width(Length::Fixed(104.0)).height(Length::Fixed(58.0))
-                        .center_x(Length::Fill).center_y(Length::Fill).into());
+                    .unwrap_or_else(|| {
+                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                        widget::container(widget::text::title2("▣"))
+                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .style(move |_| widget::container::Style::default()
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                            .into()
+                    });
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
@@ -2389,15 +2400,26 @@ impl TvApp {
                 let logo: Element<'_, Message> = station.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
                             .width(Length::Fixed(56.0)).height(Length::Fixed(56.0)))
                             .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
-                            .class(cosmic::theme::Container::Card).into()
+                            .style(move |_| widget::container::Style::default()
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                            .into()
                     })
-                    .unwrap_or_else(|| widget::container(widget::text::title2("♫"))
-                        .width(Length::Fixed(56.0)).height(Length::Fixed(56.0))
-                        .center_x(Length::Fill).center_y(Length::Fill).into());
+                    .unwrap_or_else(|| {
+                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                        widget::container(widget::text::title2("♫"))
+                            .width(Length::Fixed(72.0)).height(Length::Fixed(72.0))
+                            .center_x(Length::Fill).center_y(Length::Fill)
+                            .style(move |_| widget::container::Style::default()
+                                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                            .into()
+                    });
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
