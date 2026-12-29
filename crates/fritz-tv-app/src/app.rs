@@ -1556,6 +1556,7 @@ impl TvApp {
 
     fn programme_info_overlay(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
+        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
         let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
         let candidates = channel.map(|channel| self.programme_candidates(channel)).unwrap_or_default();
         let current = candidates.iter().filter_map(|index| self.programmes.get(*index))
@@ -1617,11 +1618,7 @@ impl TvApp {
                     .padding([5, 8])
                     .width(Length::Fill)
                     .style(move |_| {
-                        let background = if is_current {
-                            cosmic::iced::Color::from_rgba(0.20, 0.34, 0.48, 0.72)
-                        } else {
-                            cosmic::iced::Color::from_rgba(0.20, 0.24, 0.34, 0.28)
-                        };
+                        let background = accent.scale_alpha(if is_current { 0.42 } else { 0.12 });
                         widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(background))
                     }));
@@ -1660,6 +1657,7 @@ impl TvApp {
             if let Some(index) = self.programmes.iter().position(|entry| entry.id == programme.id) {
                 details = details.push(
                     widget::button::text("Record all future occurrences")
+                        .class(cosmic::theme::Button::Suggested)
                         .on_press(Message::AddSeriesRecording(index))
                 );
             }
@@ -1754,7 +1752,7 @@ impl TvApp {
         .style(|_| {
             widget::container::Style::default().background(
                 cosmic::iced::Background::Color(
-                    cosmic::iced::Color::from_rgba(0.20, 0.24, 0.34, 0.42)
+                    accent.scale_alpha(0.20)
                 )
             )
         });
@@ -1767,7 +1765,7 @@ impl TvApp {
             .style(|_| {
                 widget::container::Style::default().background(
                     cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.045, 0.055, 0.085, 0.86)
+                        accent.scale_alpha(0.16)
                     )
                 )
             })
