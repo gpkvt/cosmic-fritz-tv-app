@@ -1806,8 +1806,8 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ScheduleRecording(index, pre_roll_seconds) => {
-                if pre_roll_seconds != 300 {
-                    self.status = "Scheduled recordings use a 5-minute pre-roll and 10-minute post-roll.".into();
+                if pre_roll_seconds != 900 {
+                    self.status = "Scheduled recordings use a 15-minute pre-roll and 30-minute post-roll.".into();
                 } else if let Some(programme) = self.programmes.get(index).cloned() {
                     let now = chrono::Utc::now().timestamp();
                     if programme.end <= now {
@@ -1826,7 +1826,7 @@ impl cosmic::Application for TvApp {
                         let job = ScheduledRecording {
                             programme_id: programme.id.clone(), channel_id: programme.channel_id.clone(),
                             title: programme.title.clone(), raw_url, starts_at: programme.start, ends_at: programme.end,
-                            pre_roll_seconds: 300, post_roll_seconds: 600, status: "pending".into(),
+                            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
                             recording_path: None, error: None,
                         };
                         let result = app_data_dir().and_then(|dir| {
@@ -1840,7 +1840,7 @@ impl cosmic::Application for TvApp {
                                 self.scheduled_recordings = jobs;
                                 self.status = format!("Recording scheduled: {} · starts 5 minutes before and ends 10 minutes after the programme. Keep the app running.", programme.title);
                                 let _ = notify_rust::Notification::new().summary("Recording scheduled")
-                                    .body(&format!("{} · 5 minutes early, 10 minutes late", programme.title))
+                                    .body(&format!("{} · 15 minutes early, 30 minutes late", programme.title))
                                     .appname("COSMIC FRITZ! TV").show();
                             }
                             Err(error) => self.status = format!("Could not schedule recording: {error}"),
@@ -1908,8 +1908,8 @@ impl cosmic::Application for TvApp {
                                     raw_url,
                                     starts_at: programme.start,
                                     ends_at: programme.end,
-                                    pre_roll_seconds: 300,
-                                    post_roll_seconds: 600,
+                                    pre_roll_seconds: 900,
+                                    post_roll_seconds: 1800,
                                     status: "pending".into(),
                                     recording_path: None,
                                     error: None,
@@ -1924,7 +1924,7 @@ impl cosmic::Application for TvApp {
                                 }
                             }
                             if added > 0 {
-                                self.status = format!("Series rules scheduled {added} new recording(s) with 5-minute pre-roll and 10-minute post-roll.");
+                                self.status = format!("Series rules scheduled {added} new recording(s) with 15-minute pre-roll and 30-minute post-roll.");
                                 let _ = notify_rust::Notification::new()
                                     .summary("Series recordings scheduled")
                                     .body(&format!("{added} future programme occurrence(s) added to the recording schedule."))
@@ -3539,7 +3539,7 @@ impl TvApp {
                         .push(widget::column::with_capacity(3)
                             .push(widget::text::body(&programme.title))
                             .push(widget::text::caption(format!("{} · {start}–{end}", rule.channel_id)))
-                            .push(widget::text::caption("5 min early · 10 min late"))
+                            .push(widget::text::caption("15 min early · 30 min late"))
                             .width(Length::Fill).spacing(2))
                         .push(widget::text::caption(format!("~{estimated_size}")))
                         .spacing(16).align_y(Alignment::Center)
@@ -3717,7 +3717,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
             .spacing(12).width(Length::Fill).height(Length::Fill).into()
     }
 
@@ -4226,8 +4226,8 @@ impl TvApp {
                         widget::row::with_capacity(3)
                             .push(widget::button::text("Remind")
                                 .on_press(Message::SetReminder(programme_index)))
-                            .push(widget::button::text("Record · −5m / +10m")
-                                .on_press(Message::ScheduleRecording(programme_index, 300)))
+                            .push(widget::button::text("Record · −15m / +30m")
+                                .on_press(Message::ScheduleRecording(programme_index, 900)))
                             .spacing(4).into()
                     };
                     let mut card = widget::column::with_capacity(4)
