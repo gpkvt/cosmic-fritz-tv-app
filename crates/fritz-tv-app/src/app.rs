@@ -5575,8 +5575,26 @@ async fn run_satip_stream(
                                 }))
                                 .filter(|rate| *rate > 0)
                                 .unwrap_or(8_000_000);
+                            // Keep a small reserve in appsrc when the decoder
+                            // pipeline is draining faster than the disk reader can
+                            // deliver. This changes only the feeder rate: GStreamer
+                            // still presents the original media timestamps at normal
+                            // speed, so audio pitch and programme duration are intact.
+                            // The reader is never slowed below the broadcast rate.
+                            let target_queue_bytes = (bits_per_second / 8)
+                                .clamp(256 * 1024, 2 * 1024 * 1024);
+                            let queued_bytes = reader_input.queued_bytes();
+                            let feed_rate = if queued_bytes < target_queue_bytes / 4 {
+                                1.08
+                            } else if queued_bytes < target_queue_bytes * 3 / 4 {
+                                1.04
+                            } else {
+                                1.0
+                            };
                             let pacing = Duration::from_secs_f64(
-                                (byte_count as f64 * 8.0 / bits_per_second as f64).clamp(0.0005, 1.0)
+                                (byte_count as f64 * 8.0
+                                    / (bits_per_second as f64 * feed_rate))
+                                    .clamp(0.0005, 1.0)
                             );
                             std::thread::sleep(pacing.saturating_sub(chunk_started.elapsed()));
                         }
