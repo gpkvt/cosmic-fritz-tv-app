@@ -6413,10 +6413,10 @@ async fn run_satip_stream(
     let mut requested_stop = false;
     let receive_result = {
         let mut keepalive = tokio::time::interval(Duration::from_secs(25));
-    keepalive.tick().await;
-    let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
-    transport_diagnostics.tick().await;
-    let keepalive_task = async {
+        keepalive.tick().await;
+        let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
+        transport_diagnostics.tick().await;
+        let keepalive_task = async {
         loop {
             keepalive.tick().await;
             match lease.session().keep_alive().await {
@@ -6649,9 +6649,8 @@ async fn run_satip_stream(
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
                 }
-                // Publish valid RTP immediately. MPEG-TS inspection, timeshift
-                // capture and EIT extraction are optional consumers and must not
-                // sit in front of the live media path.
+                // Track valid media RTP separately from the already-published
+                // datagram so transport activity is not confused with TS parsing.
                 if packet.payload_type == 33
                     && last_rtp_activity_publish.map_or(true, |last| last.elapsed() >= Duration::from_millis(250))
                 {
