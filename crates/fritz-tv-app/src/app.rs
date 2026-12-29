@@ -769,11 +769,7 @@ impl cosmic::Application for TvApp {
         };
         let content: Element<'_, Message> = widget::container(content)
             .width(Length::Fill).height(Length::Fill).into();
-        let mut window_stack = cosmic::iced::widget::Stack::new()
-            .push(content)
-            .width(Length::Fill)
-            .height(Length::Fill);
-
+        widget::container(content)
             .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1742,6 +1738,7 @@ impl cosmic::Application for TvApp {
             }
             Message::StopPlayback => {
                 self.primary_selected_channel = None;
+                self.satip_tuner_ready.store(false, Ordering::Release);
                 self.signal_bad_since = None;
                 self.signal_good_since = None;
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
@@ -1873,7 +1870,8 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::FrameTick => {
-
+                let mut frame_tasks = Vec::new();
+                if let Some((page, index, started)) = self.favorite_right_press {
                     if started.elapsed() >= Duration::from_millis(550) {
                         self.favorite_right_press = None;
                         let url = if page == Page::Radio {
@@ -2021,6 +2019,7 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
+                if self.log_entries.len() > 500 {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
@@ -3790,7 +3789,7 @@ fn status_row(
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
     let width_chars = (available_width.max(0.0) / 7.2).floor() as usize;
- truncate_status(status, width_chars.saturating_sub(22).max(8));
+    let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(8));
     let detail_chars = width_chars.saturating_sub(18).max(12) / 2;
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
     let compact_frames = truncate_status(frame_detail, detail_chars);
