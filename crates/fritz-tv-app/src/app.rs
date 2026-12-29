@@ -218,6 +218,8 @@ pub struct TvApp {
     recording_stop: Option<oneshot::Sender<()>>,
     recording_active: bool,
     recording_status: Arc<Mutex<String>>,
+    recording_current_path: Arc<Mutex<Option<PathBuf>>>,
+    recording_growing: Arc<AtomicBool>,
     recording_playback_active: bool,
     recording_playback_filename: Option<String>,
     recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
@@ -405,6 +407,8 @@ impl cosmic::Application for TvApp {
             recording_stop: None,
             recording_active: false,
             recording_status: Arc::new(Mutex::new("No active recording".into())),
+            recording_current_path: Arc::new(Mutex::new(None)),
+            recording_growing: Arc::new(AtomicBool::new(false)),
             recording_playback_active: false,
             recording_playback_filename: None,
             recording_playback_cursor: Arc::new(Mutex::new(None)),
@@ -2271,13 +2275,18 @@ impl cosmic::Application for TvApp {
                         let (stop, receiver) = oneshot::channel();
                         let pools = self.tuner_pools.clone();
                         let status = self.recording_status.clone();
+                        let active_path = self.recording_current_path.clone();
+                        let growing = self.recording_growing.clone();
+                        growing.store(true, Ordering::Release);
                         if let Ok(mut value) = status.lock() {
                             *value = format!("Starting recording: {title}");
                         }
                         self.recording_stop = Some(stop);
                         self.recording_active = true;
                         self.recording_task = Some(tokio::spawn(async move {
-                            let result = crate::recording::record(raw_url, title, pools, receiver, status.clone()).await;
+                            let result = crate::recording::record(raw_url, title, pools, receiver, status.clone(), active_path.clone()).await;
+                            growing.store(false, Ordering::Release);
+                            if let Ok(mut path) = active_path.lock() { *path = None; }
                             if let Ok(mut value) = status.lock() {
                                 *value = match result {
                                     Ok(path) => format!("Recording saved: {}", path.display()),
@@ -2335,8 +2344,13 @@ impl cosmic::Application for TvApp {
                 let cursor = Arc::new(Mutex::new(Some(cursor)));
                 let paused = Arc::new(AtomicBool::new(false));
                 let stop = Arc::new(AtomicBool::new(false));
+                let growing = if filename.ends_with(".part") {
+                    self.recording_growing.clone()
+                } else {
+                    Arc::new(AtomicBool::new(false))
+                };
                 let reader = match fritz_tv_playback::recording::spawn_recording_reader(
-                    cursor.clone(), input, bitrate, false, paused.clone(), stop.clone()
+                    cursor.clone(), input, bitrate, growing, paused.clone(), stop.clone()
                 ) {
                     Ok(reader) => reader,
                     Err(error) => {
@@ -2369,7 +2383,17 @@ impl cosmic::Application for TvApp {
             Message::SeekRecording(seconds) => self.seek_recording(seconds),
             Message::RecordingGoLive => self.recording_go_live(),
             Message::DeleteRecording(filename) => {
-                match crate::recording::delete_recording(&filename) {
+                let active = self.recording_current_path.lock().ok()
+                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str()).map(|name| name == filename))
+                    .unwrap_or(false);
+                if active {
+                    self.status = "The active recording cannot be deleted.".into();
+                } else {
+                    if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
+                        self.stop_recording_playback();
+                    }
+                    match crate::recording::delete_recording(&filename) {
                     Ok(()) => {
                         if self.recording_editing.as_deref() == Some(filename.as_str()) {
                             self.recording_editing = None;
@@ -2378,6 +2402,7 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Deleted recording {filename}.");
                     }
                     Err(error) => self.status = format!("Could not delete recording: {error}"),
+                    }
                 }
             }
             Message::EditRecording(filename) => {
