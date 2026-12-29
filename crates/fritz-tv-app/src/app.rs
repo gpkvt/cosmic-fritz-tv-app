@@ -2687,24 +2687,6 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if self.selected_channel_page == Some(Page::Tv) {
-            let controls: Element<'_, Message> = widget::row::with_capacity(3)
-                .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
-                    .on_press(Message::ToggleProgrammeInfo))
-                .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
-                .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
-                    .on_press(Message::TogglePlaybackPause))
-                .spacing(6)
-                .into();
-            let info_toggle: Element<'_, Message> = widget::container(controls)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::End)
-                .align_y(Alignment::Start)
-                .padding(12)
-                .into();
-            preview_stack = preview_stack.push(info_toggle);
-        }
         if self.programme_info_visible
             && self.selected_channel_page == Some(Page::Tv)
             && self.video_frame.is_some()
