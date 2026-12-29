@@ -40,7 +40,6 @@ pub enum Message {
     FavoriteRightPress(Page, usize),
     FavoriteRightRelease(Page, usize),
     ToggleFavoritesOnly,
-    ToggleChannelFilterMenu,
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
@@ -125,7 +124,6 @@ pub struct TvApp {
     tv_channels: Vec<ChannelEntry>,
     favorite_urls: HashSet<String>,
     favorites_only: bool,
-    channel_filter_menu_open: bool,
     drag_source: Option<(Page, usize)>,
     drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, usize, Instant)>,
@@ -276,7 +274,6 @@ impl cosmic::Application for TvApp {
             tv_channels: Vec::new(),
             favorite_urls,
             favorites_only,
-            channel_filter_menu_open: false,
             drag_source: None,
             drag_target: None,
             favorite_right_press: None,
@@ -951,7 +948,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ToggleChannelQuality => {
-                if let (Some(index), Some(page)) = (self.selected_channel, self.selected_channel_page) {
+                if let Some(index) = self.selected_channel {
                     let channels = &self.tv_channels;
                     if channels.get(index).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
                         self.prefer_hd = !self.prefer_hd;
@@ -1156,10 +1153,6 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleFavoritesOnly => {
                 self.favorites_only = !self.favorites_only;
-                self.channel_filter_menu_open = false;
-            }
-            Message::ToggleChannelFilterMenu => {
-                self.channel_filter_menu_open = !self.channel_filter_menu_open;
             }
             Message::StartChannelDrag(page, index) => {
                 self.drag_source = Some((page, index));
@@ -1841,7 +1834,7 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if let Some((page, index, started)) = self.favorite_right_press {
+                if let Some((_, index, started)) = self.favorite_right_press {
                     if started.elapsed() >= Duration::from_millis(550) {
                         self.favorite_right_press = None;
                         let url = self.tv_channels.get(index).map(|channel| channel.url.clone());
