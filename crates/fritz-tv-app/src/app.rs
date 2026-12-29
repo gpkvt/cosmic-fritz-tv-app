@@ -6435,27 +6435,30 @@ async fn run_satip_stream(
                         std::thread::sleep(Duration::from_millis(100));
                         continue;
                     }
+                    // Keep the cursor lock through publication. A seek or
+                    // go-live operation must not be overtaken by a chunk that
+                    // was read from the previous cursor position.
                     let next = reader_cursor.lock().ok()
-                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(64 * 1024)));
-                    match next {
-                        Some(Ok(Some(bytes))) => {
-                            // Read and feed as quickly as GStreamer accepts the
-                            // data. Its bounded, blocking appsrc queue provides
-                            // back-pressure if decoding falls behind; the pipeline
-                            // clock, not a software sleep, controls presentation
-                            // speed. This avoids throttling live playback according
-                            // to a bitrate estimate that can fluctuate between
-                            // measurement windows.
-                            if reader_input.push_ts(&bytes).is_err() {
-                                if reader_stop_thread.load(Ordering::Acquire) { break; }
-                                std::thread::sleep(Duration::from_millis(10));
+                        .and_then(|mut slot| slot.as_mut().map(|cursor| {
+                            match cursor.read_next(64 * 1024) {
+                                Ok(Some(bytes)) => reader_input.push_ts(&bytes)
+                                    .map(|_| Some(()))
+                                    .map_err(|error| (false, error.to_string())),
+                                Ok(None) => Ok(None),
+                                Err(error) => Err((true, error.to_string())),
                             }
-                        }
+                        }));
+                    match next {
+                        Some(Ok(Some(()))) => {}
                         Some(Ok(None)) => std::thread::sleep(Duration::from_millis(20)),
-                        Some(Err(_)) => {
+                        Some(Err((true, _error))) => {
                             if let Ok(mut slot) = reader_cursor.lock() {
                                 *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
                             }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Some(Err((false, _error))) => {
+                            if reader_stop_thread.load(Ordering::Acquire) { break; }
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         None => std::thread::sleep(Duration::from_millis(20)),
