@@ -206,7 +206,7 @@ fn bind_udp_socket(port: u16, receive_buffer_bytes: usize) -> Result<UdpSocket, 
 }
 
 pub struct RtspSession {
-    control: TcpStream,
+    control: Arc<tokio::sync::Mutex<TcpStream>>,
     target: SatIpTarget,
     cseq: AtomicU32,
     session_id: String,
@@ -253,7 +253,7 @@ impl RtspSession {
         let negotiated_transport = header(&response, "Transport").map(str::to_owned);
 
         let mut session = Self {
-            control, target, cseq: AtomicU32::new(1), session_id, stream_id, rtp, rtcp,
+            control: Arc::new(tokio::sync::Mutex::new(control)), target, cseq: AtomicU32::new(1), session_id, stream_id, rtp, rtcp,
             negotiated_transport,
             setup_request: setup,
             setup_response: response,
@@ -271,31 +271,22 @@ impl RtspSession {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
         let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
-        let response = exchange(&mut self.control, &req, self.target.timeout).await?;
+        let mut control = self.control.lock().await;
+        let response = exchange(&mut control, &req, self.target.timeout).await?;
         self.play_request = req;
         self.play_response = response.clone();
         ensure_ok(&response)
     }
 
     /// Keep a SAT>IP session alive before the server-advertised timeout expires.
-    pub async fn keep_alive(&mut self) -> Result<(), SatIpError> {
+    /// Keep the SAT>IP session alive on the same RTSP control connection
+    /// that created it. Some servers do not refresh session expiry for OPTIONS
+    /// sent on a separate TCP connection, even when the Session header matches.
+    pub async fn keep_alive(&self) -> Result<(), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
         let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
-        let response = exchange(&mut self.control, &req, self.target.timeout).await?;
-        ensure_ok(&response)
-    }
-
-    /// Send an OPTIONS keepalive on a short-lived control connection.
-    /// SAT>IP sessions may be controlled across multiple TCP connections.
-    pub async fn keep_alive_connection(&self) -> Result<(), SatIpError> {
-        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
-            .await.map_err(|_| SatIpError::Timeout)??;
-        let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
-        let req = format!(
-            "OPTIONS {} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
-            self.stream_uri(), self.session_id
-        );
+        let mut control = self.control.lock().await;
         let response = exchange(&mut control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
@@ -320,7 +311,8 @@ impl RtspSession {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
         let req = format!("TEARDOWN {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
-        let response = exchange(&mut self.control, &req, self.target.timeout).await?;
+        let mut control = self.control.lock().await;
+        let response = exchange(&mut control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
 
