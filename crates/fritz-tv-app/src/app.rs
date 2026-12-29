@@ -191,7 +191,6 @@ pub struct TvApp {
     pip_frame: Option<VideoFrame>,
     pip_task: Option<tokio::task::JoinHandle<()>>,
     pip_stop: Option<oneshot::Sender<()>>,
-    pip_status: Arc<Mutex<Option<String>>>,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     last_current_programme_id: Option<String>,
@@ -351,7 +350,6 @@ impl cosmic::Application for TvApp {
             pip_frame: None,
             pip_task: None,
             pip_stop: None,
-            pip_status: Arc::new(Mutex::new(None)),
             programme_info_visible: true,
             programme_info_until: None,
             last_current_programme_id: None,
@@ -732,7 +730,7 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill).into())
         } else { None };
 
-        let mut content: Element<'_, Message> = if self.page == Page::Tv {
+        let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
             let main = match self.page {
