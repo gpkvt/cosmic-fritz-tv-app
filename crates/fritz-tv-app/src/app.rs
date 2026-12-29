@@ -56,6 +56,7 @@ pub enum Message {
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
     ToggleProgrammeInfo,
+    TogglePlaybackPause,
     ChannelStep(i32),
     ChannelFirst,
     ChannelLast,
@@ -127,6 +128,7 @@ pub struct TvApp {
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
     playback_active: bool,
+    playback_paused: bool,
     fullscreen_video: bool,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
@@ -193,6 +195,7 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
     match key.as_str() {
         "f" => Some(Message::ToggleFullscreen),
         "i" => Some(Message::ToggleProgrammeInfo),
+        "p" => Some(Message::TogglePlaybackPause),
         "s" => Some(Message::StopPlayback),
         "m" => Some(Message::ToggleMute),
         "t" => Some(Message::ToggleTeletext),
@@ -245,6 +248,7 @@ impl cosmic::Application for TvApp {
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
             playback_active: false,
+            playback_paused: false,
             fullscreen_video: false,
             programme_info_visible: true,
             programme_info_until: None,
@@ -329,15 +333,21 @@ impl cosmic::Application for TvApp {
             }
             if self.selected_channel_page == Some(Page::Tv) {
                 let info_toggle: Element<'_, Message> = widget::container(
-                    widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
-                        .on_press(Message::ToggleProgrammeInfo)
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::End)
-                .align_y(Alignment::Start)
-                .padding(16)
-                .into();
+                    let controls: Element<'_, Message> = widget::row::with_capacity(3)
+                    .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
+                        .on_press(Message::ToggleProgrammeInfo))
+                    .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
+                    .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
+                        .on_press(Message::TogglePlaybackPause))
+                    .spacing(6)
+                    .into();
+                let info_toggle: Element<'_, Message> = widget::container(controls)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::End)
+                    .align_y(Alignment::Start)
+                    .padding(16)
+                    .into();
                 fullscreen = fullscreen.push(info_toggle);
             }
             if self.programme_info_visible {
@@ -479,6 +489,19 @@ impl cosmic::Application for TvApp {
                     Message::EnterFullscreen
                 });
             }
+            Message::TogglePlaybackPause => {
+                if self.playback_active {
+                    self.playback_paused = !self.playback_paused;
+                    if let Some(player) = &self.player {
+                        if let Err(error) = player.set_paused(self.playback_paused) {
+                            self.status = format!("Playback pause failed: {error}");
+                            self.playback_paused = !self.playback_paused;
+                        } else {
+                            self.status = if self.playback_paused { "Playback paused (live stream; no rewind buffer yet).".into() } else { "Live playback resumed.".into() };
+                        }
+                    }
+                }
+            }
             Message::ToggleProgrammeInfo => {
                 self.programme_info_visible = !self.programme_info_visible;
                 // An explicit user request stays visible until the user hides it
@@ -589,6 +612,7 @@ impl cosmic::Application for TvApp {
                         self.selected_channel = None;
                         self.selected_channel_page = None;
                         self.playback_active = false;
+                self.playback_paused = false;
                         self.video_frame = None;
                         self.teletext_frame = None;
                         self.teletext_image = None;
@@ -1642,16 +1666,21 @@ impl TvApp {
             preview_stack = preview_stack.push(overlay);
         }
         if self.selected_channel_page == Some(Page::Tv) {
-            let info_toggle: Element<'_, Message> = widget::container(
-                widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
-                    .on_press(Message::ToggleProgrammeInfo)
-            )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::End)
-            .align_y(Alignment::Start)
-            .padding(12)
-            .into();
+            let controls: Element<'_, Message> = widget::row::with_capacity(3)
+                .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
+                    .on_press(Message::ToggleProgrammeInfo))
+                .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
+                .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
+                    .on_press(Message::TogglePlaybackPause))
+                .spacing(6)
+                .into();
+            let info_toggle: Element<'_, Message> = widget::container(controls)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .align_y(Alignment::Start)
+                .padding(12)
+                .into();
             preview_stack = preview_stack.push(info_toggle);
         }
         if self.programme_info_visible && self.selected_channel_page == Some(Page::Tv) {
