@@ -290,7 +290,7 @@ impl Player {
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
-        let volume = gst::ElementFactory::make("volume").name("radio_volume").build()?;
+        let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
         let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
         // Teletext is auxiliary: a slow page decoder must not block live A/V.
@@ -511,7 +511,7 @@ impl Player {
     pub fn set_volume(&self, volume: f64) {
         let value = volume.clamp(0.0, 1.0);
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("radio_volume") { element.set_property("volume", value); }
+            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("volume", value); }
         } else {
             self.playbin.set_property("volume", value);
         }
@@ -519,7 +519,7 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("radio_volume") { element.set_property("mute", muted); }
+            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("mute", muted); }
         } else {
             self.playbin.set_property("mute", muted);
         }
@@ -583,24 +583,6 @@ impl Player {
 
     pub fn take_diagnostics(&self) -> Vec<String> {
         self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default()
-    }
-
-    /// Read a pending GStreamer tag update (including ICY stream metadata).
-    pub fn poll_metadata(&self) -> Option<(Option<String>, Option<String>)> {
-        let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
-        let message = bus.timed_pop_filtered(
-            gst::ClockTime::ZERO,
-            &[gst::MessageType::Tag],
-        )?;
-        match message.view() {
-            gst::MessageView::Tag(tag) => {
-                let tags = tag.tags();
-                let title = tags.get::<gst::tags::Title>().map(|value| value.get().to_owned());
-                let artist = tags.get::<gst::tags::Artist>().map(|value| value.get().to_owned());
-                if title.is_some() || artist.is_some() { Some((title, artist)) } else { None }
-            }
-            _ => None,
-        }
     }
 
     pub fn poll_error(&self) -> Option<String> {
