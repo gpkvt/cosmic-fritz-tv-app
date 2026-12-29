@@ -63,12 +63,6 @@ pub enum Message {
     ChannelFirst,
     ChannelLast,
     StopPlayback,
-    TogglePip,
-    SelectTunerTab(usize),
-    ActivateTunerTab(cosmic::widget::segmented_button::Entity),
-    TuneTunerTab(usize, usize),
-    StartPipTunerTab(usize),
-    StopPip,
     StartRecording,
     StopRecording,
     ToggleMute,
@@ -1748,9 +1742,6 @@ impl cosmic::Application for TvApp {
             }
             Message::StopPlayback => {
                 self.primary_selected_channel = None;
-                if self.pip_tuner_tab == Some(0) {
-                    self.pip_tuner_tab = None; self.pip_channel = None; self.pip_frame = None; self.pip_mode = false;
-                }
                 self.signal_bad_since = None;
                 self.signal_good_since = None;
                 if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
