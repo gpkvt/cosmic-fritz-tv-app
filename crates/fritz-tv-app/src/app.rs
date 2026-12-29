@@ -492,7 +492,6 @@ impl cosmic::Application for TvApp {
                     let progress_with_times = cosmic::iced::widget::Stack::new()
                         .push(widget::container(
                             cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
-                                .height(Length::Fixed(22.0))
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(widget::row::with_capacity(2)
                             .push(widget::text::caption(duration_label(elapsed))
@@ -641,7 +640,6 @@ impl cosmic::Application for TvApp {
                 let progress_with_times = cosmic::iced::widget::Stack::new()
                     .push(widget::container(
                         cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
-                            .height(Length::Fixed(22.0))
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
                     .push(widget::container(widget::row::with_capacity(2)
                         .push(widget::text::caption(duration_label(elapsed))
@@ -1111,8 +1109,11 @@ impl cosmic::Application for TvApp {
                 if !visible && self.page == Page::Log {
                     self.page = Page::Settings;
                 }
-                if let Some(entity) = self.page_tab_model.iter()
-                    .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&self.page)) {
+                let active_entity = {
+                    self.page_tab_model.iter()
+                        .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&self.page))
+                };
+                if let Some(entity) = active_entity {
                     self.page_tab_model.activate(entity);
                 }
                 if let Err(error) = save_log_tab_visible(visible) {
@@ -1129,8 +1130,11 @@ impl cosmic::Application for TvApp {
                     self.selected_channel = self.primary_selected_channel;
                     self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
                 }
-                if let Some(entity) = self.page_tab_model.iter()
-                    .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&page)) {
+                let active_entity = {
+                    self.page_tab_model.iter()
+                        .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&page))
+                };
+                if let Some(entity) = active_entity {
                     self.page_tab_model.activate(entity);
                 }
                 self.page = page;
@@ -1143,8 +1147,11 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleFavoritesOnly => {
                 self.favorites_only = !self.favorites_only;
-                if let Some(entity) = self.channel_filter_tab_model.iter()
-                    .find(|entity| self.channel_filter_tab_model.data::<bool>(*entity) == Some(&self.favorites_only)) {
+                let active_entity = {
+                    self.channel_filter_tab_model.iter()
+                        .find(|entity| self.channel_filter_tab_model.data::<bool>(*entity) == Some(&self.favorites_only))
+                };
+                if let Some(entity) = active_entity {
                     self.channel_filter_tab_model.activate(entity);
                 }
                 self.channel_filter_menu_open = false;
