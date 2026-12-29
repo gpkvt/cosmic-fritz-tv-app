@@ -841,7 +841,7 @@ impl cosmic::Application for TvApp {
             cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
-        if self.fullscreen_video {
+        if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             subscriptions.push(cosmic::iced::event::listen_with(|event, _status, _window| {
                 match event {
                     cosmic::iced::Event::Mouse(
@@ -905,13 +905,14 @@ impl cosmic::Application for TvApp {
             }
             Message::Noop => {}
             Message::FullscreenActivity => {
-                if self.fullscreen_video {
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                     self.fullscreen_infobar_visible = true;
                     self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
                 }
             }
             Message::FullscreenIdleTick => {
-                if self.fullscreen_video
+                if self.playback_active
+                    && self.selected_channel_page == Some(Page::Tv)
                     && self.fullscreen_infobar_until.is_some_and(|deadline| Instant::now() >= deadline)
                 {
                     self.fullscreen_infobar_visible = false;
@@ -1556,6 +1557,10 @@ impl cosmic::Application for TvApp {
                 }
                 let selected = if target_page == Page::Tv { self.tv_channels.get(index).cloned() } else { None };
                 if let Some(mut channel) = selected {
+                    if target_page == Page::Tv {
+                        self.fullscreen_infobar_visible = true;
+                        self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
+                    }
                     if self.prefer_hd {
                         if let Some(url) = &channel.hd_url { channel.url = url.clone(); }
                     } else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
@@ -1893,7 +1898,8 @@ impl cosmic::Application for TvApp {
                         self.buffering_animation_frame = (self.buffering_animation_frame + 1) % 8;
                     }
                 }
-                if self.fullscreen_video
+                if self.playback_active
+                    && self.selected_channel_page == Some(Page::Tv)
                     && self.fullscreen_infobar_until.is_some_and(|deadline| Instant::now() >= deadline)
                 {
                     self.fullscreen_infobar_visible = false;
@@ -2835,7 +2841,8 @@ impl TvApp {
             .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if let Some(playbar) = playbar {
+        if self.fullscreen_infobar_visible {
+            if let Some(playbar) = playbar {
             let overlay: Element<'_, Message> = widget::container(playbar)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -2843,6 +2850,7 @@ impl TvApp {
                 .padding(12)
                 .into();
             preview_stack = preview_stack.push(overlay);
+            }
         }
         let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
