@@ -3777,7 +3777,6 @@ fn status_row(
     if pip_mode {
         // PiP overlays should keep the diagnostics to one slim line so they
         // don't steal vertical space from the floating video.
-        let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(4));
         let compact_state = match buffer_state {
             "Buffering" => "BUF",
             "Rebuffering" => "REBUF",
