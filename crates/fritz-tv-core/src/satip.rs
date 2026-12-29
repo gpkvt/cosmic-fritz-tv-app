@@ -289,7 +289,7 @@ impl RtspSession {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = format!("rtsp://{}/", self.target.server);
         let req = format!(
-            "OPTIONS {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\nConnection: close\\r\\n\\r\\n",
+            "OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
             self.session_id
         );
         let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
