@@ -1851,7 +1851,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(4).align_y(Alignment::Center));
+                    .spacing(12).align_y(Alignment::Center));
             }
         }
 
@@ -2207,7 +2207,7 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(4).align_y(Alignment::Center));
+                    .spacing(12).align_y(Alignment::Center));
             }
         }
 
@@ -2695,22 +2695,57 @@ fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Mes
 async fn cached_logo(url: Option<&Url>) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let url = url?;
+    let mut candidates = vec![url.clone()];
+    // FRITZ!Box channel names use compact filenames (e.g. wdrklnhd.png),
+    // while AVM's public download archive uses underscored names
+    // (e.g. wdr_koeln_hd.png) in a flat directory. Try both conventions.
+    if url.host_str() == Some("download.avm.de") && url.path().starts_with("/tv/logos/") {
+        let filename = url.path_segments()?.last()?.to_owned();
+        let stem = filename.strip_suffix(".png")?;
+        let compact = stem.replace('_', "");
+        let is_hd = stem.ends_with("_hd");
+        let is_radio = url.path().contains("/radio/");
+        let local_path = if is_radio {
+            format!("/tvapp/logos/radio/{compact}.png")
+        } else if is_hd {
+            format!("/tvapp/logos/hd/{compact}.png")
+        } else {
+            format!("/tvapp/logos/{compact}.png")
+        };
+        if let Ok(local) = Url::parse(&format!("http://tv.avm.de{local_path}")) {
+            candidates.push(local);
+        }
+        let public_path = format!("/tv/logos/{filename}");
+        if let Ok(public) = Url::parse(&format!("https://download.avm.de{public_path}")) {
+            candidates.push(public);
+        }
+    }
+
     let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
-    let response = client.get(url.clone()).send().await.ok()?;
-    if !response.status().is_success() { return None; }
-    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)?.to_str().ok()?.to_ascii_lowercase();
-    let extension = if content_type.contains("png") { "png" }
-        else if content_type.contains("webp") { "webp" }
-        else if content_type.contains("jpeg") || content_type.contains("jpg") { "jpg" }
-        else { return None; };
-    let bytes = response.bytes().await.ok()?;
-    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 { return None; }
+    let mut image = None;
+    for candidate in candidates {
+        let Ok(response) = client.get(candidate.clone()).send().await else { continue; };
+        if !response.status().is_success() { continue; }
+        let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()).map(str::to_ascii_lowercase) else { continue; };
+        let extension = if content_type.contains("png") { "png" }
+            else if content_type.contains("webp") { "webp" }
+            else if content_type.contains("jpeg") || content_type.contains("jpg") { "jpg" }
+            else { continue; };
+        let Ok(bytes) = response.bytes().await else { continue; };
+        if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 { continue; }
+        image = Some((candidate, extension, bytes));
+        break;
+    }
+    let (resolved_url, extension, bytes) = image?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    url.as_str().hash(&mut hasher);
+    resolved_url.as_str().hash(&mut hasher);
     let directory = app_data_dir().ok()?.join("logos");
     std::fs::create_dir_all(&directory).ok()?;
     let path = directory.join(format!("{:016x}.{extension}", hasher.finish()));
-    if !path.exists() { std::fs::write(&path, &bytes).ok()?; }
+    if !path.exists() {
+        std::fs::write(&path, bytes).ok()?;
+    }
     Some(path.to_string_lossy().into_owned())
 }
 
