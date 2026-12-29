@@ -201,64 +201,50 @@ mod tests {
 pub fn spawn_recording_reader(
     cursor: std::sync::Arc<std::sync::Mutex<Option<RecordingCursor>>>,
     input: super::TsInput,
-    bitrate_bits_per_second: u64,
+    _bitrate_bits_per_second: u64,
     growing: std::sync::Arc<std::sync::atomic::AtomicBool>,
     paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<Result<(), super::PlaybackError>>> {
-    use std::{
-        sync::atomic::Ordering,
-        thread,
-        time::{Duration, Instant},
-    };
+    use std::{sync::atomic::Ordering, thread, time::Duration};
 
     thread::Builder::new()
         .name("fritz-tv-recording-reader".into())
         .spawn(move || {
-            let bitrate = bitrate_bits_per_second.max(1);
             while !stop.load(Ordering::Acquire) {
                 if paused.load(Ordering::Acquire) {
                     thread::sleep(Duration::from_millis(20));
                     continue;
                 }
 
-                // Include disk reads and any appsrc back-pressure in the pacing
-                // interval. If GStreamer is briefly busy, that time counts
-                // toward this chunk's playback interval instead of causing an
-                // additional full sleep afterward.
-                let started = Instant::now();
                 let next = cursor.lock().ok().map(|mut slot| {
                     let reader = slot.as_mut().ok_or_else(|| super::PlaybackError::Stream(
                         "Recording playback cursor is unavailable".into()
                     ))?;
                     match reader.read_next(64 * 1024) {
                         Ok(Some(bytes)) => {
-                            // Keep the cursor lock through push so a seek can
-                            // pause, flush the pipeline, and reposition without
-                            // an already-read pre-seek chunk arriving afterward.
+                            // Publish file data as quickly as the bounded
+                            // appsrc accepts it. MPEG-TS PCR/PTS and the pipeline
+                            // clock govern presentation; software bitrate sleeps
+                            // only add latency and create a second media clock.
+                            // Keep the cursor lock through push so a seek cannot
+                            // be overtaken by a previously-read chunk.
                             input.push_ts(&bytes)?;
-                            Ok(Some(bytes))
+                            Ok(true)
                         }
-                        Ok(None) => Ok(None),
+                        Ok(None) => Ok(false),
                         Err(error) => Err(super::PlaybackError::Stream(format!(
                             "Could not read recording: {error}"
                         ))),
                     }
                 });
+
                 match next {
-                    Some(Ok(Some(bytes))) => {
-                        // Playback must follow the configured transport bitrate.
-                        // Deliberately do not accelerate when appsrc is empty:
-                        // catch-up bursts make the decoder alternate between
-                        // running ahead and starving, which appears as skipped
-                        // or unevenly presented frames.
-                        let delay = Duration::from_secs_f64(
-                            (bytes.len() as f64 * 8.0 / bitrate as f64).clamp(0.0005, 1.0)
-                        );
-                        thread::sleep(delay.saturating_sub(started.elapsed()));
+                    Some(Ok(true)) => {}
+                    Some(Ok(false)) if growing.load(Ordering::Acquire) => {
+                        thread::sleep(Duration::from_millis(25));
                     }
-                    Some(Ok(None)) if growing.load(Ordering::Acquire) => thread::sleep(Duration::from_millis(25)),
-                    Some(Ok(None)) => {
+                    Some(Ok(false)) => {
                         input.end_of_stream()?;
                         break;
                     }
