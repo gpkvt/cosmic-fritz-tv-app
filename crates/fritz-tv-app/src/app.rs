@@ -2553,7 +2553,7 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
         programme.end > past_cutoff && programme.start <= future_cutoff
     );
     guide.programmes.sort_by_key(|programme| programme.start);
-    guide.programmes.truncate(2_500);
+    guide.programmes.truncate(5_000);
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let store = Store::open(dir.join("tv.sqlite3")).map_err(|e| e.to_string())?;
