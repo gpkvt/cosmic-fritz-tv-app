@@ -617,6 +617,7 @@ impl cosmic::Application for TvApp {
                     let left = if let Some(status) = self.timeshift_status_text() {
                         left.push(widget::text::caption(status))
                     } else { left };
+                let left = left.align_y(Alignment::Center);
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
@@ -864,6 +865,7 @@ impl cosmic::Application for TvApp {
                 let left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
                 } else { left };
+            let left = left.align_y(Alignment::Center);
             let mut right = widget::row::with_capacity(3)
                 .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
                     .on_press(Message::ToggleProgrammeInfo));
