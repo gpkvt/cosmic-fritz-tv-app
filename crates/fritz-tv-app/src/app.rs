@@ -139,6 +139,7 @@ pub enum Message {
     SetReminder(usize),
     ScheduleRecording(usize, i64),
     CancelScheduledRecording(String),
+    DeleteRecording(String),
     RecordingSchedulerTick,
     AddSeriesRecording(usize),
     RemoveSeriesRecording(String, String),
@@ -1048,6 +1049,7 @@ impl cosmic::Application for TvApp {
                 .push(widget::container(main)
                     .width(Length::Fill)
                     .height(Length::Fill)
+                    .padding([14, 16])
                     .align_y(Alignment::Start))
                 // No vertical gap between the navigation tabs and the live
                 // video slot; the only horizontal inset is the channel rail.
@@ -2267,6 +2269,18 @@ impl cosmic::Application for TvApp {
                     self.status = "Select a SAT>IP TV channel before recording.".into();
                 }
             }
+            Message::DeleteRecording(filename) => {
+                match crate::recording::delete_recording(&filename) {
+                    Ok(()) => {
+                        if self.recording_editing.as_deref() == Some(filename.as_str()) {
+                            self.recording_editing = None;
+                            self.recording_edit_title.clear();
+                        }
+                        self.status = format!("Deleted recording {filename}.");
+                    }
+                    Err(error) => self.status = format!("Could not delete recording: {error}"),
+                }
+            }
             Message::EditRecording(filename) => {
                 self.recording_edit_title = filename.strip_suffix(".ts").unwrap_or(&filename).to_owned();
                 self.recording_editing = Some(filename);
@@ -3204,8 +3218,8 @@ impl TvApp {
             .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
         const START_MARGIN: i64 = 5 * 60;
         const END_MARGIN: i64 = 10 * 60;
-        let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
-        let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
+        let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(10);
+        let mut upcoming_rows = widget::column::with_capacity(32).spacing(10);
         let mut count = 0usize;
         let mut total_bytes = 0u128;
 
@@ -3254,7 +3268,7 @@ impl TvApp {
             }
         }
 
-        let mut scheduled_rows = widget::column::with_capacity(self.scheduled_recordings.len().max(1)).spacing(6);
+        let mut scheduled_rows = widget::column::with_capacity(self.scheduled_recordings.len().max(1)).spacing(10);
         if self.scheduled_recordings.is_empty() {
             scheduled_rows = scheduled_rows.push(widget::text::caption("No one-off scheduled recordings."));
         } else {
@@ -3294,7 +3308,7 @@ impl TvApp {
 
         let saved_recordings = crate::recording::list_recordings();
         let saved_recording_count = saved_recordings.len();
-        let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
+        let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(10);
         if saved_recordings.is_empty() {
             saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
         } else {
@@ -3310,15 +3324,27 @@ impl TvApp {
                             .spacing(8))
                         .spacing(6).into()
                 } else {
-                    widget::row::with_capacity(3)
+                    widget::row::with_capacity(4)
                         .push(widget::column::with_capacity(2)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
-                            .width(Length::Fill).spacing(2))
+                            .width(Length::Fill).spacing(3))
                         .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
-                        .align_y(Alignment::Center).into()
+                        .push(widget::button::text("Delete").on_press(Message::DeleteRecording(filename.clone())))
+                        .spacing(8).align_y(Alignment::Center).into()
                 };
-                saved_rows = saved_rows.push(widget::container(row).padding(10));
+                saved_rows = saved_rows.push(widget::container(row)
+                    .padding([10, 12])
+                    .width(Length::Fill)
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.34)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.18),
+                            width: 1.0,
+                            radius: 10.0.into(),
+                        })));
             }
         }
 
@@ -3368,7 +3394,7 @@ impl TvApp {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
         content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
-            .spacing(12).height(Length::Fill).into()
+            .spacing(12).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn log_page(&self) -> Element<'_, Message> {
