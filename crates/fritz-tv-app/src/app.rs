@@ -6831,16 +6831,16 @@ async fn run_satip_stream(
                     }
                 }
                 if let Some(sender) = &eit_sender {
-                    let mut metadata_packets = Vec::new();
+                    // Allocate only when a datagram actually contains SDT/EIT.
+                    let mut metadata_packets: Option<Vec<u8>> = None;
                     for ts_packet in transport_stream.chunks_exact(188) {
                         let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
                         if pid == 0x0011 || pid == 0x0012 {
-                            metadata_packets.extend_from_slice(ts_packet);
+                            metadata_packets.get_or_insert_with(|| Vec::with_capacity(188 * 7))
+                                .extend_from_slice(ts_packet);
                         }
                     }
-                    if !metadata_packets.is_empty() {
-                        // Metadata may be dropped under load; it must never
-                        // back-pressure the live transport receive loop.
+                    if let Some(metadata_packets) = metadata_packets {
                         let _ = sender.try_send(metadata_packets);
                     }
                 }
