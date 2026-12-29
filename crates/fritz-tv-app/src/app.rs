@@ -6386,6 +6386,7 @@ async fn run_satip_stream(
     let mut buffer = vec![0u8; 65536];
     let mut rtcp_buffer = vec![0u8; 8192];
     let mut rtcp_packets = 0u64;
+    let mut last_rtcp_at: Option<Instant> = None;
     let mut last_rtcp_lock: Option<bool> = None;
     let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
@@ -6411,12 +6412,15 @@ async fn run_satip_stream(
                     .join("; ");
                 let last_rtp_age = rtp_activity.lock().ok()
                     .and_then(|activity| activity.map(|at| at.elapsed().as_secs_f64()));
+                let last_rtcp_age = last_rtcp_at.map(|at| at.elapsed().as_secs_f64());
+                let tuner_quality = signal_quality.lock().ok().and_then(|quality| *quality);
                 let accepted_rate = diagnostic_packets as f64 / 5.0;
                 let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
                 if let Ok(mut entries) = satip_log.lock() {
                     entries.push(format!(
-                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets}; unexpected sources=[{}]",
+                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets} (last {}s ago); tuner quality={tuner_quality:?}; unexpected sources=[{}]",
                         last_rtp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
+                        last_rtcp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
                         if unexpected.is_empty() { "none".into() } else { unexpected }
                     ));
                 }
@@ -6451,6 +6455,7 @@ async fn run_satip_stream(
                             continue;
                         }
                         rtcp_packets += 1;
+                        last_rtcp_at = Some(Instant::now());
                         match SatIpRtcpStatus::parse_compound(&rtcp_buffer[..length]) {
                             Ok(statuses) => {
                                 for status in statuses {
