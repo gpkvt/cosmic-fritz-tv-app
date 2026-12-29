@@ -2239,18 +2239,19 @@ impl TvApp {
 
         let total_size = format_storage_size(total_bytes.min(u64::MAX as u128) as u64);
         let recording_status = self.recording_status.lock().map(|value| value.clone()).unwrap_or_else(|_| "Recording status unavailable".into());
+        let recording_controls: Element<'_, Message> = if self.recording_active {
+            widget::row::with_capacity(2)
+                .push(widget::text::body(recording_status).width(Length::Fill))
+                .push(widget::button::text("■  Stop recording").on_press(Message::StopRecording))
+                .align_y(Alignment::Center)
+                .into()
+        } else {
+            widget::text::body(recording_status).into()
+        };
         let mut content = widget::column::with_capacity(12)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::title3("Live recording"))
-            .push(if self.recording_active {
-                widget::row::with_capacity(2)
-                    .push(widget::text::body(recording_status).width(Length::Fill))
-                    .push(widget::button::text("■  Stop recording").on_press(Message::StopRecording))
-                    .align_y(Alignment::Center)
-                    .into()
-            } else {
-                widget::text::body(recording_status).into()
-            })
+            .push(recording_controls)
             .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. Recording uses a separate tuner and continues when you change or stop live playback."))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
