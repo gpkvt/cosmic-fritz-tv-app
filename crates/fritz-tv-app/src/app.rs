@@ -348,8 +348,7 @@ impl cosmic::Application for TvApp {
                 fullscreen = fullscreen.push(overlay);
             }
             if self.selected_channel_page == Some(Page::Tv) {
-                let info_toggle: Element<'_, Message> = widget::container(
-                    let controls: Element<'_, Message> = widget::row::with_capacity(3)
+                let controls: Element<'_, Message> = widget::row::with_capacity(3)
                     .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
                         .on_press(Message::ToggleProgrammeInfo))
                     .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
