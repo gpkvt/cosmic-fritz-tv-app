@@ -76,6 +76,11 @@ impl RecordingCursor {
         let scan_start = aligned.saturating_sub(RANDOM_ACCESS_SCAN_BYTES);
         let mut candidate = aligned;
         let mut packet = [0u8; TS_PACKET_SIZE as usize];
+        self.file.seek(SeekFrom::Start(aligned))?;
+        if self.file.read_exact(&mut packet).is_ok() && has_random_access_indicator(&packet) {
+            self.offset = aligned;
+            return Ok(self.offset);
+        }
         let mut position = aligned;
         while position >= scan_start.saturating_add(TS_PACKET_SIZE) {
             position -= TS_PACKET_SIZE;
@@ -117,7 +122,7 @@ fn has_random_access_indicator(packet: &[u8; TS_PACKET_SIZE as usize]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{fs, io::Write, time::{SystemTime, UNIX_EPOCH}};
 
     fn temp_path() -> PathBuf {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
