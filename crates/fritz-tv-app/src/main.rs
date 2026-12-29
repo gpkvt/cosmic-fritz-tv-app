@@ -2,6 +2,7 @@ mod app;
 mod fritzbox;
 mod recording;
 mod recording_scheduler;
+mod satip_pool;
 
 fn main() -> cosmic::iced::Result {
     let settings = cosmic::app::Settings::default().size_limits(
