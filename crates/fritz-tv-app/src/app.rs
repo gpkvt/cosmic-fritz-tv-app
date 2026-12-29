@@ -2819,6 +2819,85 @@ fn placeholder_page<'a>(title: &'a str, description: &'a str) -> Element<'a, Mes
         .into()
 }
 
+static IPTV_ORG_LOGO_CATALOG: tokio::sync::OnceCell<HashMap<String, String>> = tokio::sync::OnceCell::const_new();
+
+async fn iptv_org_logo_catalog() -> HashMap<String, String> {
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(12)).build() {
+        Ok(client) => client,
+        Err(_) => return HashMap::new(),
+    };
+    let channels: serde_json::Value = match client
+        .get("https://iptv-org.github.io/api/channels.json").send().await
+        .and_then(|response| response.error_for_status().map_err(reqwest::Error::from))
+    {
+        Ok(_) => unreachable!("async request is handled below"),
+        Err(_) => return HashMap::new(),
+    };
+    let channels_response = match client.get("https://iptv-org.github.io/api/channels.json").send().await {
+        Ok(response) => match response.error_for_status() { Ok(response) => response, Err(_) => return HashMap::new() },
+        Err(_) => return HashMap::new(),
+    };
+    let channels: serde_json::Value = match channels_response.json().await { Ok(value) => value, Err(_) => return HashMap::new() };
+    let logos_response = match client.get("https://iptv-org.github.io/api/logos.json").send().await {
+        Ok(response) => match response.error_for_status() { Ok(response) => response, Err(_) => return HashMap::new() },
+        Err(_) => return HashMap::new(),
+    };
+    let logos: serde_json::Value = match logos_response.json().await { Ok(value) => value, Err(_) => return HashMap::new() };
+
+    let mut logo_by_id = HashMap::<String, (i32, String)>::new();
+    if let Some(entries) = logos.as_array() {
+        for logo in entries {
+            let Some(id) = logo.get("channel").and_then(serde_json::Value::as_str) else { continue; };
+            let Some(url) = logo.get("url").and_then(serde_json::Value::as_str) else { continue; };
+            let format = logo.get("format").and_then(serde_json::Value::as_str).unwrap_or("").to_ascii_uppercase();
+            if !matches!(format.as_str(), "PNG" | "JPEG" | "JPG" | "WEBP") { continue; }
+            if Url::parse(url).ok().is_none_or(|url| !matches!(url.scheme(), "https" | "http")) { continue; }
+            let tags = logo.get("tags").and_then(serde_json::Value::as_array);
+            let has_tag = |tag: &str| tags.is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag)));
+            let score = i32::from(logo.get("in_use").and_then(serde_json::Value::as_bool).unwrap_or(false)) * 100
+                + i32::from(has_tag("horizontal")) * 20
+                + i32::from(!has_tag("white")) * 10
+                + i32::from(has_tag("color")) * 5;
+            if logo_by_id.get(id).is_none_or(|(old_score, _)| score > *old_score) {
+                logo_by_id.insert(id.to_owned(), (score, url.to_owned()));
+            }
+        }
+    }
+
+    let mut catalog = HashMap::new();
+    if let Some(entries) = channels.as_array() {
+        for channel in entries {
+            let Some(id) = channel.get("id").and_then(serde_json::Value::as_str) else { continue; };
+            let Some((_, logo_url)) = logo_by_id.get(id) else { continue; };
+            catalog.insert(format!("id:{id}"), logo_url.clone());
+            let mut names = Vec::new();
+            if let Some(name) = channel.get("name").and_then(serde_json::Value::as_str) { names.push(name); }
+            if let Some(aliases) = channel.get("alt_names").and_then(serde_json::Value::as_array) {
+                names.extend(aliases.iter().filter_map(serde_json::Value::as_str));
+            }
+            for name in names {
+                let key = normalized_channel_identity(name);
+                if !key.is_empty() {
+                    catalog.entry(format!("name:{key}")).or_insert_with(|| logo_url.clone());
+                }
+            }
+        }
+    }
+    catalog
+}
+
+async fn iptv_org_logo_url(name: &str, tvg_id: Option<&str>) -> Option<Url> {
+    let catalog = IPTV_ORG_LOGO_CATALOG.get_or_init(iptv_org_logo_catalog).await;
+    if let Some(id) = tvg_id.filter(|id| !id.trim().is_empty()) {
+        if let Some(url) = catalog.get(&format!("id:{}", id.trim())) {
+            return Url::parse(url).ok();
+        }
+    }
+    let base_name = channel_variant_suffix(name).map(|(base, _)| base).unwrap_or(name);
+    let key = normalized_channel_identity(base_name);
+    catalog.get(&format!("name:{key}")).and_then(|url| Url::parse(url).ok())
+}
+
 async fn cached_logo(url: Option<&Url>) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let url = url?;
@@ -3052,22 +3131,20 @@ fn deduplicate_channel_entries(channels: Vec<ChannelData>) -> Vec<ChannelData> {
 
 async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::Channel>) -> Vec<ChannelData> {
     let channels: Vec<_> = channels.collect();
-    let logos = futures_util::future::join_all(channels.iter().map(|channel| {
+    let logos = futures_util::future::join_all(channels.iter().map(|channel| async move {
+        // Preserve playlist-provided artwork, then use the global channel-ID/name
+        // catalogue, and only then fall back to AVM's incomplete filename archive.
+        if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+        if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+            if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+        }
         let quality = if channel.kind == fritz_tv_core::ChannelKind::Radio {
             "radio"
         } else {
             channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
         };
         let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
-        async move {
-            let resolved = if let Some(url) = derived.as_ref() {
-                cached_logo(Some(url)).await
-            } else { None };
-            match resolved {
-                Some(path) => Some(path),
-                None => cached_logo(channel.logo.as_ref()).await,
-            }
-        }
+        cached_logo(derived.as_ref()).await
     })).await;
     let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
@@ -3149,17 +3226,13 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
             } else {
                 channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
             };
-            let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
             async move {
-                // Re-resolve by the original service name so already-imported
-                // channels benefit from improved AVM aliases without reimporting.
-                let resolved = if let Some(url) = derived.as_ref() {
-                    cached_logo(Some(url)).await
-                } else { None };
-                match resolved {
-                    Some(path) => Some(path),
-                    None => cached_logo(channel.logo.as_ref()).await,
+                if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
+                if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+                    if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
                 }
+                let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
+                cached_logo(derived.as_ref()).await
             }
         })).await;
         for (channel, logo) in batch.iter().zip(logos) {
