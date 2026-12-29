@@ -409,6 +409,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resolves_avm_aliases_for_hd_international_and_shopping_channels() {
+        assert_eq!(
+            avm_logo_url("ONE HD", "hd").unwrap().path(),
+            "/tv/logos/hd/ard_one_hd.png"
+        );
+        assert_eq!(
+            avm_logo_url("BBC World News HD", "hd").unwrap().path(),
+            "/tv/logos/hd/bbc_world_hd.png"
+        );
+        assert_eq!(
+            avm_logo_url("QVC Beauty & Style HD", "hd").unwrap().path(),
+            "/tv/logos/hd/qvc_hd.png"
+        );
+        assert_eq!(
+            avm_logo_url("1-2-3.TV HD", "hd").unwrap().path(),
+            "/tv/logos/hd/einszweidrei_tv_hd.png"
+        );
+    }
+
+    #[test]
     fn validates_private_manual_addresses() {
         assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
         assert!(validate_manual_address("example.com").is_err());
