@@ -494,7 +494,10 @@ impl cosmic::Application for TvApp {
                     &buffer_detail, &frame_detail, size.width,
                 )
             }))
-                .padding([8, 12])
+                // Keep the responsive diagnostics compact instead of allowing
+                // them to consume vertical space in the main content column.
+                .height(Length::Shrink)
+                .padding([6, 12])
                 .width(Length::Fill));
         }
         let content = content.spacing(8).height(Length::Fill);
@@ -2140,7 +2143,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::button::custom(
                         widget::container(logo)
-                            .width(Length::Fixed(120.0)).height(Length::Fixed(72.0))
+                            .width(Length::Fixed(96.0)).height(Length::Fixed(56.0))
                             .center_x(Length::Fill).center_y(Length::Fill))
                         .on_press(Message::SelectChannel(index)).width(Length::Fill),
                     widget::text::body(&channel.name),
@@ -2151,13 +2154,13 @@ impl TvApp {
                     .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
                     .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
-                    .spacing(16)
+                    .spacing(8)
                     .align_y(Alignment::Center);
                 list = list.push(widget::container(
                     widget::row::with_capacity(2)
                         .push(selected)
                         .push(actions)
-                        .spacing(12)
+                        .spacing(8)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
