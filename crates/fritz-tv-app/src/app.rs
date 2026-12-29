@@ -2389,11 +2389,16 @@ impl TvApp {
                     let programme = &self.programmes[programme_index];
                     let visible_start = programme.start.max(window_start);
                     let visible_end = programme.end.min(window_end);
-                    if visible_start > cursor {
-                        let gap = ((visible_start - cursor) as f32 / 3600.0 * pixels_per_hour).max(0.0);
+                    // EPG sources can contain overlapping or duplicate events.
+                    // Clip each block to the previous one so the timeline stays
+                    // proportional and never grows wider than its time window.
+                    let block_start = visible_start.max(cursor);
+                    if block_start >= visible_end { continue; }
+                    if block_start > cursor {
+                        let gap = ((block_start - cursor) as f32 / 3600.0 * pixels_per_hour).max(0.0);
                         timeline = timeline.push(widget::Space::new().width(Length::Fixed(gap)));
                     }
-                    let width = ((visible_end - visible_start).max(0) as f32 / 3600.0 * pixels_per_hour).max(28.0);
+                    let width = ((visible_end - block_start).max(0) as f32 / 3600.0 * pixels_per_hour).max(1.0);
                     let start_label = chrono::DateTime::from_timestamp(programme.start, 0)
                         .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
                         .unwrap_or_else(|| "--:--".into());
@@ -2437,7 +2442,7 @@ impl TvApp {
 
         let mut time_axis = widget::row::with_capacity(2 + window_hours as usize);
         time_axis = time_axis.push(widget::Space::new().width(Length::Fixed(198.0)));
-        for step in 0..=window_hours {
+        for step in 0..window_hours {
             let timestamp = window_start + step * 3600;
             let label = chrono::DateTime::from_timestamp(timestamp, 0)
                 .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
@@ -2460,9 +2465,7 @@ impl TvApp {
                 .push(widget::button::text("Now").on_press(Message::GuideTimeChanged(0)))
                 .push(widget::button::text("Later").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_add(window_hours))))
                 .spacing(8))
-            .push(widget::scrollable(time_axis).direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
-                cosmic::iced::widget::scrollable::Scrollbar::new()
-            )))
+            .push(time_axis)
             .push(widget::scrollable(rows).height(Length::Fill))
             .spacing(8)
             .height(Length::Fill);
