@@ -1969,15 +1969,33 @@ impl TvApp {
         let now = chrono::Utc::now().timestamp();
         let bitrate_mbps = self.recording_bitrate_mbps.trim().parse::<f64>()
             .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
-        let mut rows = widget::column::with_capacity(32).spacing(8);
+        let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
+        let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
         let mut count = 0usize;
         let mut total_bytes = 0u128;
+
+        // Show every persisted rule, including rules with no matching EPG entry
+        // in the current guide window. Rule management must not depend on EPG.
         for rule in &self.recording_rules {
-            for programme in self.programmes.iter().filter(|programme|
+            let matching: Vec<_> = self.programmes.iter().filter(|programme|
                 programme.start > now
                     && programme.title.eq_ignore_ascii_case(&rule.title)
                     && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
-            ) {
+            ).collect();
+            rule_rows = rule_rows.push(widget::row::with_capacity(3)
+                .push(widget::column::with_capacity(2)
+                    .push(widget::text::body(&rule.title))
+                    .push(widget::text::caption(&rule.channel_id))
+                    .width(Length::Fill)
+                    .spacing(2))
+                .push(widget::text::caption(format!(
+                    "{} future match(es)", matching.len()
+                )))
+                .push(widget::button::text("Remove")
+                    .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
+                .spacing(16).align_y(Alignment::Center));
+
+            for programme in matching {
                 count += 1;
                 let duration_seconds = programme.end.saturating_sub(programme.start).max(0) as f64;
                 let estimated_bytes = (duration_seconds * bitrate_mbps * 1_000_000.0 / 8.0)
@@ -1987,35 +2005,39 @@ impl TvApp {
                 let start = chrono::DateTime::from_timestamp(programme.start, 0)
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
                     .unwrap_or_else(|| "Time unavailable".into());
-                rows = rows.push(widget::row::with_capacity(3)
+                upcoming_rows = upcoming_rows.push(widget::row::with_capacity(2)
                     .push(widget::column::with_capacity(2)
                         .push(widget::text::body(&programme.title))
-                        .push(widget::text::caption(format!("{} · {start} · estimated {estimated_size}", rule.channel_id)))
+                        .push(widget::text::caption(format!("{} · {start}", rule.channel_id)))
                         .width(Length::Fill)
                         .spacing(2))
-                    .push(widget::text::caption("Scheduled"))
-                    .push(widget::button::text("Remove series")
-                        .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
+                    .push(widget::text::caption(format!("Estimated {estimated_size}")))
                     .spacing(16).align_y(Alignment::Center));
             }
         }
+
         let total_size = format_storage_size(total_bytes.min(u64::MAX as u128) as u64);
-        let mut content = widget::column::with_capacity(6)
+        let mut content = widget::column::with_capacity(10)
             .push(widget::text::title1("Recordings"))
+            .push(widget::text::title3("Series rules"))
+            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
+        if self.recording_rules.is_empty() {
+            content = content.push(widget::text::body(
+                "No series rules saved. Open programme information on a show and choose Record all future occurrences."
+            ));
+        } else {
+            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(180.0)));
+        }
+        content = content
             .push(widget::text::title3("Upcoming recordings"))
-            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · {} series rule(s)", self.recording_rules.len())))
-            .push(widget::text::title3(format!("Estimated storage: {total_size}")))
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size}")))
             .push(widget::text::caption(format!("Based on {bitrate_mbps:.1} Mbps average bitrate across scheduled programmes.")));
         if count == 0 {
             content = content.push(widget::text::body(
-                if self.recording_rules.is_empty() {
-                    "No series recordings scheduled. Open programme information on a show and choose Record all future occurrences."
-                } else {
-                    "No matching future EPG occurrences are currently available. Saved rules will match new guide data."
-                }
+                "No matching future EPG occurrences are currently available. All saved rules remain listed above and will match new guide data."
             ));
         } else {
-            content = content.push(widget::scrollable(rows).height(Length::Fill));
+            content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
         content.push(widget::text::caption("Estimates use programme duration and the configured average bitrate; actual storage depends on the source stream. Scheduled entries are based on available EPG data. Stream capture and completed recordings are not implemented yet."))
             .spacing(12).height(Length::Fill).into()
