@@ -1310,10 +1310,18 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback pause failed: {error}");
                         self.playback_paused = !self.playback_paused;
                     } else {
+                        if self.recording_playback_active {
+                            self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                        }
                         self.status = if self.playback_paused {
-                            "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                            if self.recording_playback_active {
+                                "Recording playback paused; capture continues independently.".into()
+                            } else {
+                                "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                            }
                         } else {
-                            "Timeshift playback resumed.".into()
+                            if self.recording_playback_active { "Recording playback resumed.".into() }
+                            else { "Timeshift playback resumed.".into() }
                         };
                     }
                 }
@@ -2285,6 +2293,81 @@ impl cosmic::Application for TvApp {
                     self.status = "Select a SAT>IP TV channel before recording.".into();
                 }
             }
+            Message::PlayRecording(filename) => {
+                if self.playback_active && !self.recording_playback_active {
+                    let _ = self.update(Message::StopPlayback);
+                } else if self.recording_playback_active {
+                    self.stop_recording_playback();
+                }
+                let path = match crate::recording::recording_path(&filename) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.status = format!("Could not open recording: {error}");
+                        return Task::none();
+                    }
+                };
+                let bitrate = self.recording_bitrate_mbps.trim().parse::<f64>()
+                    .ok().filter(|rate| (0.5..=100.0).contains(rate))
+                    .map(|rate| (rate * 1_000_000.0) as u64).unwrap_or(8_000_000);
+                let cursor = match RecordingCursor::open(&path, bitrate) {
+                    Ok(cursor) => cursor,
+                    Err(error) => {
+                        self.status = format!("Could not read recording: {error}");
+                        return Task::none();
+                    }
+                };
+                if self.player.is_none() {
+                    self.player = Player::new().ok();
+                }
+                let Some(player) = self.player.as_mut() else {
+                    self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play recordings.".into();
+                    return Task::none();
+                };
+                let input = match player.start_timeshift_ts() {
+                    Ok(input) => input,
+                    Err(error) => {
+                        self.status = format!("Could not start recording playback: {error}");
+                        return Task::none();
+                    }
+                };
+                player.set_volume(self.volume);
+                player.set_muted(self.muted);
+                let cursor = Arc::new(Mutex::new(Some(cursor)));
+                let paused = Arc::new(AtomicBool::new(false));
+                let stop = Arc::new(AtomicBool::new(false));
+                let reader = match fritz_tv_playback::recording::spawn_recording_reader(
+                    cursor.clone(), input, bitrate, false, paused.clone(), stop.clone()
+                ) {
+                    Ok(reader) => reader,
+                    Err(error) => {
+                        let _ = player.stop();
+                        self.status = format!("Could not start recording reader: {error}");
+                        return Task::none();
+                    }
+                };
+                self.recording_playback_cursor = cursor;
+                self.recording_reader_paused = paused;
+                self.recording_reader_stop = Some(stop);
+                self.recording_reader_task = Some(reader);
+                self.recording_playback_filename = Some(filename.clone());
+                self.recording_playback_active = true;
+                self.playback_active = true;
+                self.playback_paused = false;
+                self.selected_channel = None;
+                self.selected_channel_page = None;
+                self.video_frame = None;
+                self.last_video_frame_at = None;
+                self.teletext_frame = None;
+                self.teletext_visible = false;
+                self.page = Page::Recordings;
+                self.status = format!("Playing recording: {}", filename);
+            }
+            Message::StopRecordingPlayback => {
+                self.stop_recording_playback();
+                self.status = "Recording playback stopped. Any recording capture continues.".into();
+            }
+            Message::SeekRecording(seconds) => self.seek_recording(seconds),
+            Message::RecordingGoLive => self.recording_go_live(),
             Message::DeleteRecording(filename) => {
                 match crate::recording::delete_recording(&filename) {
                     Ok(()) => {
@@ -2328,6 +2411,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                self.stop_recording_playback();
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
