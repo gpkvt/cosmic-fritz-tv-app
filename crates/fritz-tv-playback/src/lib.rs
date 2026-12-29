@@ -14,6 +14,12 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use thiserror::Error;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoPixelFormat { Rgba, Nv12 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoColorMatrix { Bt601, Bt709, Bt2020 }
+
 #[derive(Debug, Clone)]
 pub struct VideoFrame {
     pub width: u32,
@@ -25,6 +31,10 @@ pub struct VideoFrame {
     /// Pixel aspect ratio from negotiated video caps (display width / stored width).
     pub par_n: u32,
     pub par_d: u32,
+    pub pixel_format: VideoPixelFormat,
+    pub color_matrix: VideoColorMatrix,
+    pub full_range: bool,
+    /// Packed RGBA or packed NV12 (Y plane followed by interleaved UV plane).
     pub pixels: Arc<Vec<u8>>,
 }
 
@@ -379,12 +389,15 @@ impl Player {
         let rtp_jitterbuffer = if rtp_source {
             let jitter = gst::ElementFactory::make("rtpjitterbuffer")
                 .name("rtp_jitterbuffer").build()?;
-            // Keep a full second of RTP reordering headroom. The receiver
-            // timestamps arrival; the RTP clock restores media timing.
-            jitter.set_property("latency", network_buffer_ms.clamp(200, 15_000));
+            // The jitterbuffer is the single live RTP reorder point. Keep its
+            // latency explicitly bounded by the user's network setting and drop
+            // packets that have become too old for live presentation.
+            jitter.set_property("latency", network_buffer_ms.clamp(200, 5_000));
             jitter.set_property("do-lost", true);
-            jitter.set_property("max-misorder-time", 5_000u32);
-            jitter.set_property("max-dropout-time", 60_000u32);
+            jitter.set_property("drop-on-latency", true);
+            jitter.set_property("faststart-min-packets", 2u32);
+            jitter.set_property("max-misorder-time", 1_000u32);
+            jitter.set_property("max-dropout-time", 5_000u32);
             Some(jitter)
         } else { None };
         let rtp_depay = if rtp_source {
@@ -421,8 +434,8 @@ impl Player {
         // Keep only a short, bounded transport cushion. This is a maximum,
         // not a startup delay; live freshness wins over retaining stale data.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 2_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 500_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
@@ -430,14 +443,14 @@ impl Player {
         prebuffer_queue.set_property("min-threshold-time", 0u64);
         prebuffer_queue.set_property("min-threshold-bytes", 0u32);
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
-        // Give PCR/PTS scheduling enough headroom to absorb short bursts
-        // without repeatedly starving the decoder on transient packet jitter.
-        demux.set_property("latency", 700i32);
+        // RTP reordering is handled upstream. Keep only a small PCR/PTS
+        // scheduling allowance here; do not add another large live delay.
+        demux.set_property("latency", 100i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         // Bound encoded backlog to two seconds. Do not make this queue leaky:
         // dropping compressed reference frames can break decoding until an IDR.
-        video_queue.set_property("max-size-time", 2_000_000_000u64);
-        video_queue.set_property("max-size-bytes", 8 * 1024 * 1024u32);
+        video_queue.set_property("max-size-time", 750_000_000u64);
+        video_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
         video_queue.set_property("max-size-buffers", 0u32);
         // Do not discard encoded frames: a dropped reference frame can make
         // the decoder wait for the next random-access frame and rebuffer.
@@ -450,19 +463,14 @@ impl Player {
         let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
         video_decode_queue.set_property("max-size-time", 0u64);
         video_decode_queue.set_property("max-size-bytes", 0u32);
-        video_decode_queue.set_property("max-size-buffers", 2u32);
+        video_decode_queue.set_property("max-size-buffers", 1u32);
         video_decode_queue.set_property_from_str("leaky", "downstream");
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
-        // Separate deinterlacing from colour conversion and the CPU frame copy
-        // performed by appsink. Only the newest two decoded frames are retained.
-        let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
-        video_output_queue.set_property("max-size-time", 0u64);
-        video_output_queue.set_property("max-size-bytes", 0u32);
-        video_output_queue.set_property("max-size-buffers", 2u32);
-        video_output_queue.set_property_from_str("leaky", "downstream");
+        // A single newest-frame boundary is enough after decoding. Keeping
+        // another queue here only adds latency and another scheduling thread.
         // Let GStreamer honour the interlace flags carried by the stream.
         // Forcing a deinterlacer on incorrectly flagged/progressive frames can
         // itself create combing, flicker and unstable output.
@@ -471,7 +479,7 @@ impl Player {
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "NV12").build())
             // Keep video on the same GStreamer pipeline clock as audio.
             // The appsink callback publishes each frame only when its decoded
             // PTS is due, preventing the UI's latest-frame display from running
@@ -481,8 +489,8 @@ impl Player {
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep a short independent audio cushion; long stale audio queues are
         // worse than a recoverable underrun in a live stream.
-        audio_queue.set_property("max-size-time", 2_000_000_000u64);
-        audio_queue.set_property("max-size-bytes", 0u32);
+        audio_queue.set_property("max-size-time", 500_000_000u64);
+        audio_queue.set_property("max-size-bytes", 512 * 1024u32);
         audio_queue.set_property("max-size-buffers", 0u32);
         // Keep audio data instead of silently dropping it when the audio
         // sink is briefly delayed. The bounded queue absorbs short stalls.
@@ -494,6 +502,9 @@ impl Player {
         let audio_sink = make_audio_sink("audio_sink")?;
         let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
         // Teletext is auxiliary: a slow page decoder must not block live A/V.
+        teletext_queue.set_property("max-size-buffers", 8u32);
+        teletext_queue.set_property("max-size-bytes", 256 * 1024u32);
+        teletext_queue.set_property("max-size-time", 0u64);
         teletext_queue.set_property_from_str("leaky", "downstream");
         let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
         let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
@@ -522,8 +533,8 @@ impl Player {
         // to its reader thread instead, allowing it to pause until GStreamer
         // catches up without losing any transport-stream data.
         appsrc.set_property("block", !rtp_source);
-        appsrc.set_property("max-bytes", 2 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 2_048u64);
+        appsrc.set_property("max-bytes", 512 * 1024u64);
+        appsrc.set_property("max-buffers", 512u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", if rtp_source { "downstream" } else { "none" });
         let source_caps = if rtp_source {
@@ -541,7 +552,7 @@ impl Player {
         };
         appsrc.set_property("caps", &source_caps);
         video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
-            .field("format", "RGBA").build());
+            .field("format", "NV12").build());
 
         let mut live_selector_pad: Option<gst::Pad> = None;
         let mut timeshift_selector_pad: Option<gst::Pad> = None;
@@ -556,7 +567,7 @@ impl Player {
         }
         pipeline.add_many(&[
             &prebuffer_queue, &demux, &video_queue, &video_decode,
-            &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_caps,
+            &video_decode_queue, &deinterlace, &video_convert, &video_caps,
             &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
@@ -596,8 +607,7 @@ impl Player {
         prebuffer_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
-        deinterlace.link(&video_output_queue)?;
-        video_output_queue.link(&video_convert)?;
+        deinterlace.link(&video_convert)?;
         video_convert.link(&video_caps)?;
         video_caps.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
@@ -731,8 +741,8 @@ impl Player {
             }
             gst::PadProbeReturn::Ok
         });
-        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone());
-        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Nv12);
+        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), VideoPixelFormat::Rgba);
         // Observe audio at the sink boundary: pad linking alone does not prove
         // that decoded audio is being delivered. The probe only updates atomics
         // and never parses, copies, logs or waits on the media data.
@@ -975,9 +985,9 @@ fn make_video_sink(
     sequence: Arc<AtomicU64>,
     last_sample_ns: Arc<AtomicU64>,
 ) -> gst_app::AppSink {
-    let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
+    let caps = gst::Caps::builder("video/x-raw").field("format", "NV12").build();
     let appsink = gst_app::AppSink::builder().caps(&caps).build();
-    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns);
+    configure_video_sink(&appsink, latest_frame, sequence, last_sample_ns, VideoPixelFormat::Rgba);
     appsink
 }
 
@@ -986,6 +996,7 @@ fn configure_video_sink(
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     sequence: Arc<AtomicU64>,
     last_sample_ns: Arc<AtomicU64>,
+    pixel_format: VideoPixelFormat,
 ) {
     let frame_target = latest_frame;
     let frame_sequence = sequence;
