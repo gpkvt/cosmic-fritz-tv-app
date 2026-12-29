@@ -70,8 +70,9 @@ impl RecordingCursor {
 
     pub fn seek_to(&mut self, requested: u64) -> io::Result<u64> {
         let length = self.file.metadata()?.len();
-        let aligned = (requested.min(length) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
-        let last_packet = aligned.min(length.saturating_sub(TS_PACKET_SIZE));
+        let live_edge = (length / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        let aligned = (requested.min(live_edge) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+        let last_packet = live_edge.saturating_sub(TS_PACKET_SIZE);
         let scan_start = last_packet.saturating_sub(RANDOM_ACCESS_SCAN_BYTES)
             / TS_PACKET_SIZE * TS_PACKET_SIZE;
         let scan_length = last_packet.saturating_sub(scan_start) + TS_PACKET_SIZE;
