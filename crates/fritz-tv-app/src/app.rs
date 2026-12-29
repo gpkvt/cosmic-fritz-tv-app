@@ -752,7 +752,7 @@ impl cosmic::Application for TvApp {
         .height(Length::Fixed(36.0))
         .align_y(Alignment::Start)
         .into();
-        let playbar: Option<Element<'_, Message>> = if pip_controls_visible {
+        let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
