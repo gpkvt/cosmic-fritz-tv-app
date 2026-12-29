@@ -248,8 +248,8 @@ fn avm_logo_filename(name: &str) -> Option<String> {
     let normalized = name.to_ascii_lowercase()
         .replace('&', "and")
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else if ch.is_whitespace() || ch == '-' || ch == '.' || ch == '/' || ch == '(' || ch == ')' { '_' } else { '\\0' })
-        .filter(|ch| *ch != '\\0')
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else if ch.is_whitespace() || ch == '-' || ch == '.' || ch == '/' || ch == '(' || ch == ')' { '_' } else { '\0' })
+        .filter(|ch| *ch != '\0')
         .collect::<String>();
     let mut filename = String::new();
     let mut previous_underscore = false;
