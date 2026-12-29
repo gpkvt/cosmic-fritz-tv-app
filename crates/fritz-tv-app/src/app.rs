@@ -748,7 +748,8 @@ impl cosmic::Application for TvApp {
                 .push(widget::container(main).width(Length::Fill).height(Length::Fill))
                 .spacing(8).height(Length::Fill).into()
         };
-        let content: Element<'_, Message> = content.spacing(8).height(Length::Fill).into();
+        let content: Element<'_, Message> = widget::container(content)
+            .width(Length::Fill).height(Length::Fill).into();
         let mut window_stack = cosmic::iced::widget::Stack::new()
             .push(content)
             .width(Length::Fill)
