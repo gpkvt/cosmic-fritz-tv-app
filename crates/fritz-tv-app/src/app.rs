@@ -1570,7 +1570,8 @@ impl cosmic::Application for TvApp {
                     self.pending_teletext_frame = None;
                     self.teletext_visible = false;
                     self.teletext_page = "100".into();
-                    self.teletext_subpage.clear();                    self.status = format!("Opening {}…", channel.name);
+                    self.teletext_subpage.clear();
+                    self.status = format!("Opening {}…", channel.name);
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
