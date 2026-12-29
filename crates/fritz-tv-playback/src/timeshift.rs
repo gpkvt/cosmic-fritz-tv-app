@@ -360,7 +360,7 @@ impl TimeshiftCursor {
             ));
         }
         let window = self.store.window()?;
-        if self.offset < window.oldest_offset {
+        if self.offset < window.oldest_offset || self.offset > window.live_offset {
             self.offset = window.oldest_offset;
         }
         if self.offset >= window.live_offset {
@@ -425,6 +425,9 @@ impl TimeshiftWriter {
                         .is_some_and(|previous| sequence != previous.wrapping_add(1));
                     if discontinuity {
                         if let Err(error) = store.clear_for_generation(generation) {
+                            if matches!(error, TimeshiftError::StaleSession) {
+                                break;
+                            }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("could not reset timeshift after capture gap: {error}"));
                             }
@@ -439,6 +442,9 @@ impl TimeshiftWriter {
                             }
                         }
                         Err(error) => {
+                            if matches!(error, TimeshiftError::StaleSession) {
+                                break;
+                            }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk write failed: {error}"));
                             }
@@ -510,6 +516,21 @@ mod tests {
         assert_eq!(store.read_at(window.oldest_offset, &mut output).unwrap(), output.len());
         assert_eq!(output, vec![7; 188 * 2]);
         assert!(matches!(store.read_at(0, &mut output), Err(TimeshiftError::OutsideWindow)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cursor_recovers_after_timeshift_window_reset() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
+        store.append(&vec![1; 188 * 2]).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![1; 188]);
+        store.clear().unwrap();
+        assert!(cursor.read_next(188).unwrap().is_none());
+        assert_eq!(cursor.offset(), 0);
+        store.append(&vec![2; 188]).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
         let _ = fs::remove_dir_all(dir);
     }
 
