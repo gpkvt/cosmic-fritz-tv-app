@@ -5501,10 +5501,15 @@ async fn run_satip_stream(
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
                     let next = reader_cursor.lock().ok()
-                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(7 * 188)));
+                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(64 * 1024)));
                     match next {
                         Some(Ok(Some(bytes))) => {
                             let byte_count = bytes.len();
+                            // Include any time spent waiting for GStreamer in the
+                            // pacing interval. Sleeping for a full interval after
+                            // a blocking push would throttle the reader twice and
+                            // let live capture run progressively farther ahead.
+                            let chunk_started = Instant::now();
                             if reader_input.push_ts(&bytes).is_err() {
                                 if reader_stop_thread.load(Ordering::Acquire) { break; }
                                 std::thread::sleep(Duration::from_millis(10));
@@ -5512,9 +5517,9 @@ async fn run_satip_stream(
                             }
 
                             // Disk reads can run much faster than the broadcast.
-                            // Pace MPEG-TS into GStreamer at the measured transport
-                            // bitrate so a rewind remains rewound instead of racing
-                            // through the ring and snapping back to the live edge.
+                            // Pace MPEG-TS at the measured transport bitrate, but
+                            // use larger batches to reduce per-buffer GStreamer and
+                            // file-read overhead during continuous live playback.
                             let bits_per_second = reader_bitrate.lock().ok()
                                 .and_then(|slot| slot.as_ref().and_then(|value| {
                                     let number = value.split_whitespace().next()?.parse::<f64>().ok()?;
@@ -5531,7 +5536,7 @@ async fn run_satip_stream(
                             let pacing = Duration::from_secs_f64(
                                 (byte_count as f64 * 8.0 / bits_per_second as f64).clamp(0.0005, 1.0)
                             );
-                            std::thread::sleep(pacing);
+                            std::thread::sleep(pacing.saturating_sub(chunk_started.elapsed()));
                         }
                         Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
                         Some(Err(_)) => {
