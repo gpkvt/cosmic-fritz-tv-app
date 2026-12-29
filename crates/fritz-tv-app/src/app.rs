@@ -2403,7 +2403,13 @@ impl cosmic::Application for TvApp {
                 if active {
                     self.status = "The active recording cannot be deleted.".into();
                 } else {
-                    if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
+                    let playing_file = self.recording_playback_filename.as_deref().is_some_and(|playing| {
+                        playing == filename
+                            || playing.strip_suffix(".part").is_some_and(|stem| {
+                                filename == format!("{stem}.ts") || filename == format!("{stem}.partial.ts")
+                            })
+                    });
+                    if playing_file {
                         self.stop_recording_playback();
                     }
                     match crate::recording::delete_recording(&filename) {
@@ -2429,6 +2435,9 @@ impl cosmic::Application for TvApp {
             }
             Message::SaveRecordingTitle => {
                 if let Some(filename) = self.recording_editing.clone() {
+                    if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
+                        self.stop_recording_playback();
+                    }
                     match crate::recording::rename_recording(&filename, &self.recording_edit_title) {
                         Ok(new_filename) => {
                             self.recording_editing = None;
@@ -2615,6 +2624,18 @@ impl cosmic::Application for TvApp {
                                 && (name.ends_with(".ts") || name.ends_with(".partial.ts")))
                         {
                             self.recording_playback_filename = Some(finished_name);
+                        }
+                    }
+                }
+
+                if self.recording_playback_active
+                    && self.recording_reader_task.as_ref().is_some_and(|task| task.is_finished())
+                {
+                    if let Some(task) = self.recording_reader_task.take() {
+                        match task.join() {
+                            Ok(Ok(())) => self.status = "Reached the end of the recording. Seek back or jump to the end again.".into(),
+                            Ok(Err(error)) => self.status = format!("Recording playback stopped: {error}"),
+                            Err(_) => self.status = "Recording playback reader thread panicked.".into(),
                         }
                     }
                 }
@@ -2934,10 +2955,16 @@ impl TvApp {
     }
 
     fn restart_recording_reader_if_finished(&mut self) {
-        if !self.recording_reader_task.as_ref().is_some_and(|task| task.is_finished()) {
+        if self.recording_reader_task.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
-        self.recording_reader_task.take();
+        if let Some(task) = self.recording_reader_task.take() {
+            match task.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => self.status = format!("Recording playback reader stopped: {error}"),
+                Err(_) => self.status = "Recording playback reader thread panicked.".into(),
+            }
+        }
         let Some(input) = self.recording_playback_input.clone() else { return; };
         let Some(stop) = self.recording_reader_stop.clone() else { return; };
         let reader = fritz_tv_playback::recording::spawn_recording_reader(
