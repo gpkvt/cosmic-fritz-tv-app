@@ -53,8 +53,8 @@ pub enum Message {
     StartChannelDrag(Page, usize),
     DropChannel(Page, usize),
     HoverChannelDrop(Page, usize),
-    FavoriteRightPress(Page, usize),
-    FavoriteRightRelease(Page, usize),
+    FavoriteRightPress(Page, String),
+    FavoriteRightRelease(Page, String),
     ToggleFavoritesOnly,
     EnterFullscreen,
     ExitFullscreen,
@@ -146,7 +146,7 @@ pub struct TvApp {
     favorites_only: bool,
     drag_source: Option<(Page, usize)>,
     drag_target: Option<(Page, usize)>,
-    favorite_right_press: Option<(Page, usize, Instant)>,
+    favorite_right_press: Option<(Page, String, Instant)>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
@@ -1292,20 +1292,13 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
-            Message::FavoriteRightPress(page, index) => {
-                self.favorite_right_press = Some((page, index, Instant::now()));
+            Message::FavoriteRightPress(page, url) => {
+                self.favorite_right_press = Some((page, url, Instant::now()));
             }
-            Message::FavoriteRightRelease(page, index) => {
-                if let Some((pressed_page, pressed_index, started)) = self.favorite_right_press.take() {
-                    if pressed_page == page && pressed_index == index && started.elapsed() >= Duration::from_millis(550) {
-                        let url = self.tv_channels.get(index).map(|channel| channel.url.clone());
-                        if let Some(url) = url {
-                            if !self.favorite_urls.insert(url.clone()) { self.favorite_urls.remove(&url); }
-                            self.status = match save_favorite_urls(&self.favorite_urls) {
-                                Ok(()) => if self.favorite_urls.contains(&url) { "Channel added to favourites.".into() } else { "Channel removed from favourites.".into() },
-                                Err(error) => format!("Could not save favourites: {error}"),
-                            };
-                        }
+            Message::FavoriteRightRelease(page, url) => {
+                if let Some((pressed_page, pressed_url, started)) = self.favorite_right_press.take() {
+                    if pressed_page == page && pressed_url == url && started.elapsed() >= Duration::from_millis(550) {
+                        self.toggle_favorite_url(&url);
                     }
                 }
             }
@@ -1976,20 +1969,10 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if let Some((_, index, started)) = self.favorite_right_press {
+                if let Some((_, url, started)) = self.favorite_right_press.clone() {
                     if started.elapsed() >= Duration::from_millis(550) {
                         self.favorite_right_press = None;
-                        let url = self.tv_channels.get(index).map(|channel| channel.url.clone());
-                        if let Some(url) = url {
-                            if !self.favorite_urls.insert(url.clone()) {
-                                self.favorite_urls.remove(&url);
-                            }
-                            self.status = match save_favorite_urls(&self.favorite_urls) {
-                                Ok(()) if self.favorite_urls.contains(&url) => "Channel added to favourites.".into(),
-                                Ok(()) => "Channel removed from favourites.".into(),
-                                Err(error) => format!("Could not save favourites: {error}"),
-                            };
-                        }
+                        self.toggle_favorite_url(&url);
                     }
                 }
                 if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
@@ -2756,6 +2739,17 @@ impl TvApp {
         apply_channel_order(&mut self.tv_channels);
     }
 
+    fn toggle_favorite_url(&mut self, url: &str) {
+        if !self.favorite_urls.insert(url.to_owned()) {
+            self.favorite_urls.remove(url);
+        }
+        self.status = match save_favorite_urls(&self.favorite_urls) {
+            Ok(()) if self.favorite_urls.contains(url) => "Channel added to favourites.".into(),
+            Ok(()) => "Channel removed from favourites.".into(),
+            Err(error) => format!("Could not save favourites: {error}"),
+        };
+    }
+
     fn move_channel_to(&mut self, page: Page, from: usize, to: usize) {
         let favorites_only = self.favorites_only;
         let favorites = &self.favorite_urls;
@@ -2841,8 +2835,8 @@ impl TvApp {
                         .on_press(Message::StartChannelDrag(page, index))
                         .on_enter(Message::HoverChannelDrop(page, index))
                         .on_release(Message::DropChannel(page, index))
-                        .on_right_press(Message::FavoriteRightPress(page, index))
-                        .on_right_release(Message::FavoriteRightRelease(page, index)),
+                        .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
+                        .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
                     widget::column::with_capacity(2)
                         .push(widget::text::body(channel.name.clone()))
                         .push(widget::text::caption("Click to tune · drag to reorder · right-click and hold to toggle favourite"))
