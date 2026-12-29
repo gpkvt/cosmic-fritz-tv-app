@@ -503,21 +503,34 @@ impl cosmic::Application for TvApp {
                             cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(widget::row::with_capacity(2)
-                            .push(widget::text::caption(duration_label(elapsed))
-                                .style({
-                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                    let color = (progress >= 0.08).then(|| contrasting_text_color(accent));
-                                    move |_| cosmic::iced::widget::text::Style { color }
-                                }))
-                            .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                            .push(widget::text::caption(format!("−{}", duration_label(remaining)))
-                                .style({
-                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                    let color = (progress >= 0.92).then(|| contrasting_text_color(accent));
-                                    move |_| cosmic::iced::widget::text::Style { color }
-                                }))
-                            .align_y(Alignment::Center)
-                            .padding([0, 6]))
+                            .push(widget::container(if progress >= 0.12 {
+                                widget::text::caption(duration_label(elapsed))
+                                    .style({
+                                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                        let color = Some(contrasting_text_color(accent));
+                                        move |_| cosmic::iced::widget::text::Style { color }
+                                    })
+                            } else {
+                                widget::text::caption("")
+                            })
+                                .width(Length::Fill)
+                                .align_x(Alignment::End)
+                                .padding([0, 6]))
+                                .width(if progress >= 1.0 { Length::Fill } else { Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16) }))
+                            .push(if progress < 1.0 {
+                                widget::container(widget::text::caption(format!("−{}", duration_label(remaining)))
+                                    .style({
+                                        let color = Some(contrasting_text_color(cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)));
+                                        move |_| cosmic::iced::widget::text::Style { color }
+                                    }))
+                                    .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
+                                    .align_x(Alignment::End)
+                                    .padding([0, 6])
+                            } else {
+                                widget::container(widget::text::caption(""))
+                                    .width(Length::Shrink)
+                            })
+                            .align_y(Alignment::Center))
                             .width(Length::Fill)
                             .height(Length::Fixed(22.0))
                             .center_y(Length::Fill))
@@ -699,21 +712,34 @@ impl cosmic::Application for TvApp {
                         cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
                     .push(widget::container(widget::row::with_capacity(2)
-                        .push(widget::text::caption(duration_label(elapsed))
-                            .style({
-                                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                let color = (progress >= 0.08).then(|| contrasting_text_color(accent));
-                                move |_| cosmic::iced::widget::text::Style { color }
-                            }))
-                        .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                        .push(widget::text::caption(format!("−{}", duration_label(remaining)))
-                            .style({
-                                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                let color = (progress >= 0.92).then(|| contrasting_text_color(accent));
-                                move |_| cosmic::iced::widget::text::Style { color }
-                            }))
-                        .align_y(Alignment::Center)
-                        .padding([0, 6]))
+                        .push(widget::container(if progress >= 0.12 {
+                            widget::text::caption(duration_label(elapsed))
+                                .style({
+                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                                    let color = Some(contrasting_text_color(accent));
+                                    move |_| cosmic::iced::widget::text::Style { color }
+                                })
+                        } else {
+                            widget::text::caption("")
+                        })
+                            .width(Length::Fill)
+                            .align_x(Alignment::End)
+                            .padding([0, 6]))
+                            .width(if progress >= 1.0 { Length::Fill } else { Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16) }))
+                        .push(if progress < 1.0 {
+                            widget::container(widget::text::caption(format!("−{}", duration_label(remaining)))
+                                .style({
+                                    let color = Some(contrasting_text_color(cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)));
+                                    move |_| cosmic::iced::widget::text::Style { color }
+                                }))
+                                .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
+                                .align_x(Alignment::End)
+                                .padding([0, 6])
+                        } else {
+                            widget::container(widget::text::caption(""))
+                                .width(Length::Shrink)
+                        })
+                        .align_y(Alignment::Center))
                         .width(Length::Fill)
                         .height(Length::Fixed(22.0))
                         .center_y(Length::Fill))
