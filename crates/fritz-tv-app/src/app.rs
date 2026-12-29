@@ -138,6 +138,7 @@ pub enum Message {
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
     ScheduleRecording(usize, i64),
+    CancelScheduledRecording(String),
     RecordingSchedulerTick,
     AddSeriesRecording(usize),
     RemoveSeriesRecording(String, String),
@@ -1805,6 +1806,19 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::CancelScheduledRecording(programme_id) => {
+                let result = app_data_dir().and_then(|dir| {
+                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    let removed = store.cancel_scheduled_recording(&programme_id).map_err(|error| error.to_string())?;
+                    let jobs = store.load_scheduled_recordings().map_err(|error| error.to_string())?;
+                    Ok((removed, jobs))
+                });
+                match result {
+                    Ok((true, jobs)) => { self.scheduled_recordings = jobs; self.status = "Scheduled recording cancelled.".into(); }
+                    Ok((false, jobs)) => { self.scheduled_recordings = jobs; self.status = "This recording has already started and cannot be cancelled from the schedule list.".into(); }
+                    Err(error) => self.status = format!("Could not cancel scheduled recording: {error}"),
+                }
+            }
             Message::RecordingSchedulerTick => {
                 let now = chrono::Utc::now().timestamp();
                 if let Ok(dir) = app_data_dir() {
@@ -3199,6 +3213,38 @@ impl TvApp {
             }
         }
 
+        let mut scheduled_rows = widget::column::with_capacity(self.scheduled_recordings.len().max(1)).spacing(6);
+        if self.scheduled_recordings.is_empty() {
+            scheduled_rows = scheduled_rows.push(widget::text::caption("No one-off scheduled recordings."));
+        } else {
+            for job in &self.scheduled_recordings {
+                let start = chrono::DateTime::from_timestamp(job.starts_at, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
+                    .unwrap_or_else(|| "Time unavailable".into());
+                let state = match job.status.as_str() {
+                    "pending" => format!("Scheduled · {} min early", job.pre_roll_seconds / 60),
+                    "starting" | "recording" => format!("Recording · {} min early", job.pre_roll_seconds / 60),
+                    "completed" => "Completed".into(),
+                    "missed" => "Missed · app was not running".into(),
+                    "interrupted" => "Interrupted · app closed during recording".into(),
+                    "failed" => format!("Failed · {}", job.error.as_deref().unwrap_or("unknown error")),
+                    other => other.to_owned(),
+                };
+                let mut row = widget::row::with_capacity(2)
+                    .push(widget::column::with_capacity(3)
+                        .push(widget::text::body(&job.title))
+                        .push(widget::text::caption(format!("{} · {start}", job.channel_id)))
+                        .push(widget::text::caption(state))
+                        .width(Length::Fill).spacing(2));
+                if job.status == "pending" {
+                    row = row.push(widget::button::text("Cancel")
+                        .on_press(Message::CancelScheduledRecording(job.programme_id.clone())));
+                }
+                scheduled_rows = scheduled_rows.push(widget::container(row.align_y(Alignment::Center)
+                    .spacing(12)).padding(8));
+            }
+        }
+
         let saved_recordings = crate::recording::list_recordings();
         let saved_recording_count = saved_recordings.len();
         let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
@@ -3240,7 +3286,7 @@ impl TvApp {
             widget::text::body(recording_status).into()
         };
 
-        let mut content = widget::column::with_capacity(12)
+        let mut content = widget::column::with_capacity(14)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recording_count, self.recording_rules.len())))
             .push(widget::container(widget::column::with_capacity(2)
@@ -3248,6 +3294,9 @@ impl TvApp {
                 .push(recording_controls)
                 .padding(12))
                 .width(Length::Fill))
+            .push(widget::text::title3("Scheduled recordings"))
+            .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
+            .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
             .push(widget::text::title3("Recording library"))
             .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
             .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
