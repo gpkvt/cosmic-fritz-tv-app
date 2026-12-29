@@ -584,7 +584,7 @@ impl Player {
     /// Flush queued transport data and restart the demux/decoder graph after
     /// a timeshift cursor jump. The capture writer is independent and is not
     /// affected by this playback-only state transition.
-    pub fn restart_timeshift_source(&self) -> Result<(), PlaybackError> {
+    pub fn restart_timeshift_source(&self, remain_paused: bool) -> Result<(), PlaybackError> {
         if self.ts_jitterbuffer.is_some() {
             return Err(PlaybackError::Stream(
                 "timeshift seek is unavailable on the direct RTP playback source".into(),
@@ -592,7 +592,7 @@ impl Player {
         }
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(gst::State::Ready)?;
-            pipeline.set_state(gst::State::Playing)?;
+            pipeline.set_state(if remain_paused { gst::State::Paused } else { gst::State::Playing })?;
         } else {
             return Err(PlaybackError::Stream("no active timeshift pipeline".into()));
         }
