@@ -1831,24 +1831,26 @@ impl TvApp {
                 list = list.push(widget::text::body("No favourite channels yet. Mark channels with ☆ to add them."));
             }
             for (index, channel) in channels.iter().enumerate().filter(|(_, channel)| !self.favorites_only || self.favorite_urls.contains(&channel.url)) {
-                let selected: Element<'_, Message> = if let Some(path) = &channel.logo {
-                    let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    widget::button::custom(
-                        widget::container(widget::row::with_capacity(2)
-                            .push(widget::image(handle).width(Length::Fixed(104.0)).height(Length::Fixed(58.0)))
-                            .push(widget::text::body(&channel.name).width(Length::Fill))
-                            .spacing(10).align_y(Alignment::Center))
-                            .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
-                        .on_press(Message::SelectChannel(index)).width(Length::Fill).into()
-                } else {
-                    widget::button::text(&channel.name).on_press(Message::SelectChannel(index)).width(Length::Fill).into()
-                };
+                let logo: Element<'_, Message> = channel.logo.as_ref()
+                    .map(|path| {
+                        let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        widget::image(handle).width(Length::Fixed(104.0)).height(Length::Fixed(58.0)).into()
+                    })
+                    .unwrap_or_else(|| cosmic::iced::widget::Space::new()
+                        .width(Length::Fixed(104.0)).height(Length::Fixed(58.0)).into());
+                let selected: Element<'_, Message> = widget::button::custom(
+                    widget::container(widget::row::with_capacity(2)
+                        .push(logo)
+                        .push(widget::text::body(&channel.name).width(Length::Fill))
+                        .spacing(10).align_y(Alignment::Center))
+                        .width(Length::Fill).height(Length::Fixed(72.0)).center_y(Length::Fill))
+                    .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
                 list = list.push(widget::row::with_capacity(4)
                     .push(selected)
-                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)))
+                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(channel.url.clone())).width(Length::Fixed(36.0)))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Tv, index, -1)).width(Length::Fixed(36.0)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Tv, index, 1)).width(Length::Fixed(36.0)))
                     .spacing(4).align_y(Alignment::Center));
             }
         }
@@ -2185,23 +2187,26 @@ impl TvApp {
                 stations = stations.push(widget::text::body("No favourite stations yet. Mark stations with ☆ to add them."));
             }
             for (index, station) in self.radio_channels.iter().enumerate().filter(|(_, station)| !self.favorites_only || self.favorite_urls.contains(&station.url)) {
-                let selected: Element<'_, Message> = if let Some(path) = &station.logo {
-                    let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
-                    widget::button::custom(widget::container(widget::row::with_capacity(2)
-                        .push(widget::image(handle).width(56).height(56))
+                let logo: Element<'_, Message> = station.logo.as_ref()
+                    .map(|path| {
+                        let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        widget::image(handle).width(Length::Fixed(56.0)).height(Length::Fixed(56.0)).into()
+                    })
+                    .unwrap_or_else(|| cosmic::iced::widget::Space::new()
+                        .width(Length::Fixed(56.0)).height(Length::Fixed(56.0)).into());
+                let selected: Element<'_, Message> = widget::button::custom(
+                    widget::container(widget::row::with_capacity(2)
+                        .push(logo)
                         .push(widget::text::body(&station.name).width(Length::Fill))
                         .spacing(10).align_y(Alignment::Center))
-                        .width(Length::Fill).center_y(Length::Fill))
-                        .on_press(Message::SelectChannel(index)).width(Length::Fill).into()
-                } else {
-                    widget::button::text(&station.name).on_press(Message::SelectChannel(index)).width(Length::Fill).into()
-                };
+                        .width(Length::Fill).height(Length::Fixed(64.0)).center_y(Length::Fill))
+                    .on_press(Message::SelectChannel(index)).width(Length::Fill).into();
                 let favorite = self.favorite_urls.contains(&station.url);
                 stations = stations.push(widget::row::with_capacity(4)
                     .push(selected)
-                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())))
-                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)))
-                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)))
+                    .push(widget::button::text(if favorite { "★" } else { "☆" }).on_press(Message::ToggleFavorite(station.url.clone())).width(Length::Fixed(36.0)))
+                    .push(widget::button::text("↑").on_press(Message::MoveChannel(Page::Radio, index, -1)).width(Length::Fixed(36.0)))
+                    .push(widget::button::text("↓").on_press(Message::MoveChannel(Page::Radio, index, 1)).width(Length::Fixed(36.0)))
                     .spacing(4).align_y(Alignment::Center));
             }
         }
