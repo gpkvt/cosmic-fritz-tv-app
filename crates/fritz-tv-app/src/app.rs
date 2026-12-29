@@ -2168,10 +2168,14 @@ impl cosmic::Application for TvApp {
                         }
                     }
                 }
-                // A recovered RF lock does not necessarily revive a decoder after
-                // packet loss. Restart the SAT>IP session once signal is healthy
-                // again and decoded frames have been absent for several seconds.
-                let recovery_channel = self.selected_channel.and_then(|index| {
+                // Recover the channel actually playing on the selected tuner.
+                // The primary channel selection is independent of secondary tabs.
+                let active_channel = if self.active_tuner_tab == 0 {
+                    self.selected_channel
+                } else {
+                    self.tuner_tabs.get(self.active_tuner_tab - 1).and_then(|tab| tab.selected_channel)
+                };
+                let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
@@ -2184,13 +2188,10 @@ impl cosmic::Application for TvApp {
                     // to deliver PAT/PMT and a random-access frame, then recover
                     // even when RTP continues arriving.
                     let stale = video_age >= Duration::from_secs(15);
-                    // A receiver task ending is not, by itself, proof that the
-                    // SAT>IP transport is dead: datagrams may still be arriving and
-                    // the decoder may simply be waiting for its next usable frame.
-                    // In particular, never tear down a session while valid RTP has
-                    // arrived recently. Doing so resets demux/decoder acquisition and
-                    // can create the repeating ~60-second reconnect cycle seen with
-                    // FRITZ!Box sessions.
+                    // RTP silence identifies a transport failure; recent RTP
+                    // instead identifies a decoder/demux stall. Both can leave the
+                    // user without a picture, so the latter gets delayed recovery
+                    // rather than being mistaken for a healthy stream.
                     // Every tuner tab owns its own RTP activity clock. Reading
                     // the primary tuner's clock while a secondary tab is active
                     // makes a healthy secondary stream look stalled and causes
