@@ -49,6 +49,8 @@ pub enum Message {
     MoveChannel(Page, usize, i32),
     StartChannelDrag(Page, usize),
     DropChannel(Page, usize),
+    FavoriteRightPress(Page, usize),
+    FavoriteRightRelease(Page, usize),
     ToggleFavoritesOnly,
     ToggleChannelFilterMenu,
     EnterFullscreen,
@@ -136,6 +138,7 @@ pub struct TvApp {
     favorites_only: bool,
     channel_filter_menu_open: bool,
     drag_source: Option<(Page, usize)>,
+    favorite_right_press: Option<(Page, usize, Instant)>,
     player: Option<Player>,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
@@ -283,6 +286,7 @@ impl cosmic::Application for TvApp {
             favorites_only,
             channel_filter_menu_open: false,
             drag_source: None,
+            favorite_right_press: None,
             player,
             video_frame: None,
             teletext_frame: None,
@@ -1041,6 +1045,23 @@ impl cosmic::Application for TvApp {
                             return Task::done(cosmic::Action::App(Message::SelectChannel(target)));
                         }
                         self.move_channel_to(page, source, target);
+                    }
+                }
+            }
+            Message::FavoriteRightPress(page, index) => {
+                self.favorite_right_press = Some((page, index, Instant::now()));
+            }
+            Message::FavoriteRightRelease(page, index) => {
+                if let Some((pressed_page, pressed_index, started)) = self.favorite_right_press.take() {
+                    if pressed_page == page && pressed_index == index && started.elapsed() >= Duration::from_millis(550) {
+                        let url = if page == Page::Radio { self.radio_channels.get(index) } else { self.tv_channels.get(index) }.map(|channel| channel.url.clone());
+                        if let Some(url) = url {
+                            if !self.favorite_urls.insert(url.clone()) { self.favorite_urls.remove(&url); }
+                            self.status = match save_favorite_urls(&self.favorite_urls) {
+                                Ok(()) => if self.favorite_urls.contains(&url) { "Channel added to favourites.".into() } else { "Channel removed from favourites.".into() },
+                                Err(error) => format!("Could not save favourites: {error}"),
+                            };
+                        }
                     }
                 }
             }
@@ -2565,8 +2586,10 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
-                    .on_release(Message::DropChannel(Page::Tv, index)),
-                    widget::text::body("Click to tune · hold 550 ms to toggle favourite"),
+                    .on_release(Message::DropChannel(Page::Tv, index))
+                    .on_right_press(Message::FavoriteRightPress(Page::Tv, index))
+                    .on_right_release(Message::FavoriteRightRelease(Page::Tv, index)),
+                    widget::text::body("Drag to reorder · right-click and hold 550 ms to toggle favourite"),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
@@ -3092,8 +3115,10 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Radio, index))
-                    .on_release(Message::DropChannel(Page::Radio, index)),
-                    widget::text::body("Click to play · hold 550 ms to toggle favourite"),
+                    .on_release(Message::DropChannel(Page::Radio, index))
+                    .on_right_press(Message::FavoriteRightPress(Page::Radio, index))
+                    .on_right_release(Message::FavoriteRightRelease(Page::Radio, index)),
+                    widget::text::body("Drag to reorder · right-click and hold 550 ms to toggle favourite"),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
