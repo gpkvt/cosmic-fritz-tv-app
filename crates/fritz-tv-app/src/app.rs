@@ -2812,6 +2812,18 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         if let Ok(public) = Url::parse(&format!("https://download.avm.de{public_path}")) {
             candidates.push(public);
         }
+        // The archive has incomplete HD coverage. Use the same station mark
+        // from the alternate quality tier rather than leaving a blank logo.
+        let alternate_filename = if let Some(base) = stem.strip_suffix("_hd") {
+            format!("{base}.png")
+        } else {
+            format!("{stem}_hd.png")
+        };
+        if alternate_filename != filename {
+            if let Ok(alternate) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate_filename}")) {
+                candidates.push(alternate);
+            }
+        }
         // Older imports may have stored concatenated ZDF names. The AVM
         // archive uses zdf_neo*.png and zdf_info*.png instead.
         let canonical = stem
@@ -3057,7 +3069,17 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
     let mut radio_raw = Vec::new();
     let mut completed = 0usize;
     for batch in channels.chunks(8) {
-        let logos = futures_util::future::join_all(batch.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
+        let logos = futures_util::future::join_all(batch.iter().map(|channel| {
+            let derived = crate::fritzbox::avm_logo_url(
+                &channel.name,
+                channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
+            );
+            async move {
+                // Re-resolve by the original service name so already-imported
+                // channels benefit from improved AVM aliases without reimporting.
+                cached_logo(derived.as_ref()).or_else(|| cached_logo(channel.logo.as_ref()))
+            }
+        })).await;
         for (channel, logo) in batch.iter().zip(logos) {
             let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
             let entry = (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None,
