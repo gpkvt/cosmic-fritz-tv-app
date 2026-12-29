@@ -2,7 +2,7 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{Player, TsInput, VideoFrame};
+use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
 use std::time::{Duration, Instant};
@@ -472,9 +472,15 @@ impl cosmic::Application for TvApp {
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
                 else if self.video_frame.is_none() { "Buffering" }
                 else { "Live" };
+            let stats = self.player.as_ref().and_then(Player::playback_stats);
+            let buffer_detail = stats.as_ref().map(format_playback_buffer)
+                .unwrap_or_else(|| "Buffer: n/a".to_owned());
+            let frame_detail = stats.as_ref().map(format_playback_frame_stats)
+                .unwrap_or_else(|| "Frames: n/a".to_owned());
             content = content.push(widget::container(status_row(
                 &self.status, buffer_state, self.buffering_animation_frame,
                 self.playback_bitrate.as_deref().unwrap_or("Unavailable"),
+                &buffer_detail, &frame_detail,
             ))
                 .padding([8, 12])
                 .width(Length::Fill));
@@ -2990,15 +2996,46 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
         .into()
 }
 
-fn status_row<'a>(status: &'a str, buffer_state: &'a str, frame: usize, bitrate: &'a str) -> Element<'a, Message> {
+fn format_playback_buffer(stats: &PlaybackStats) -> String {
+    let input_percent = if stats.input_buffer_capacity_bytes > 0 {
+        (stats.input_buffer_bytes.saturating_mul(100) / stats.input_buffer_capacity_bytes).min(100)
+    } else { 0 };
+    let input_kb = stats.input_buffer_bytes / 1024;
+    let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
+    let video_ms = stats.video_queue_ns / 1_000_000;
+    let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
+    let audio_ms = stats.audio_queue_ns / 1_000_000;
+    let audio_capacity_ms = stats.audio_queue_capacity_ns / 1_000_000;
+    format!(
+        "Buffer: In {input_percent}% ({input_kb}/{input_capacity_kb} KB) · V {video_ms}/{video_capacity_ms} ms · A {audio_ms}/{audio_capacity_ms} ms"
+    )
+}
+
+fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
+    format!(
+        "Frames: {} rendered · {} dropped · RTP {} lost / {} late",
+        stats.video_rendered, stats.video_dropped, stats.jitter_lost, stats.jitter_late
+    )
+}
+
+fn status_row<'a>(
+    status: &'a str,
+    buffer_state: &'a str,
+    frame: usize,
+    bitrate: &'a str,
+    buffer_detail: &'a str,
+    frame_detail: &'a str,
+) -> Element<'a, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-    let mut row = widget::row::with_capacity(5);
+    let mut row = widget::row::with_capacity(7);
     if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
         row = row.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     row.push(widget::text::caption(status).width(Length::Fill))
-        .push(widget::text::caption(format!("Buffer: {buffer_state}")))
+        .push(widget::text::caption(format!("State: {buffer_state}")))
+        .push(widget::text::caption(buffer_detail))
         .push(widget::text::caption(format!("Bitrate: {bitrate}")))
+        .push(widget::text::caption(frame_detail))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .spacing(8)
         .align_y(Alignment::Center)
