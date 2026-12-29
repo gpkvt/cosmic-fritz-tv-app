@@ -1829,8 +1829,9 @@ impl TvApp {
             .width(Length::Fill)
             .style(move |_| {
                 widget::container::Style::default().background(
-                    cosmic::iced::Color::from_rgba(0.008, 0.012, 0.018, 0.97)
-                        .into()
+                    cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.008, 0.012, 0.018, 0.97)
+                    )
                 )
             })
             .into()
