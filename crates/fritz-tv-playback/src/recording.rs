@@ -172,3 +172,76 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 }
+
+
+/// Start a paced MPEG-TS reader for a saved or still-growing recording.
+///
+/// The growing flag keeps the reader waiting at the current file end; completed
+/// files send EOS to GStreamer once their final packet has been delivered. Pausing
+/// playback only pauses this reader and never affects the independent capture.
+pub fn spawn_recording_reader(
+    cursor: std::sync::Arc<std::sync::Mutex<Option<RecordingCursor>>>,
+    input: super::TsInput,
+    bitrate_bits_per_second: u64,
+    growing: bool,
+    paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::io::Result<std::thread::JoinHandle<Result<(), super::PlaybackError>>> {
+    use std::{
+        sync::atomic::Ordering,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    thread::Builder::new()
+        .name("fritz-tv-recording-reader".into())
+        .spawn(move || {
+            let bitrate = bitrate_bits_per_second.max(1);
+            while !stop.load(Ordering::Acquire) {
+                if paused.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+
+                let next = cursor.lock().ok()
+                    .and_then(|mut slot| slot.as_mut().map(|reader| reader.read_next(64 * 1024)));
+                match next {
+                    Some(Ok(Some(bytes))) => {
+                        let started = Instant::now();
+                        let byte_count = bytes.len();
+                        input.push_ts(&bytes)?;
+                        let target_queue_bytes = (bitrate / 8).clamp(256 * 1024, 2 * 1024 * 1024);
+                        let queued = input.queued_bytes();
+                        let feed_rate = if queued < target_queue_bytes / 4 {
+                            1.08
+                        } else if queued < target_queue_bytes * 3 / 4 {
+                            1.04
+                        } else {
+                            1.0
+                        };
+                        let delay = Duration::from_secs_f64(
+                            (byte_count as f64 * 8.0 / (bitrate as f64 * feed_rate))
+                                .clamp(0.0005, 1.0)
+                        );
+                        thread::sleep(delay.saturating_sub(started.elapsed()));
+                    }
+                    Some(Ok(None)) if growing => thread::sleep(Duration::from_millis(25)),
+                    Some(Ok(None)) => {
+                        input.end_of_stream()?;
+                        break;
+                    }
+                    Some(Err(error)) => {
+                        return Err(super::PlaybackError::Stream(format!(
+                            "Could not read recording: {error}"
+                        )));
+                    }
+                    None => {
+                        return Err(super::PlaybackError::Stream(
+                            "Recording playback cursor is unavailable".into()
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        })
+}
