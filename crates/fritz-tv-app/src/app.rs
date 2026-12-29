@@ -552,7 +552,8 @@ impl cosmic::Application for TvApp {
                                 color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
                                 width: 1.0,
                                 radius: 7.0.into(),
-                            }));                    programme_bar = programme_bar
+                            }));
+                    programme_bar = programme_bar
                         .push(widget::text::body(&programme.title))
                         .push(progress_with_times);
                 } else {
@@ -768,7 +769,8 @@ impl cosmic::Application for TvApp {
                             color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
                             width: 1.0,
                             radius: 7.0.into(),
-                        }));                programme_bar = programme_bar
+                        }));
+                programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
                     .push(progress_with_times)
                     .push(widget::row::with_capacity(2)
