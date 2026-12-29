@@ -6406,9 +6406,57 @@ async fn run_satip_stream(
     let mut rtcp_packets = 0u64;
     let mut last_rtcp_at: Option<Instant> = None;
     let mut last_rtcp_lock: Option<bool> = None;
-    let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
-    let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
-    let mut service_names = HashMap::<u16, String>::new();
+    // EIT/SDT is metadata, not media. Filter only its TS packets here and
+    // assemble/parse sections on a separate bounded worker.
+    let (eit_sender, eit_receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    let eit_worker = std::thread::Builder::new()
+        .name("fritz-tv-eit-parser".into())
+        .spawn(move || {
+            let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
+            let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
+            let mut service_names = HashMap::<u16, String>::new();
+            while let Ok(bytes) = eit_receiver.recv() {
+                for ts_packet in bytes.chunks_exact(188) {
+                    let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
+                    if pid == 0x0011 {
+                        if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
+                                    for service in services {
+                                        service_names.insert(service.service_id, service.name);
+                                    }
+                                }
+                            }
+                        }
+                    } else if pid == 0x0012 {
+                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
+                                    for event in events {
+                                        let mut programme = event.programme;
+                                        if let Some(service_name) = service_names.get(&event.service_id) {
+                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                                programme.channel_id = channel_name.clone();
+                                            }
+                                        }
+                                        enqueue_eit(&eit_queue, programme);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    let eit_sender = match eit_worker {
+        Ok(_) => Some(eit_sender),
+        Err(error) => {
+            if let Ok(mut entries) = satip_log.lock() {
+                entries.push(format!("EIT metadata worker unavailable: {error}"));
+            }
+            None
+        }
+    };
     let mut requested_stop = false;
     let receive_result = {
         let mut keepalive = tokio::time::interval(Duration::from_secs(25));
@@ -6721,37 +6769,18 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                for ts_packet in transport_stream.chunks_exact(188) {
-                    // DVB SDT and EIT are carried on dedicated PIDs. Avoid
-                    // invoking either section assembler for every video/audio
-                    // packet in a high-bitrate HD multiplex.
-                    let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
-                    if pid == 0x0011 {
-                        if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
-                            for section in sections {
-                                if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
-                                    for service in services {
-                                        service_names.insert(service.service_id, service.name);
-                                    }
-                                }
-                            }
+                if let Some(sender) = &eit_sender {
+                    let mut metadata_packets = Vec::new();
+                    for ts_packet in transport_stream.chunks_exact(188) {
+                        let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
+                        if pid == 0x0011 || pid == 0x0012 {
+                            metadata_packets.extend_from_slice(ts_packet);
                         }
-                    } else if pid == 0x0012 {
-                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
-                            for section in sections {
-                                if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
-                                    for event in events {
-                                        let mut programme = event.programme;
-                                        if let Some(service_name) = service_names.get(&event.service_id) {
-                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
-                                                programme.channel_id = channel_name.clone();
-                                            }
-                                        }
-                                        enqueue_eit(&eit_queue, programme);
-                                    }
-                                }
-                            }
-                        }
+                    }
+                    if !metadata_packets.is_empty() {
+                        // Metadata may be dropped under load; it must never
+                        // back-pressure the live transport receive loop.
+                        let _ = sender.try_send(metadata_packets);
                     }
                 }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
