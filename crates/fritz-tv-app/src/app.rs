@@ -177,6 +177,7 @@ pub struct TvApp {
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
+    timeshift_playback_active: Arc<AtomicBool>,
     timeshift_directory: String,
     timeshift_capacity_gib: String,
     timeshift_enabled: bool,
@@ -369,6 +370,7 @@ impl cosmic::Application for TvApp {
             player,
             timeshift_store,
             timeshift_cursor: Arc::new(Mutex::new(None)),
+            timeshift_playback_active: Arc::new(AtomicBool::new(false)),
             timeshift_directory,
             timeshift_capacity_gib,
             timeshift_enabled,
@@ -1280,7 +1282,7 @@ impl cosmic::Application for TvApp {
                                     let result = run_satip_stream(host, port, params, input, stop_receiver,
                                         names, eit_queue, pip_progress, pip_bitrate, satip_log, tuner_pools,
                                         pip_quality, pip_activity, pip_ready, pip_generation, 1, true,
-                                        None, None, cursor).await;
+                                        None, None, cursor, Arc::new(AtomicBool::new(false))).await;
                                     if let Err(error) = result {
                                         if let Ok(mut slot) = pip_error.lock() { *slot = Some(error); }
                                     }
@@ -1660,6 +1662,7 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         self.satip_tuner_ready.store(false, Ordering::Release);
+                    self.timeshift_playback_active.store(false, Ordering::Release);
                         self.satip_generation.fetch_add(1, Ordering::AcqRel);
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
@@ -2201,11 +2204,10 @@ impl cosmic::Application for TvApp {
                                     None => None,
                                 };
                                 let active_timeshift_store = if timeshift_writer.is_some() { timeshift_store } else { None };
-                                let start_result = if active_timeshift_store.is_some() {
-                                    player.start_timeshift_ts()
-                                } else {
-                                    player.start_mpeg_ts(network_buffer_ms)
-                                };
+                                // Live playback always consumes RTP directly. The
+                                // timeshift writer subscribes independently; disk is
+                                // read only after the user explicitly seeks backwards.
+                                let start_result = player.start_mpeg_ts(network_buffer_ms);
                                 match start_result {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
@@ -2231,8 +2233,9 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
+                                        let timeshift_playback_active = self.timeshift_playback_active.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, false, timeshift_writer, active_timeshift_store, timeshift_cursor).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, false, timeshift_writer, active_timeshift_store, timeshift_cursor, timeshift_playback_active).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -2459,6 +2462,7 @@ impl cosmic::Application for TvApp {
             }
             Message::StopPlayback => {
                 self.stop_recording_playback();
+                self.timeshift_playback_active.store(false, Ordering::Release);
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
@@ -3047,11 +3051,12 @@ impl TvApp {
         match result {
             Some(Ok(behind)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(true, self.playback_paused) {
                         self.status = format!("Could not seek timeshift playback: {error}");
                         return;
                     }
                 }
+                self.timeshift_playback_active.store(true, Ordering::Release);
                 self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
             }
             Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
@@ -3069,11 +3074,12 @@ impl TvApp {
         match result {
             Some(Ok(behind)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(true, self.playback_paused) {
                         self.status = format!("Could not seek to the start of the buffer: {error}");
                         return;
                     }
                 }
+                self.timeshift_playback_active.store(true, Ordering::Release);
                 self.status = format!("Timeshift moved to the start of the buffer; approximately {behind} seconds behind live.");
             }
             Some(Err(error)) => self.status = format!("Could not seek to the start of the buffer: {error}"),
@@ -3087,11 +3093,12 @@ impl TvApp {
         match result {
             Some(Ok(_)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    if let Err(error) = player.set_timeshift_source(false, self.playback_paused) {
                         self.status = format!("Could not return to live playback: {error}");
                         return;
                     }
                 }
+                self.timeshift_playback_active.store(false, Ordering::Release);
                 self.status = "Returned to the live edge.".into();
             }
             Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
@@ -6246,6 +6253,7 @@ async fn run_satip_stream(
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
+    timeshift_playback_active: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -6334,10 +6342,15 @@ async fn run_satip_stream(
         let reader_input = input.clone();
         let reader_stop_thread = reader_stop.clone();
         let reader_cursor = timeshift_cursor.clone();
+        let reader_playback_active = timeshift_playback_active.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
+                    if !reader_playback_active.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     let next = reader_cursor.lock().ok()
                         .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(64 * 1024)));
                     match next {
@@ -6669,8 +6682,7 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if timeshift_store.is_none() {
-                    if let Err(error) = input.push_rtp(&buffer[..length]) {
+                if let Err(error) = input.push_rtp(&buffer[..length]) {
                         // Non-blocking appsrc can report a flushing/closed source
                         // during teardown or a real downstream pipeline failure.
                         // Stop cleanly if the channel session is ending; otherwise
@@ -6684,7 +6696,6 @@ async fn run_satip_stream(
                                 break Err(error.to_string());
                             }
                         }
-                    }
                 }
                 for ts_packet in transport_stream.chunks_exact(188) {
                     // DVB SDT and EIT are carried on dedicated PIDs. Avoid
