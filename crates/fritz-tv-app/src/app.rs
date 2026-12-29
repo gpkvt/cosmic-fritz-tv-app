@@ -3105,7 +3105,7 @@ impl TvApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
-            .center_y(Length::Center));
+            .center_y(Length::Fill));
         if let Some(playbar) = playbar { right = right.push(playbar); }
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
