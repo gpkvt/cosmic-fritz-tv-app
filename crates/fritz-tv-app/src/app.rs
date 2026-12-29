@@ -2798,6 +2798,7 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         // (WDR Köln HD -> wdrklnhd.png), rather than transliterating it
         // as "koeln". Try that exact FRITZ!Box filename as well.
         if let Some(suffix) = stem.strip_prefix("wdr_koeln") {
+            let suffix = suffix.trim_start_matches('_');
             let alias = format!("wdrkln{suffix}.png");
             let alias_path = if is_hd {
                 format!("/tvapp/logos/hd/{alias}")
