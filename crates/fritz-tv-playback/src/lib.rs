@@ -128,18 +128,45 @@ pub struct Player {
 
 /// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
 #[derive(Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TsInputMode {
+    Rtp,
+    MpegTs,
+}
+
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
+    mode: TsInputMode,
 }
 
 impl TsInput {
-    /// Push a complete SAT>IP RTP datagram. GStreamer's rtpjitterbuffer
-    /// reorders packets and derives media timestamps from the RTP clock.
+    /// Push a complete SAT>IP RTP datagram into the RTP/jitterbuffer source.
     pub fn push_rtp(&self, rtp_packet: &[u8]) -> Result<(), PlaybackError> {
+        if self.mode != TsInputMode::Rtp {
+            return Err(PlaybackError::Stream("RTP input is not enabled for this pipeline".into()));
+        }
         if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
             return Err(PlaybackError::Stream("invalid RTP packet header".into()));
         }
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
+        self.appsrc.push_buffer(buffer)
+            .map(|_| ())
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
+    }
+
+    /// Push whole MPEG-TS packets directly into the demuxer-facing source.
+    /// This mode is intended for data read from the disk-backed timeshift ring.
+    pub fn push_ts(&self, transport_bytes: &[u8]) -> Result<(), PlaybackError> {
+        if self.mode != TsInputMode::MpegTs {
+            return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
+        }
+        if transport_bytes.is_empty()
+            || transport_bytes.len() % 188 != 0
+            || transport_bytes.chunks_exact(188).any(|packet| packet[0] != 0x47)
+        {
+            return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));
+        }
+        let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
         self.appsrc.push_buffer(buffer)
             .map(|_| ())
             .map_err(|error| PlaybackError::Stream(error.to_string()))
@@ -194,6 +221,21 @@ impl Player {
     }
 
     pub fn start_mpeg_ts(&mut self, network_buffer_ms: u32) -> Result<TsInput, PlaybackError> {
+        self.start_transport_stream(network_buffer_ms, true)
+    }
+
+    /// Build the same decoder graph with an MPEG-TS appsrc. A separate
+    /// timeshift reader feeds this source from disk while SAT>IP capture
+    /// continues independently.
+    pub fn start_timeshift_ts(&mut self) -> Result<TsInput, PlaybackError> {
+        self.start_transport_stream(0, false)
+    }
+
+    fn start_transport_stream(
+        &mut self,
+        network_buffer_ms: u32,
+        rtp_source: bool,
+    ) -> Result<TsInput, PlaybackError> {
         // Recreate the MPEG-TS pipeline for each tuned service. A flush of
         // appsrc alone does not reliably reset tsdemux's program state and
         // dynamically linked audio/video pads when the SAT>IP service changes.
@@ -221,19 +263,21 @@ impl Player {
         // Let GStreamer handle RTP packet ordering, duplicate detection,
         // loss timing and 90 kHz timestamp reconstruction instead of feeding
         // arrival-ordered MPEG-TS payloads directly into appsrc.
-        let rtp_jitterbuffer = gst::ElementFactory::make("rtpjitterbuffer")
-            .name("rtp_jitterbuffer").build()?;
-        // Keep a full second of RTP reordering headroom. The receiver timestamps
-        // packet arrival; rtpjitterbuffer uses the RTP clock to restore media
-        // timing and absorbs short Wi-Fi scheduling bursts before depayloading.
-        rtp_jitterbuffer.set_property("latency", network_buffer_ms.clamp(200, 15_000));
-        rtp_jitterbuffer.set_property("do-lost", true);
-        // SAT>IP multicast/unicast paths can deliver short packet reordering
-        // bursts. Be more tolerant before classifying a packet as too late.
-        rtp_jitterbuffer.set_property("max-misorder-time", 5_000u32);
-        rtp_jitterbuffer.set_property("max-dropout-time", 60_000u32);
-        let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
-            .name("rtp_mpegts_depay").build()?;
+        let rtp_jitterbuffer = if rtp_source {
+            let jitter = gst::ElementFactory::make("rtpjitterbuffer")
+                .name("rtp_jitterbuffer").build()?;
+            // Keep a full second of RTP reordering headroom. The receiver
+            // timestamps arrival; the RTP clock restores media timing.
+            jitter.set_property("latency", network_buffer_ms.clamp(200, 15_000));
+            jitter.set_property("do-lost", true);
+            jitter.set_property("max-misorder-time", 5_000u32);
+            jitter.set_property("max-dropout-time", 60_000u32);
+            Some(jitter)
+        } else { None };
+        let rtp_depay = if rtp_source {
+            Some(gst::ElementFactory::make("rtpmp2tdepay")
+                .name("rtp_mpegts_depay").build()?)
+        } else { None };
         // Retain transport data across short decoder/UI scheduling stalls.
         // These are maximum queue capacities, not startup delays: in healthy
         // playback the queues drain immediately. Never discard transport data
@@ -342,28 +386,44 @@ impl Player {
         appsrc.set_property("max-buffers", 32_768u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", "none");
-        appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
-            .field("media", "video")
-            .field("encoding-name", "MP2T")
-            .field("clock-rate", 90_000i32)
-            .field("payload", 33i32)
-            .build());
+        let source_caps = if rtp_source {
+            gst::Caps::builder("application/x-rtp")
+                .field("media", "video")
+                .field("encoding-name", "MP2T")
+                .field("clock-rate", 90_000i32)
+                .field("payload", 33i32)
+                .build()
+        } else {
+            gst::Caps::builder("video/mpegts")
+                .field("systemstream", true)
+                .field("packetsize", 188i32)
+                .build()
+        };
+        appsrc.set_property("caps", &source_caps);
         video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
             .field("format", "RGBA").build());
 
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
+        pipeline.add(&appsrc)?;
+        if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+            pipeline.add_many(&[jitter, depay])?;
+        }
         pipeline.add_many(&[
-            &appsrc, &rtp_jitterbuffer, &rtp_depay, &prebuffer_queue, &demux, &video_queue, &video_decode,
+            &prebuffer_queue, &demux, &video_queue, &video_decode,
             &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_caps,
             &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
-        appsrc.link(&rtp_jitterbuffer)?;
-        rtp_jitterbuffer.link(&rtp_depay)?;
-        rtp_depay.link(&prebuffer_queue)?;
+        if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+            appsrc.link(jitter)?;
+            jitter.link(depay)?;
+            depay.link(&prebuffer_queue)?;
+        } else {
+            appsrc.link(&prebuffer_queue)?;
+        }
         prebuffer_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
@@ -496,12 +556,15 @@ impl Player {
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
-        self.ts_jitterbuffer = Some(rtp_jitterbuffer);
+        self.ts_jitterbuffer = rtp_jitterbuffer;
         self.ts_prebuffer_queue = Some(prebuffer_queue);
         self.ts_video_queue = Some(video_queue);
         self.ts_audio_queue = Some(audio_queue);
         self.ts_video_sink = Some(video_sink);
-        Ok(TsInput { appsrc })
+        Ok(TsInput {
+            appsrc,
+            mode: if rtp_source { TsInputMode::Rtp } else { TsInputMode::MpegTs },
+        })
     }
 
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
