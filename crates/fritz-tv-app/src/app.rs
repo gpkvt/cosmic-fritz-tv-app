@@ -937,8 +937,7 @@ impl cosmic::Application for TvApp {
                 else { "Live" };
             let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
-            let buffer_detail = self.timeshift_status_text()
-                .map(|value| format!("Disk {value}"))
+            let buffer_detail = self.timeshift_buffer_status_text()
                 .or_else(|| stats.as_ref().map(format_playback_buffer))
                 .unwrap_or_else(|| "Buffer: unavailable".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
@@ -2403,6 +2402,32 @@ impl TvApp {
                 format!("◷ {}   ◀ {}", format(buffered), format(behind))
             }
         }))
+    }
+
+    /// Status-bar view of the disk-backed rolling buffer. Unlike the transport
+    /// controls, this must work while playback is still at the live edge and
+    /// no rewind cursor has been created yet.
+    fn timeshift_buffer_status_text(&self) -> Option<String> {
+        if !self.timeshift_enabled { return None; }
+        let store = self.timeshift_store.as_ref()?;
+        let window = store.window().ok()?;
+        let bitrate = self.current_timeshift_bitrate().max(1);
+        let buffered = window.live_offset.saturating_sub(window.oldest_offset)
+            .saturating_mul(8) / bitrate;
+        let behind = self.timeshift_cursor.lock().ok()
+            .and_then(|slot| slot.as_ref().map(|cursor| cursor.behind_live_seconds(bitrate)));
+        let format = |seconds: u64| {
+            let hours = seconds / 3600;
+            let minutes = (seconds % 3600) / 60;
+            let seconds = seconds % 60;
+            if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
+            else { format!("{minutes:02}:{seconds:02}") }
+        };
+        Some(match behind {
+            Some(seconds) if seconds > 1 =>
+                format!("Disk buffer {} · behind {}", format(buffered), format(seconds)),
+            _ => format!("Disk buffer {} · LIVE", format(buffered)),
+        })
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
