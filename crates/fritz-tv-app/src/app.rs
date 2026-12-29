@@ -632,11 +632,12 @@ impl cosmic::Application for TvApp {
                 let channel_name = (if index == 0 { self.primary_selected_channel }
                     else { self.tuner_tabs.get(index - 1).and_then(|tab| tab.selected_channel) })
                     .and_then(|channel| self.tv_channels.get(channel)).map(|channel| channel.name.as_str());
-                let label = channel_name.map(|name| format!("Tuner {} · {}", index + 1, name))
-                    .unwrap_or_else(|| format!("Tuner {} · Empty", index + 1));
+                let label = channel_name.map(|name| format!("T{} · {}", index + 1, truncate_status(name, 14)))
+                    .unwrap_or_else(|| format!("T{} · Empty", index + 1));
                 tabs = tabs.push(widget::button::text(if self.active_tuner_tab == index { format!("● {label}") } else { label })
-                    .on_press(Message::SelectTunerTab(index)));
-                tabs = tabs.push(widget::button::text("PiP").on_press(Message::StartPipTunerTab(index)));
+                    .on_press(Message::SelectTunerTab(index)).width(Length::Fixed(150.0)));
+                tabs = tabs.push(widget::button::text("PiP").on_press(Message::StartPipTunerTab(index))
+                    .width(Length::Fixed(44.0)));
             }
             content = content.push(tabs);
         }
@@ -1221,6 +1222,15 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::SelectPage(page) => {
+                if page == Page::Radio && self.active_tuner_tab > 0 {
+                    for tab in &self.tuner_tabs { tab.player.set_muted(true); }
+                    self.active_tuner_tab = 0;
+                    if let Some(player) = &self.player { player.set_muted(self.muted); }
+                }
+                if page == Page::Tv && self.selected_channel_page == Some(Page::Radio) {
+                    self.selected_channel = self.primary_selected_channel;
+                    self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
+                }
                 self.page = page;
             }
             Message::ToggleFavoritesOnly => {
