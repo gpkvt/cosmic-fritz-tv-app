@@ -227,6 +227,104 @@ fn segment_path(directory: &Path, slot: usize) -> PathBuf {
     directory.join(format!("segment-{slot:04}.ts"))
 }
 
+
+/** A byte-aligned playback cursor over a timeshift ring.
+ *
+ * Positions are MPEG-TS packet offsets, not codec random-access points.
+ * A playback engine must align a requested position to a preceding PAT/PMT
+ * and video random-access frame before resuming decoded presentation.
+ */
+#[derive(Clone)]
+pub struct TimeshiftCursor {
+    store: TimeshiftStore,
+    offset: u64,
+}
+
+impl TimeshiftCursor {
+    pub fn at_live_edge(store: TimeshiftStore) -> Result<Self, TimeshiftError> {
+        let offset = store.window()?.live_offset;
+        Ok(Self { store, offset })
+    }
+
+    pub fn at_oldest(store: TimeshiftStore) -> Result<Self, TimeshiftError> {
+        let offset = store.window()?.oldest_offset;
+        Ok(Self { store, offset })
+    }
+
+    pub fn offset(&self) -> u64 { self.offset }
+
+    pub fn window(&self) -> Result<TimeshiftWindow, TimeshiftError> {
+        self.store.window()
+    }
+
+    /// Move to an absolute MPEG-TS byte offset, clamped to the retained window.
+    pub fn seek_to(&mut self, requested: u64) -> Result<u64, TimeshiftError> {
+        let window = self.store.window()?;
+        let aligned = requested - (requested % TS_PACKET_SIZE);
+        self.offset = aligned.clamp(window.oldest_offset, window.live_offset);
+        Ok(self.offset)
+    }
+
+    /// Seek relative to the cursor using a caller-supplied bitrate estimate.
+    /// The playback engine must subsequently align to a decodable frame.
+    pub fn seek_seconds(&mut self, seconds: i64, bitrate_bits_per_second: u64) -> Result<u64, TimeshiftError> {
+        let bytes_per_second = bitrate_bits_per_second / 8;
+        let delta = bytes_per_second.saturating_mul(seconds.unsigned_abs());
+        let requested = if seconds < 0 {
+            self.offset.saturating_sub(delta)
+        } else {
+            self.offset.saturating_add(delta)
+        };
+        self.seek_to(requested)
+    }
+
+    pub fn go_live(&mut self) -> Result<u64, TimeshiftError> {
+        let live = self.store.window()?.live_offset;
+        self.offset = live;
+        Ok(live)
+    }
+
+    /// Read the next whole-TS-packet chunk. Returns None at the live edge.
+    /// If capture overwrote this cursor, clamp to the new oldest retained byte.
+    pub fn read_next(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, TimeshiftError> {
+        let aligned_capacity = max_bytes as u64 / TS_PACKET_SIZE * TS_PACKET_SIZE;
+        if aligned_capacity == 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "cursor read size must fit at least one 188-byte TS packet",
+            ));
+        }
+        let window = self.store.window()?;
+        if self.offset < window.oldest_offset {
+            self.offset = window.oldest_offset;
+        }
+        if self.offset >= window.live_offset {
+            return Ok(None);
+        }
+        let length = (window.live_offset - self.offset).min(aligned_capacity) as usize;
+        let mut bytes = vec![0u8; length];
+        let read = self.store.read_at(self.offset, &mut bytes)?;
+        bytes.truncate(read);
+        self.offset = self.offset.saturating_add(read as u64);
+        Ok((read > 0).then_some(bytes))
+    }
+
+    pub fn buffered_seconds(&self, bitrate_bits_per_second: u64) -> u64 {
+        if bitrate_bits_per_second == 0 { return 0; }
+        self.store.window().map(|window| {
+            window.live_offset.saturating_sub(window.oldest_offset)
+                .saturating_mul(8) / bitrate_bits_per_second
+        }).unwrap_or(0)
+    }
+
+    pub fn behind_live_seconds(&self, bitrate_bits_per_second: u64) -> u64 {
+        if bitrate_bits_per_second == 0 { return 0; }
+        self.store.window().map(|window| {
+            window.live_offset.saturating_sub(self.offset)
+                .saturating_mul(8) / bitrate_bits_per_second
+        }).unwrap_or(0)
+    }
+}
+
 /// Bounded asynchronous disk writer for the SAT>IP receive loop.
 ///
 /// The receive loop uses try_append(), which never waits for disk I/O or queue
@@ -343,6 +441,36 @@ mod tests {
         assert_eq!(store.read_at(window.oldest_offset, &mut output).unwrap(), output.len());
         assert_eq!(output, vec![7; 188 * 2]);
         assert!(matches!(store.read_at(0, &mut output), Err(TimeshiftError::OutsideWindow)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cursor_reads_and_seeks_within_retained_window() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 3).unwrap();
+        let input = vec![9; 188 * 6];
+        store.append(&input).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+        assert_eq!(cursor.offset(), 0);
+        let chunk = cursor.read_next(188 * 2).unwrap().unwrap();
+        assert_eq!(chunk.len(), 188 * 2);
+        assert_eq!(cursor.offset(), 188 * 2);
+        assert_eq!(cursor.seek_to(188 * 5 + 10).unwrap(), 188 * 5);
+        assert_eq!(cursor.go_live().unwrap(), 188 * 6);
+        assert!(cursor.read_next(188).unwrap().is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cursor_tracks_overwritten_oldest_offset() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
+        store.append(&vec![1; 188 * 2]).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+        store.append(&vec![2; 188 * 4]).unwrap();
+        let chunk = cursor.read_next(188).unwrap().unwrap();
+        assert_eq!(chunk, vec![2; 188]);
+        assert_eq!(cursor.offset(), 188 * 3);
         let _ = fs::remove_dir_all(dir);
     }
 
