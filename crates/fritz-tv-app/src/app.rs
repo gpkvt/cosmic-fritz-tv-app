@@ -1979,9 +1979,20 @@ impl TvApp {
                     if hours == 0 { format!("{} days ago", days) }
                     else { format!("{} days {} hr ago", days, hours) }
                 };
+                let remaining = programme.end.saturating_sub(now).max(0);
+                let left = if remaining < 60 {
+                    "less than 1 min left".to_owned()
+                } else if remaining < 3600 {
+                    format!("{} min left", remaining / 60)
+                } else {
+                    let hours = remaining / 3600;
+                    let minutes = (remaining % 3600) / 60;
+                    if minutes == 0 { format!("{} hr left", hours) }
+                    else { format!("{} hr {} min left", hours, minutes) }
+                };
                 heading = heading.push(widget::text::caption(format!(
-                    "{} · started {} ({})",
-                    programme.title, clock(programme.start), ago
+                    "{} · started {} ({}) · ends {} ({})",
+                    programme.title, clock(programme.start), ago, clock(programme.end), left
                 )));
             }
             if let Some(programme) = next_show {
