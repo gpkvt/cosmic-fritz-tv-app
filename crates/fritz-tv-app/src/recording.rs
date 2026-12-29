@@ -2,6 +2,32 @@ use fritz_tv_core::{DvbCParams, RtpPacket, TunerPool};
 use std::{net::SocketAddr, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tokio::{io::AsyncWriteExt, sync::oneshot};
 
+pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String, String> {
+    let source_name = Path::new(filename).file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Invalid recording filename")?;
+    if source_name != filename || !source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") {
+        return Err("Only completed recording files can be renamed".into());
+    }
+    let title = safe_name(requested_title.trim());
+    if requested_title.trim().is_empty() {
+        return Err("Recording title cannot be empty".into());
+    }
+    let directory = recordings_dir()?;
+    let source = directory.join(source_name);
+    if !source.is_file() {
+        return Err("Recording file no longer exists".into());
+    }
+    let destination_name = format!("{title}.ts");
+    let destination = directory.join(&destination_name);
+    if destination.exists() && destination != source {
+        return Err("A recording with that title already exists".into());
+    }
+    std::fs::rename(&source, &destination)
+        .map_err(|error| format!("Could not rename recording: {error}"))?;
+    Ok(destination_name)
+}
+
 pub fn list_recordings() -> Vec<(String, u64)> {
     let Ok(directory) = recordings_dir() else { return Vec::new(); };
     let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new(); };
