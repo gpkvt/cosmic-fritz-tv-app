@@ -283,6 +283,8 @@ impl Player {
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_input_selector = None;
+        self.ts_live_selector_pad = None;
+        self.ts_timeshift_selector_pad = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
