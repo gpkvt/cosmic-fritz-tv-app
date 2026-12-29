@@ -38,6 +38,55 @@ pub enum PlaybackError {
     Stream(String),
 }
 
+/// Prefer installed hardware video decoders when GStreamer exposes them.
+/// Keep GStreamer's normal autoplugging and software decoders available: decodebin
+/// can still choose a software decoder when a hardware factory cannot handle a
+/// particular stream. Respect an explicit administrator/user rank override.
+fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_some() {
+        if let Ok(mut entries) = diagnostics.lock() {
+            entries.push("Video decoder ranking left unchanged (GST_PLUGIN_FEATURE_RANK is set).".into());
+        }
+        return;
+    }
+
+    // These names cover the common GStreamer VA-API, NVIDIA, V4L2, Intel QSV,
+    // and legacy VA-API decoder plugins. Only factories explicitly classified
+    // by their plugin as hardware decoders are promoted.
+    const CANDIDATES: &[&str] = &[
+        "vah264dec", "vah265dec", "vavp9dec",
+        "vaapih264dec", "vaapih265dec",
+        "nvh264dec", "nvh265dec",
+        "v4l2h264dec", "v4l2h265dec",
+        "qsvh264dec", "qsvh265dec",
+        "amfh264dec", "amfh265dec",
+    ];
+
+    let preferred_rank = gst::Rank::Primary + 1;
+    let mut promoted = Vec::new();
+    for name in CANDIDATES {
+        let Some(factory) = gst::ElementFactory::find(name) else { continue };
+        let klass = factory.metadata("klass").unwrap_or("");
+        if klass.contains("Decoder") && klass.contains("Hardware") {
+            if factory.rank() < preferred_rank {
+                factory.set_rank(preferred_rank);
+            }
+            promoted.push((*name).to_string());
+        }
+    }
+
+    if let Ok(mut entries) = diagnostics.lock() {
+        if promoted.is_empty() {
+            entries.push("No supported GStreamer hardware video decoder was found; software decoding remains available.".into());
+        } else {
+            entries.push(format!(
+                "Hardware video decoder preference enabled for installed factories: {}. Software fallback remains available.",
+                promoted.join(", ")
+            ));
+        }
+    }
+}
+
 /// Prefer PulseAudio compatibility: COSMIC desktops commonly route audio through
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
@@ -108,6 +157,8 @@ impl Player {
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
         let sequence = Arc::new(AtomicU64::new(0));
+        let diagnostics = Arc::new(Mutex::new(Vec::new()));
+        prefer_hardware_video_decoders(&diagnostics);
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
@@ -125,7 +176,7 @@ impl Player {
             ts_video_sink: None,
             latest_frame,
             latest_teletext_frame,
-            diagnostics: Arc::new(Mutex::new(Vec::new())),
+            diagnostics,
         })
     }
 
@@ -300,6 +351,25 @@ impl Player {
                 }
             } else if let Ok(mut entries) = pad_diagnostics.lock() {
                 entries.push(format!("MPEG-TS unhandled pad {} ({caps})", src_pad.name()));
+            }
+        });
+
+        // Record the decoder GStreamer actually autoplugs. This makes it
+        // possible to verify hardware acceleration from the in-app activity log
+        // rather than assuming that an installed plugin is being used.
+        let decoder_diagnostics = self.diagnostics.clone();
+        video_decode.connect_element_added(move |_decode, element| {
+            if let Some(factory) = element.factory() {
+                let klass = factory.metadata("klass").unwrap_or("");
+                if klass.contains("Decoder") {
+                    let kind = if klass.contains("Hardware") { "hardware" } else { "software" };
+                    if let Ok(mut entries) = decoder_diagnostics.lock() {
+                        entries.push(format!(
+                            "Video decoder selected: {} ({kind}; {klass})",
+                            factory.name()
+                        ));
+                    }
+                }
             }
         });
 
