@@ -2340,7 +2340,7 @@ impl TvApp {
             return Task::none();
         };
         self.page = page;
-        self.update(Message::SelectChannel(index))
+        <Self as cosmic::Application>::update(self, Message::SelectChannel(index))
     }
 
     fn start_background_epg_scan(&mut self) {
