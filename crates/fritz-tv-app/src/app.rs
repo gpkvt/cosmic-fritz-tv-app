@@ -12,19 +12,6 @@ use url::Url;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page { Tv, Radio, Guide, Recordings, Settings, Log }
 
-impl Page {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Tv => "TV channels",
-            Self::Radio => "Radio channels",
-            Self::Guide => "Programme guide",
-            Self::Recordings => "Recordings",
-            Self::Settings => "Settings",
-            Self::Log => "Activity log",
-        }
-    }
-}
-
 pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>);
 type VideoImageAllocation = iced_runtime::core::image::Allocation;
 type VideoImageHandle = cosmic::iced::widget::image::Handle;
