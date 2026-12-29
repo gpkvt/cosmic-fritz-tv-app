@@ -386,6 +386,10 @@ impl cosmic::Application for TvApp {
         let title_task = app.core.main_window_id()
             .map(|id| app.set_window_title("COSMIC FRITZ! TV".to_owned(), id))
             .unwrap_or_else(Task::none);
+        let maximize_task = app.core.main_window_id()
+            .map(|id| cosmic::iced::window::set_mode(id, cosmic::iced::window::Mode::Maximized)
+                .map(|_: ()| cosmic::Action::App(Message::Noop)))
+            .unwrap_or_else(Task::none);
         let library_task = cosmic::task::future(async {
             Message::LibraryLoaded(load_saved_channels().await)
         });
@@ -401,7 +405,7 @@ impl cosmic::Application for TvApp {
             }),
             Err(_) => Task::none(),
         };
-        (app, Task::batch(vec![title_task, library_task, logo_task, epg_task, auto_sync_task]))
+        (app, Task::batch(vec![title_task, maximize_task, library_task, logo_task, epg_task, auto_sync_task]))
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -877,6 +881,25 @@ impl cosmic::Application for TvApp {
             subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
+    }
+
+    fn restore_last_channel(&mut self) -> Task<cosmic::Action<Message>> {
+        if self.playback_active || self.selected_channel.is_some() {
+            return Task::none();
+        }
+        let Some((page, url)) = load_last_channel() else {
+            return Task::none();
+        };
+        let channels = match page {
+            Page::Tv => &self.tv_channels,
+            Page::Radio => &self.radio_channels,
+            _ => return Task::none(),
+        };
+        let Some(index) = channels.iter().position(|channel| channel.url == url) else {
+            return Task::none();
+        };
+        self.page = page;
+        self.update(Message::SelectChannel(index))
     }
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
@@ -1606,6 +1629,7 @@ impl cosmic::Application for TvApp {
                     if !self.tv_channels.is_empty() || !self.radio_channels.is_empty() {
                         self.status = format!("Loaded {} TV and {} radio channels from the local library.", self.tv_channels.len(), self.radio_channels.len());
                     }
+                    return self.restore_last_channel();
                 }
                 Err(error) => self.status = format!("Could not load the local library: {error}"),
             },
@@ -1617,6 +1641,7 @@ impl cosmic::Application for TvApp {
                     self.start_background_epg_scan();
                     self.status = format!("Automatically synchronized {} TV and {} radio channels from {}.", self.tv_channels.len(), self.radio_channels.len(), source);
                     self.record_status();
+                    return self.restore_last_channel();
                 }
                 Err(error) => {
                     // Keep the last known local channel library when the box is
@@ -1655,6 +1680,16 @@ impl cosmic::Application for TvApp {
                     Message::ReconnectChannel(page, _) => *page,
                     _ => self.page,
                 };
+                let remembered_url = match target_page {
+                    Page::Tv => self.tv_channels.get(index).map(|channel| channel.url.as_str()),
+                    Page::Radio => self.radio_channels.get(index).map(|channel| channel.url.as_str()),
+                    _ => None,
+                };
+                if let Some(url) = remembered_url {
+                    if let Err(error) = save_last_channel(target_page, url) {
+                        self.status = format!("Could not remember the last channel: {error}");
+                    }
+                }
                 if self.active_tuner_tab > 0 && target_page == Page::Tv {
                     return self.update(Message::TuneTunerTab(self.active_tuner_tab, index));
                 }
@@ -5007,6 +5042,30 @@ fn apply_channel_order(channels: &mut Vec<ChannelEntry>, page: Page) {
     let Some(contents) = app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join(name)).ok()) else { return; };
     let positions: HashMap<String, usize> = contents.lines().enumerate().map(|(index, url)| (url.to_owned(), index)).collect();
     channels.sort_by_key(|channel| positions.get(&channel.url).copied().unwrap_or(usize::MAX));
+}
+
+fn load_last_channel() -> Option<(Page, String)> {
+    let value = std::fs::read_to_string(app_data_dir().ok()?.join("last-channel")).ok()?;
+    let (page, url) = value.trim().split_once('\n')?;
+    let page = match page {
+        "tv" => Page::Tv,
+        "radio" => Page::Radio,
+        _ => return None,
+    };
+    if url.is_empty() { return None; }
+    Some((page, url.to_owned()))
+}
+
+fn save_last_channel(page: Page, url: &str) -> Result<(), String> {
+    let page = match page {
+        Page::Tv => "tv",
+        Page::Radio => "radio",
+        _ => return Ok(()),
+    };
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("last-channel"), format!("{page}\n{url}"))
+        .map_err(|error| error.to_string())
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
