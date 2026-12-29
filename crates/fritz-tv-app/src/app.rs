@@ -2811,14 +2811,10 @@ impl TvApp {
     }
 
     fn tv_page_heading(&self) -> Element<'_, Message> {
-        let channel = self.selected_channel
-            .filter(|_| self.selected_channel_page == Some(Page::Tv))
-            .and_then(|index| self.tv_channels.get(index));
-        if let Some(channel) = channel {
-            widget::text::title1(&channel.name).into()
-        } else {
-            widget::text::title1("TV channels").into()
-        }
+        // Channel identity is already shown by the logo in the playbar.
+        widget::container(cosmic::iced::widget::Space::new())
+            .height(Length::Fixed(0.0))
+            .into()
     }
 
     fn apply_saved_channel_order(&mut self) {
