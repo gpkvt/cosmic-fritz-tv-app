@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
 };
 use thiserror::Error;
 
@@ -52,6 +52,7 @@ struct State {
     current_slot: usize,
     current_length: u64,
     next_offset: u64,
+    slot_locks: Vec<Arc<RwLock<()>>>,
 }
 
 /// A cloneable handle to a bounded, segmented timeshift ring.
@@ -89,6 +90,7 @@ impl TimeshiftStore {
             current_slot: 0,
             current_length: 0,
             next_offset: 0,
+            slot_locks: (0..max_segments).map(|_| Arc::new(RwLock::new(()))).collect(),
         };
         Ok(Self { state: Arc::new(Mutex::new(state)) })
     }
@@ -155,33 +157,53 @@ impl TimeshiftStore {
         })
     }
 
-    /// Read bytes at an absolute stream offset. Reads may span segment files.
+    /// Read bytes at an absolute stream offset. Metadata is snapshotted under
+    /// the state mutex, then file I/O happens without holding that mutex.
+    /// Per-slot read locks prevent a ring rollover from truncating a segment
+    /// while a playback read is in progress, without serializing unrelated
+    /// appends and reads across the whole ring.
     pub fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, TimeshiftError> {
         if output.len() as u64 % TS_PACKET_SIZE != 0 || offset % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "read offset and length must be aligned to 188-byte TS packets",
             ));
         }
-        let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        let oldest = state.segments.front().map(|s| s.start).unwrap_or(state.next_offset);
-        if offset < oldest || offset > state.next_offset {
-            return Err(TimeshiftError::OutsideWindow);
-        }
-        let available = (state.next_offset - offset).min(output.len() as u64) as usize;
+        let (directory, ranges, available) = {
+            let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+            let oldest = state.segments.front().map(|s| s.start).unwrap_or(state.next_offset);
+            if offset < oldest || offset > state.next_offset {
+                return Err(TimeshiftError::OutsideWindow);
+            }
+            let available = (state.next_offset - offset).min(output.len() as u64) as usize;
+            let mut ranges = Vec::new();
+            let mut copied = 0usize;
+            while copied < available {
+                let absolute = offset + copied as u64;
+                let segment = state.segments.iter()
+                    .find(|s| absolute >= s.start && absolute < s.start + s.length)
+                    .ok_or(TimeshiftError::OutsideWindow)?;
+                let within = absolute - segment.start;
+                let take = ((segment.length - within) as usize).min(available - copied);
+                ranges.push((
+                    segment.slot,
+                    within,
+                    take,
+                    state.slot_locks[segment.slot].clone(),
+                ));
+                copied += take;
+            }
+            (state.directory.clone(), ranges, available)
+        };
+
         let mut copied = 0usize;
-        while copied < available {
-            let absolute = offset + copied as u64;
-            let segment = state.segments.iter()
-                .find(|s| absolute >= s.start && absolute < s.start + s.length)
-                .ok_or(TimeshiftError::OutsideWindow)?;
-            let within = absolute - segment.start;
-            let take = ((segment.length - within) as usize).min(available - copied);
-            let mut file = File::open(segment_path(&state.directory, segment.slot))?;
+        for (slot, within, take, slot_lock) in ranges {
+            let _slot_guard = slot_lock.read().map_err(|_| TimeshiftError::Poisoned)?;
+            let mut file = File::open(segment_path(&directory, slot))?;
             file.seek(SeekFrom::Start(within))?;
             file.read_exact(&mut output[copied..copied + take])?;
             copied += take;
         }
-        Ok(copied)
+        Ok(available)
     }
 
     pub fn clear(&self) -> Result<(), TimeshiftError> {
