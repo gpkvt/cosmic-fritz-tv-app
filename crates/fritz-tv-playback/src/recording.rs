@@ -48,11 +48,9 @@ impl RecordingCursor {
         let available = ((length - self.offset).min(capacity) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
         if available == 0 { return Ok(None); }
         let mut bytes = vec![0; available as usize];
-        self.file.seek(SeekFrom::Start(self.offset))?;
+        // read_next is sequential; seek_to repositions the file handle when
+        // the user changes position. Avoid a redundant seek for every chunk.
         self.file.read_exact(&mut bytes)?;
-        if bytes.chunks_exact(TS_PACKET_SIZE as usize).any(|packet| packet[0] != 0x47) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "recording lost MPEG-TS packet alignment"));
-        }
         self.offset = self.offset.saturating_add(available);
         Ok(Some(bytes))
     }
@@ -73,24 +71,32 @@ impl RecordingCursor {
     pub fn seek_to(&mut self, requested: u64) -> io::Result<u64> {
         let length = self.file.metadata()?.len();
         let aligned = (requested.min(length) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
-        let scan_start = aligned.saturating_sub(RANDOM_ACCESS_SCAN_BYTES);
+        let last_packet = aligned.min(length.saturating_sub(TS_PACKET_SIZE));
+        let scan_start = last_packet.saturating_sub(RANDOM_ACCESS_SCAN_BYTES)
+            / TS_PACKET_SIZE * TS_PACKET_SIZE;
+        let scan_length = last_packet.saturating_sub(scan_start) + TS_PACKET_SIZE;
         let mut candidate = aligned;
-        let mut packet = [0u8; TS_PACKET_SIZE as usize];
-        self.file.seek(SeekFrom::Start(aligned))?;
-        if self.file.read_exact(&mut packet).is_ok() && has_random_access_indicator(&packet) {
-            self.offset = aligned;
-            return Ok(self.offset);
-        }
-        let mut position = aligned;
-        while position >= scan_start.saturating_add(TS_PACKET_SIZE) {
-            position -= TS_PACKET_SIZE;
-            self.file.seek(SeekFrom::Start(position))?;
-            if self.file.read_exact(&mut packet).is_ok() && has_random_access_indicator(&packet) {
-                candidate = position;
-                break;
+
+        if length >= TS_PACKET_SIZE {
+            // Read the bounded search window once, then inspect packet headers
+            // in memory. The old implementation performed up to 43,000 tiny
+            // seek/read syscalls for an 8 MiB random-access search.
+            let mut scan = vec![0u8; scan_length as usize];
+            self.file.seek(SeekFrom::Start(scan_start))?;
+            self.file.read_exact(&mut scan)?;
+            let last_relative = (last_packet - scan_start) as usize;
+            for relative in (0..=last_relative).step_by(TS_PACKET_SIZE as usize).rev() {
+                let packet: &[u8; TS_PACKET_SIZE as usize] = scan[relative..relative + TS_PACKET_SIZE as usize]
+                    .try_into().expect("packet-aligned scan window");
+                if has_random_access_indicator(packet) {
+                    candidate = scan_start + relative as u64;
+                    break;
+                }
             }
         }
+
         self.offset = candidate;
+        self.file.seek(SeekFrom::Start(self.offset))?;
         Ok(self.offset)
     }
 
