@@ -110,7 +110,7 @@ impl Store {
                  starts_at INTEGER NOT NULL,
                  ends_at INTEGER NOT NULL,
                  pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600)),
-                 post_roll_seconds INTEGER NOT NULL DEFAULT 0,
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 600,
                  status TEXT NOT NULL DEFAULT 'pending',
                  recording_path TEXT,
                  error TEXT,
@@ -140,6 +140,13 @@ impl Store {
         if has_notified == 0 {
             self.connection.execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
+        // Older one-off schedules were saved without post-roll. Apply the
+        // standard ten-minute tail to pending jobs without changing captures
+        // that have already started or completed.
+        self.connection.execute(
+            "UPDATE scheduled_recordings SET post_roll_seconds=600
+             WHERE post_roll_seconds=0 AND status='pending'", []
+        )?;
         Ok(())
     }
 
