@@ -447,7 +447,7 @@ impl Player {
         // scheduling allowance here; do not add another large live delay.
         demux.set_property("latency", 100i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
-        // Bound encoded backlog to two seconds. Do not make this queue leaky:
+        // Bound encoded backlog below one second. Do not make this queue leaky:
         // dropping compressed reference frames can break decoding until an IDR.
         video_queue.set_property("max-size-time", 750_000_000u64);
         video_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
@@ -469,8 +469,7 @@ impl Player {
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
-        // A single newest-frame boundary is enough after decoding. Keeping
-        // another queue here only adds latency and another scheduling thread.
+        // Let GStreamer honour the interlace flags carried by the stream.
         // Let GStreamer honour the interlace flags carried by the stream.
         // Forcing a deinterlacer on incorrectly flagged/progressive frames can
         // itself create combing, flicker and unstable output.
