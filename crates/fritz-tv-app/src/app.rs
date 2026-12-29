@@ -120,6 +120,7 @@ pub enum Message {
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
+    SetTimeshiftInMemory(bool),
     ApplyTimeshiftSettings,
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
@@ -171,6 +172,7 @@ pub struct TvApp {
     timeshift_directory: String,
     timeshift_capacity_gib: String,
     timeshift_enabled: bool,
+    timeshift_in_memory: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -309,8 +311,9 @@ impl cosmic::Application for TvApp {
         let timeshift_directory = load_timeshift_directory();
         let timeshift_capacity_gib = load_timeshift_capacity_gib();
         let timeshift_enabled = load_timeshift_enabled();
+        let timeshift_in_memory = load_timeshift_in_memory();
         let timeshift_store = if timeshift_enabled {
-            open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok()
+            open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib, timeshift_in_memory).ok()
         } else { None };
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
@@ -342,6 +345,7 @@ impl cosmic::Application for TvApp {
             timeshift_directory,
             timeshift_capacity_gib,
             timeshift_enabled,
+            timeshift_in_memory,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -1448,13 +1452,18 @@ impl cosmic::Application for TvApp {
             Message::SetTimeshiftEnabled(enabled) => {
                 self.timeshift_enabled = enabled;
             }
+            Message::SetTimeshiftInMemory(enabled) => {
+                self.timeshift_in_memory = enabled;
+            }
             Message::ApplyTimeshiftSettings => {
                 let capacity = self.timeshift_capacity_gib.parse::<u32>();
+                let maximum_gib = if self.timeshift_in_memory { 8 } else { 16 };
                 match capacity {
-                    Ok(gib) if (1..=16).contains(&gib) => {
-                        let saved = save_timeshift_directory(&self.timeshift_directory)
+                    Ok(gib) if (1..=maximum_gib).contains(&gib) => {
+                        let saved = (if self.timeshift_in_memory { Ok(()) } else { save_timeshift_directory(&self.timeshift_directory) })
                             .and_then(|_| save_timeshift_capacity_gib(gib))
-                            .and_then(|_| save_timeshift_enabled(self.timeshift_enabled));
+                            .and_then(|_| save_timeshift_enabled(self.timeshift_enabled))
+                            .and_then(|_| save_timeshift_in_memory(self.timeshift_in_memory));
                         match saved {
                             Err(error) => self.status = format!("Could not save timeshift storage settings: {error}"),
                             Ok(()) if self.playback_active => {
@@ -1466,8 +1475,13 @@ impl cosmic::Application for TvApp {
                                         &mut self.timeshift_store,
                                         &self.timeshift_directory,
                                         &self.timeshift_capacity_gib,
+                                        self.timeshift_in_memory,
                                     ) {
-                                        Ok(()) => self.status = format!("Disk timeshift enabled at {} with a {} GiB circular limit. It starts on the next channel tune.", self.timeshift_directory, gib),
+                                        Ok(()) => self.status = if self.timeshift_in_memory {
+                                            format!("RAM-backed timeshift enabled (up to {gib} GiB in /dev/shm). It starts on the next channel tune.")
+                                        } else {
+                                            format!("Disk timeshift enabled at {} with a {} GiB circular limit. It starts on the next channel tune.", self.timeshift_directory, gib)
+                                        },
                                         Err(error) => self.status = format!("Could not apply timeshift storage settings: {error}"),
                                     }
                                 } else {
@@ -1477,7 +1491,7 @@ impl cosmic::Application for TvApp {
                             }
                         }
                     }
-                    _ => self.status = "Timeshift capacity must be a whole number from 1 to 16 GiB.".into(),
+                    _ => self.status = format!("Timeshift capacity must be a whole number from 1 to {maximum_gib} GiB for the selected storage mode."),
                 }
             }
             Message::SetStatusBarVisible(visible) => {
@@ -1977,6 +1991,7 @@ impl cosmic::Application for TvApp {
                                         &mut self.timeshift_store,
                                         &self.timeshift_directory,
                                         &self.timeshift_capacity_gib,
+                                        self.timeshift_in_memory,
                                     ) {
                                         self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
                                         self.timeshift_store = None;
@@ -3770,7 +3785,11 @@ impl TvApp {
         let playback = widget::column::with_capacity(2)
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
-                .push(widget::text::body("Enable disk-backed timeshift (continuously writes the live stream to disk)"))
+                .push(widget::text::body("Enable timeshift (continuously retains live TV for rewind/pause)"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.timeshift_in_memory).on_toggle(Message::SetTimeshiftInMemory))
+                .push(widget::text::body("Use RAM-backed storage (tmpfs; up to 8 GiB, no continuous SSD writes)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("1500", &self.network_buffer_ms)
@@ -3784,16 +3803,25 @@ impl TvApp {
             .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 1500 ms on wired Ethernet or 2000 ms on Wi-Fi to absorb packet bursts and scheduling jitter. Higher values improve tolerance but increase live delay; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
-                .push(widget::text_input("/path/to/timeshift", &self.timeshift_directory)
-                    .on_input(Message::TimeshiftDirectoryChanged)
-                    .width(Length::Fill))
-                .push(widget::text_input("2", &self.timeshift_capacity_gib)
+                .push(if self.timeshift_in_memory {
+                    widget::text::body("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
+                } else {
+                    widget::text_input("/path/to/timeshift", &self.timeshift_directory)
+                        .on_input(Message::TimeshiftDirectoryChanged)
+                        .width(Length::Fill)
+                        .into()
+                })
+                .push(widget::text_input(if self.timeshift_in_memory { "1–8 GiB" } else { "1–16 GiB" }, &self.timeshift_capacity_gib)
                     .on_input(Message::TimeshiftCapacityChanged)
                     .width(Length::Fixed(80.0)))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::button::text("Apply timeshift storage settings")
                 .on_press(Message::ApplyTimeshiftSettings))
-            .push(widget::text::caption("When enabled, SAT>IP live transport is continuously written to a bounded circular disk cache so you can rewind and pause live TV. Disable this to avoid continuous buffer writes; playback then goes directly from the network to the player and rewind/start-of-buffer controls are unavailable. Changes apply on the next channel tune."))
+            .push(widget::text::caption(if self.timeshift_in_memory {
+                "RAM mode stores the circular rewind buffer in Linux /dev/shm (tmpfs), allocating memory as data arrives rather than reserving the full amount. The configured limit is capped at 8 GiB and is also constrained by your system's /dev/shm size and available memory. Buffer contents are temporary and disappear when the system restarts; permanent recordings remain on disk. Changes apply on the next channel tune."
+            } else {
+                "Disk mode writes the live transport stream to a bounded circular cache so you can rewind and pause live TV. Disable timeshift to avoid continuous buffer writes; playback then goes directly from the network to the player and rewind/start-of-buffer controls are unavailable. Changes apply on the next channel tune."
+            }))
             .spacing(8);
 
         let recordings = widget::column::with_capacity(8)
@@ -5272,6 +5300,20 @@ fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn load_timeshift_in_memory() -> bool {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-in-memory")).ok())
+        .map(|value| value.trim() == "true" || value.trim() == "1")
+        .unwrap_or(false)
+}
+
+fn save_timeshift_in_memory(enabled: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-in-memory"), if enabled { "true" } else { "false" })
+        .map_err(|error| error.to_string())
+}
+
 fn load_timeshift_capacity_gib() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-capacity-gib")).ok())
@@ -5291,48 +5333,48 @@ fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity_gib: &str) -> Result<(), String> {
-    let path = Path::new(directory.trim());
-    if !path.is_absolute() {
-        return Err("Timeshift directory must be an absolute path.".into());
-    }
+fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity_gib: &str, in_memory: bool) -> Result<(), String> {
     let gib = capacity_gib.trim().parse::<u32>()
-        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
-    if !(1..=16).contains(&gib) {
-        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+        .map_err(|_| "Timeshift capacity must be a whole number of GiB.".to_owned())?;
+    let maximum_gib = if in_memory { 8 } else { 16 };
+    if !(1..=maximum_gib).contains(&gib) {
+        return Err(format!("Timeshift capacity must be between 1 and {maximum_gib} GiB."));
     }
-    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
-    store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64)
-        .map_err(|error| error.to_string())
+    let path = if in_memory {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return Err("RAM-backed timeshift requires Linux /dev/shm (tmpfs), which is unavailable.".into());
+        }
+        Path::new("/dev/shm/cosmic-fritz-tv-timeshift")
+    } else { Path::new(directory.trim()) };
+    if !path.is_absolute() { return Err("Timeshift directory must be an absolute path.".into()); }
+    const SEGMENT_BYTES: u64 = 188 * 89_240;
+    store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64).map_err(|error| error.to_string())
 }
 
 fn configure_timeshift_store(
-    store: &mut Option<TimeshiftStore>,
-    directory: &str,
-    capacity_gib: &str,
+    store: &mut Option<TimeshiftStore>, directory: &str, capacity_gib: &str, in_memory: bool,
 ) -> Result<(), String> {
     if let Some(existing) = store.as_ref() {
-        reconfigure_timeshift_store(existing, directory, capacity_gib)
+        reconfigure_timeshift_store(existing, directory, capacity_gib, in_memory)
     } else {
-        *store = Some(open_timeshift_store(directory, capacity_gib)?);
+        *store = Some(open_timeshift_store(directory, capacity_gib, in_memory)?);
         Ok(())
     }
 }
 
-fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<TimeshiftStore, String> {
-    let path = Path::new(directory.trim());
-    if !path.is_absolute() {
-        return Err("Timeshift directory must be an absolute path.".into());
-    }
-    let gib = capacity_gib.trim().parse::<u32>()
-        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
-    if !(1..=16).contains(&gib) {
-        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
-    }
-    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
-    let segment_count = (gib as usize) * 64;
-    TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
-        .map_err(|error| error.to_string())
+fn open_timeshift_store(directory: &str, capacity_gib: &str, in_memory: bool) -> Result<TimeshiftStore, String> {
+    let gib = capacity_gib.trim().parse::<u32>().map_err(|_| "Timeshift capacity must be a whole number of GiB.".to_owned())?;
+    let maximum_gib = if in_memory { 8 } else { 16 };
+    if !(1..=maximum_gib).contains(&gib) { return Err(format!("Timeshift capacity must be between 1 and {maximum_gib} GiB.")); }
+    let path = if in_memory {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() { return Err("RAM-backed timeshift requires Linux /dev/shm (tmpfs), which is unavailable.".into()); }
+        Path::new("/dev/shm/cosmic-fritz-tv-timeshift")
+    } else { Path::new(directory.trim()) };
+    if !path.is_absolute() { return Err("Timeshift directory must be an absolute path.".into()); }
+    const SEGMENT_BYTES: u64 = 188 * 89_240;
+    TimeshiftStore::open(path, SEGMENT_BYTES, gib as usize * 64).map_err(|error| error.to_string())
 }
 
 fn load_network_buffer_ms() -> String {
