@@ -3233,12 +3233,16 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
         // Keep explicit playlist artwork first. FRITZ!Box-generated AVM URLs are
         // only a fallback because the AVM archive has many coverage gaps.
         if !avm_generated {
+            // Explicit M3U artwork is authoritative; only consult the shared
+            // catalogue when the playlist does not provide a usable image.
             if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
-        }
-        if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-            if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-        }
-        if avm_generated {
+            if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+                if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+            }
+        } else {
+            // Resolve FRITZ!Box service names against AVM's DVB logo catalogue
+            // before third-party name aliases, which can collide across
+            // countries (for example "One" and "10 Bold").
             if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
         }
         let quality = if channel.kind == fritz_tv_core::ChannelKind::Radio {
@@ -3247,7 +3251,13 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
             channel.attributes.get("cosmic-fritz-tv-quality").map(String::as_str).unwrap_or("sd")
         };
         let derived = crate::fritzbox::avm_logo_url(&channel.name, quality);
-        cached_logo(derived.as_ref()).await
+        if let Some(path) = cached_logo(derived.as_ref()).await { return Some(path); }
+        if avm_generated {
+            if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
+                if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
+            }
+        }
+        None
     })).await;
     let raw: Vec<ChannelData> = channels.into_iter().zip(logos).map(|(channel, logo)| {
         let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
