@@ -3656,8 +3656,19 @@ impl TvApp {
             .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
         if self.recording_playback_active {
             let filename = self.recording_playback_filename.as_deref().unwrap_or("Recording");
+            let behind = self.recording_playback_cursor.lock().ok()
+                .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.behind_live_seconds().ok()))
+                .unwrap_or(0);
+            let delay = if behind == 0 {
+                "At the latest recorded data".to_owned()
+            } else {
+                format!("Behind live · {:02}:{:02}", behind / 60, behind % 60)
+            };
             let controls = widget::row::with_capacity(6)
-                .push(widget::text::body(filename).width(Length::Fill))
+                .push(widget::column::with_capacity(2)
+                    .push(widget::text::body(filename))
+                    .push(widget::text::caption(delay))
+                    .width(Length::Fill).spacing(2))
                 .push(widget::button::text(if self.playback_paused { "▶ Resume" } else { "Ⅱ Pause" })
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text("−30 s").on_press(Message::SeekRecording(-30)))
