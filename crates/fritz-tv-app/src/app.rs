@@ -1980,7 +1980,7 @@ impl TvApp {
                     else { format!("{} days {} hr ago", days, hours) }
                 };
                 heading = heading.push(widget::text::caption(format!(
-                    "{} · started {} · {}",
+                    "{} · started {} ({})",
                     programme.title, clock(programme.start), ago
                 )));
             }
