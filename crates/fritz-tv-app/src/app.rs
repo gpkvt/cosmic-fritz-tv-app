@@ -4578,17 +4578,21 @@ struct VideoPrimitive {
     top_aligned: bool,
 }
 
+struct VideoGpuFrame {
+    rgba_texture: wgpu::Texture,
+    y_texture: wgpu::Texture,
+    uv_texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+    uniform_buffer: wgpu::Buffer,
+    texture_size: (u32, u32),
+    last_uploaded_frame: Option<(u64, usize, VideoPixelFormat)>,
+}
+
 struct VideoPipeline {
     render_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
-    uniform_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    rgba_texture: Option<wgpu::Texture>,
-    y_texture: Option<wgpu::Texture>,
-    uv_texture: Option<wgpu::Texture>,
-    bind_group: Option<wgpu::BindGroup>,
-    texture_size: Option<(u32, u32)>,
-    last_uploaded_frame: Option<(u64, usize, VideoPixelFormat)>,
+    frames: HashMap<u64, VideoGpuFrame>,
 }
 
 impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
@@ -4714,12 +4718,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 },
             ],
         });
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("COSMIC FRITZ TV video uniforms"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("COSMIC FRITZ TV video sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -4760,9 +4758,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
         Self {
-            render_pipeline, bind_group_layout, uniform_buffer, sampler,
-            rgba_texture: None, y_texture: None, uv_texture: None,
-            bind_group: None, texture_size: None, last_uploaded_frame: None,
+            render_pipeline,
+            bind_group_layout,
+            sampler,
+            frames: HashMap::new(),
         }
     }
 }
@@ -4780,7 +4779,10 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
     ) {
         let width = self.frame.width;
         let height = self.frame.height;
-        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 { return; }
+        if width == 0 || height == 0 { return; }
+        if self.frame.pixel_format == VideoPixelFormat::Nv12 && (width % 2 != 0 || height % 2 != 0) {
+            return;
+        }
         let y_bytes = width as usize * height as usize;
         let expected_len = match self.frame.pixel_format {
             VideoPixelFormat::Rgba => y_bytes * 4,
@@ -4788,7 +4790,17 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         };
         if self.frame.pixels.len() != expected_len { return; }
 
-        if pipeline.texture_size != Some((width, height)) {
+        let stream_id = self.frame.stream_id;
+        let needs_resources = pipeline.frames.get(&stream_id)
+            .is_none_or(|frame| frame.texture_size != (width, height));
+        if needs_resources {
+            // Main TV and PiP have independent GPU surfaces. Keep the cache
+            // bounded so stopped streams cannot accumulate texture memory.
+            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 4 {
+                if let Some(oldest_key) = pipeline.frames.keys().copied().find(|key| *key != stream_id) {
+                    pipeline.frames.remove(&oldest_key);
+                }
+            }
             let rgba_texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("COSMIC FRITZ TV RGBA frame"),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -4813,60 +4825,61 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
+            let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("COSMIC FRITZ TV per-stream video uniforms"),
+                size: 32,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             let rgba_view = rgba_texture.create_view(&wgpu::TextureViewDescriptor::default());
             let y_view = y_texture.create_view(&wgpu::TextureViewDescriptor::default());
             let uv_view = uv_texture.create_view(&wgpu::TextureViewDescriptor::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("COSMIC FRITZ TV video bind group"),
+                label: Some("COSMIC FRITZ TV per-stream video bind group"),
                 layout: &pipeline.bind_group_layout,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rgba_view) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&y_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&uv_view) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&pipeline.sampler) },
-                    wgpu::BindGroupEntry { binding: 4, resource: pipeline.uniform_buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: uniform_buffer.as_entire_binding() },
                 ],
             });
-            pipeline.rgba_texture = Some(rgba_texture);
-            pipeline.y_texture = Some(y_texture);
-            pipeline.uv_texture = Some(uv_texture);
-            pipeline.bind_group = Some(bind_group);
-            pipeline.texture_size = Some((width, height));
-            pipeline.last_uploaded_frame = None;
+            pipeline.frames.insert(stream_id, VideoGpuFrame {
+                rgba_texture, y_texture, uv_texture, bind_group, uniform_buffer,
+                texture_size: (width, height), last_uploaded_frame: None,
+            });
         }
 
+        let Some(resources) = pipeline.frames.get_mut(&stream_id) else { return; };
         let frame_identity = (self.frame.sequence, Arc::as_ptr(&self.frame.pixels) as usize, self.frame.pixel_format);
-        if pipeline.last_uploaded_frame != Some(frame_identity) {
+        if resources.last_uploaded_frame != Some(frame_identity) {
             match self.frame.pixel_format {
                 VideoPixelFormat::Rgba => {
-                    if let Some(texture) = &pipeline.rgba_texture {
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            self.frame.pixels.as_slice(),
-                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
-                            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                        );
-                    }
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &resources.rgba_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        self.frame.pixels.as_slice(),
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+                        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    );
                 }
                 VideoPixelFormat::Nv12 => {
                     let (y_plane, uv_plane) = self.frame.pixels.split_at(y_bytes);
-                    if let (Some(y_texture), Some(uv_texture)) = (&pipeline.y_texture, &pipeline.uv_texture) {
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo { texture: y_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            y_plane,
-                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width), rows_per_image: Some(height) },
-                            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                        );
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo { texture: uv_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            uv_plane,
-                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width), rows_per_image: Some(height / 2) },
-                            wgpu::Extent3d { width: width / 2, height: height / 2, depth_or_array_layers: 1 },
-                        );
-                    }
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &resources.y_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        y_plane,
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width), rows_per_image: Some(height) },
+                        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    );
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo { texture: &resources.uv_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        uv_plane,
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width), rows_per_image: Some(height / 2) },
+                        wgpu::Extent3d { width: width / 2, height: height / 2, depth_or_array_layers: 1 },
+                    );
                 }
             }
-            pipeline.last_uploaded_frame = Some(frame_identity);
+            resources.last_uploaded_frame = Some(frame_identity);
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
@@ -4886,7 +4899,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         for (index, value) in values.into_iter().enumerate() {
             uniform[index * 4..index * 4 + 4].copy_from_slice(&value.to_ne_bytes());
         }
-        queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
+        queue.write_buffer(&resources.uniform_buffer, 0, &uniform);
     }
 
     fn draw(
@@ -4894,9 +4907,9 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         pipeline: &Self::Pipeline,
         render_pass: &mut wgpu::RenderPass<'_>,
     ) -> bool {
-        let Some(bind_group) = pipeline.bind_group.as_ref() else { return false; };
+        let Some(resources) = pipeline.frames.get(&self.frame.stream_id) else { return false; };
         render_pass.set_pipeline(&pipeline.render_pipeline);
-        render_pass.set_bind_group(0, bind_group, &[]);
+        render_pass.set_bind_group(0, &resources.bind_group, &[]);
         render_pass.draw(0..3, 0..1);
         true
     }
