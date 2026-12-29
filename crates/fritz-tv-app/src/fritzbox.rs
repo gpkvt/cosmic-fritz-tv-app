@@ -244,34 +244,69 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
 /// Build the conventional AVM DVB-C logo filename from a station name.
 /// Examples from AVM logo collections use names such as das_erste_hd.png
 /// and wdr_koeln_hd.png.
-fn avm_logo_filename(name: &str) -> Option<String> {
-    let normalized = name.to_ascii_lowercase()
-        .replace('&', "and")
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else if ch.is_whitespace() || ch == '-' || ch == '.' || ch == '/' || ch == '(' || ch == ')' { '_' } else { '\0' })
-        .filter(|ch| *ch != '\0')
-        .collect::<String>();
-    let mut filename = String::new();
-    let mut previous_underscore = false;
-    for ch in normalized.chars() {
-        if ch == '_' {
-            if !previous_underscore && !filename.is_empty() { filename.push(ch); }
-            previous_underscore = true;
-        } else {
-            filename.push(ch);
-            previous_underscore = false;
+/// Resolve a FRITZ!Box channel label to AVM's known logo filename convention.
+pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
+    let lower = name.to_ascii_lowercase();
+    let is_hd = quality == "hd" || [" hd", " uhd", " fhd"].iter().any(|suffix| lower.ends_with(suffix));
+    let mut compact: String = lower.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect();
+    for suffix in ["uhd", "fhd", "1080p", "720p", "hd", "sd"] {
+        if compact.ends_with(suffix) {
+            compact.truncate(compact.len() - suffix.len());
+            break;
         }
     }
-    let filename = filename.trim_matches('_');
-    if filename.is_empty() { return None; }
-    // AVM's archive separates the ZDF sub-brand names even though FRITZ!Box
-    // channel labels commonly concatenate them ("ZDFneo", "ZDFinfo").
-    let filename = filename
-        .strip_prefix("zdfneo")
-        .map(|suffix| format!("zdf_neo{suffix}"))
-        .or_else(|| filename.strip_prefix("zdfinfo").map(|suffix| format!("zdf_info{suffix}")))
-        .unwrap_or_else(|| filename.to_owned());
-    Some(format!("{filename}.png"))
+    if compact.is_empty() { return None; }
+
+    // AVM's archive is a curated catalogue, not a mechanical transliteration
+    // of DVB service labels. These aliases cover its published names.
+    let aliases = [
+        ("one", "ard_one"), ("ardone", "ard_one"),
+        ("123tv", "einszweidrei_tv"), ("123tvhd", "einszweidrei_tv"),
+        ("bbcworldnews", "bbc_world"), ("bbcworld", "bbc_world"),
+        ("aljazeeraenglish", "aljazeera"), ("aljazeera", "aljazeera"),
+        ("deutschewelle", "deutsche_welle"), ("dw", "deutsche_welle"),
+        ("tv5monde", "tv5_monde"), ("euronews", "euronews"),
+        ("qvcbeautyandstyle", "qvc"), ("qvc", "qvc"),
+        ("qvcplus", "qvc_plus"), ("hse24extra", "hse24_extra"),
+        ("hse24", "hse24"), ("channel21", "channel21"),
+        ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
+        ("sonnenklartv", "sonnenklar"), ("welt", "n24"),
+        ("ntv", "ntv"), ("cnn", "cnn"), ("bloomberg", "bloomberg"),
+        ("ardalpha", "ard_alpha"), ("kabel1doku", "kabel1_doku"),
+        ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
+    ];
+    let canonical = aliases.iter().find(|(alias, _)| compact == *alias)
+        .map(|(_, filename)| *filename)
+        .or_else(|| {
+            ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
+                .into_iter().find(|brand| compact.starts_with(brand))
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            // Keep the original label's words separated for AVM's public archive.
+            let mut value = String::new();
+            let mut previous_separator = false;
+            for ch in lower.chars() {
+                if ch.is_ascii_alphanumeric() {
+                    value.push(ch);
+                    previous_separator = false;
+                } else if !previous_separator && !value.is_empty() {
+                    value.push('_');
+                    previous_separator = true;
+                }
+            }
+            value.trim_matches('_').to_owned()
+        });
+    if canonical.is_empty() { return None; }
+    let filename = if is_hd { format!("{canonical}_hd.png") } else { format!("{canonical}.png") };
+    let path = if quality == "radio" { format!("radio/{filename}") }
+        else if is_hd { format!("hd/{filename}") } else { filename };
+    Url::parse(&format!("https://download.avm.de/tv/logos/{path}")).ok()
+}
+
+fn avm_logo_filename(name: &str) -> Option<String> {
+    avm_logo_url(name, if name.to_ascii_lowercase().ends_with(" hd") { "hd" } else { "sd" })
+        .and_then(|url| url.path_segments()?.last().map(str::to_owned))
 }
 
 async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
