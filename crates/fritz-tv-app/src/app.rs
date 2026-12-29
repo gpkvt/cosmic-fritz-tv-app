@@ -683,10 +683,10 @@ impl cosmic::Application for TvApp {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
                 .map(|_| Message::ChannelLogoProgressTick));
         }
-        if self.playback_active {
-            // Only refresh video at its decoded frame cadence while the TV page
-            // is visible. Other pages need only a low-rate watchdog/metadata tick.
-            let frame_interval = if self.page != Page::Tv {
+        if self.playback_active || self.recording_active {
+            // Recording completion must be observed even after live playback is stopped.
+            // Video remains on its decoded frame cadence only while it is actually playing.
+            let frame_interval = if !self.playback_active || self.page != Page::Tv {
                 Duration::from_secs(1)
             } else { self.player.as_ref()
                 .and_then(Player::latest_frame)
