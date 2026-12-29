@@ -920,11 +920,17 @@ impl cosmic::Application for TvApp {
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
             {
-                if let Some(frame) = &self.video_frame {
-                    right = right.push(widget::container(video_shader_view(frame, false))
+                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                    video_shader_view(frame, false)
+                } else {
+                    widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
-                        .height(Length::Fixed(260.0)));
-                }
+                        .height(Length::Fill)
+                        .into()
+                };
+                right = right.push(widget::container(live_video)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(260.0)));
             }
 
             let right = right
