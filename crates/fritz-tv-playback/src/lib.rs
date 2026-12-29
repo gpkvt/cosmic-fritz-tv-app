@@ -531,11 +531,10 @@ impl Player {
         // RTP is timestamped in running-time; raw MPEG-TS is a byte stream
         // whose PCR/PTS values are recovered by tsdemux.
         appsrc.set_property("format", if rtp_source { gst::Format::Time } else { gst::Format::Bytes });
-        // Timestamp each incoming RTP datagram with its arrival running-time.
-        // rtpjitterbuffer uses these PTS values to measure network jitter and
-        // the RTP header's 90 kHz timestamps to reconstruct media presentation
-        // timing. Leaving PTS unset makes the jitter calculation unreliable.
-        appsrc.set_property("do-timestamp", true);
+        // Timestamp live RTP datagrams on arrival so rtpjitterbuffer can
+        // measure network jitter. File-backed MPEG-TS carries its own PCR/PTS;
+        // adding read-speed timestamps would create a second media clock.
+        appsrc.set_property("do-timestamp", rtp_source);
         // This application pushes buffers directly and does not use appsrc's
         // need-data/enough-data/seek-data signals. Disable their per-buffer
         // emission overhead on the high-rate SAT>IP receive path.
