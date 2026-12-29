@@ -2088,7 +2088,7 @@ impl TvApp {
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
-        widget::column::with_capacity(20)
+        widget::scrollable(widget::column::with_capacity(20)
             .push(widget::text::title1("Settings"))
             .push(widget::text::title3("Interface"))
             .push(widget::row::with_capacity(2)
@@ -2167,7 +2167,7 @@ impl TvApp {
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
             .push(widget::text::title3("Channel artwork"))
             .push(widget::text::body("Channel logos are read from tvg-logo / logo metadata in imported M3U playlists, downloaded and cached locally, then reused in the channel list, guide and on-screen programme information. FRITZ!Box does not document a separate public logo API. Logos are imported only when the channel list supplies tvg-logo / logo URLs."))
-            .spacing(16)
+            .spacing(16))
             .height(Length::Fill)
             .into()
     }
