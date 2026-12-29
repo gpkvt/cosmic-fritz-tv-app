@@ -195,14 +195,17 @@ impl SatIpRtcpStatus {
 
 
 /// Bind a non-blocking UDP socket with an explicitly sized receive queue.
-fn bind_udp_socket(port: u16, receive_buffer_bytes: usize) -> Result<UdpSocket, SatIpError> {
+fn bind_udp_socket(port: u16, receive_buffer_bytes: usize) -> Result<(UdpSocket, usize), SatIpError> {
     use socket2::{Domain, Protocol, Socket, SockAddr, Type};
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_recv_buffer_size(receive_buffer_bytes)?;
+    // Linux may cap SO_RCVBUF below the requested value. Record the value the
+    // kernel actually allocated so packet-loss diagnosis is based on reality.
+    let actual_receive_buffer_bytes = socket.recv_buffer_size()?;
     socket.bind(&SockAddr::from(SocketAddr::from(([0, 0, 0, 0], port))))?;
     socket.set_nonblocking(true)?;
     let socket: std::net::UdpSocket = socket.into();
-    Ok(UdpSocket::from_std(socket)?)
+    Ok((UdpSocket::from_std(socket)?, actual_receive_buffer_bytes))
 }
 
 pub struct RtspSession {
@@ -213,6 +216,8 @@ pub struct RtspSession {
     stream_id: u32,
     pub rtp: UdpSocket,
     pub rtcp: UdpSocket,
+    /// Actual kernel-allocated RTP receive queue size (SO_RCVBUF).
+    pub rtp_receive_buffer_bytes: usize,
     /// Transport parameters negotiated by the SAT>IP server in the SETUP response.
     pub negotiated_transport: Option<String>,
     /// Exact RTSP SETUP exchange for diagnostics.
@@ -230,8 +235,8 @@ impl RtspSession {
         // operating-system default receive queue can be only a few hundred
         // kilobytes, which is not enough to absorb brief scheduling/decoder
         // stalls on a busy desktop. Give RTP a larger bounded kernel queue.
-        let rtp = bind_udp_socket(target.rtp_port, 8 * 1024 * 1024)?;
-        let rtcp = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
+        let (rtp, rtp_receive_buffer_bytes) = bind_udp_socket(target.rtp_port, 8 * 1024 * 1024)?;
+        let (rtcp, _) = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
         let mut control = timeout(target.timeout, TcpStream::connect(target.server))
             .await.map_err(|_| SatIpError::Timeout)??;
 
@@ -254,6 +259,7 @@ impl RtspSession {
 
         let mut session = Self {
             control: Arc::new(tokio::sync::Mutex::new(control)), target, cseq: AtomicU32::new(1), session_id, stream_id, rtp, rtcp,
+            rtp_receive_buffer_bytes,
             negotiated_transport,
             setup_request: setup,
             setup_response: response,
