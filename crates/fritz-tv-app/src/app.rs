@@ -2171,9 +2171,9 @@ impl cosmic::Application for TvApp {
                 // A recovered RF lock does not necessarily revive a decoder after
                 // packet loss. Restart the SAT>IP session once signal is healthy
                 // again and decoded frames have been absent for several seconds.
-                let recovery_channel = self.selected_channel.filter(|index| {
-                    if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return false; }
-                    let Some(channel) = self.tv_channels.get(*index) else { return false; };
+                let recovery_channel = self.selected_channel.and_then(|index| {
+                    if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
+                    let Some(channel) = self.tv_channels.get(index) else { return None; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return false; }
                     // If decoded video and transport packets both stop, reconnect
                     // without requiring a good RTCP quality reading: the status
@@ -2209,9 +2209,9 @@ impl cosmic::Application for TvApp {
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
                     // Recover both transport loss and decoder stalls. RTP activity
                     // proves packets arrive, not that a picture is being decoded.
-                    stale && cooled_down
+                    if stale && cooled_down { Some((index, rtp_stalled)) } else { None }
                 });
-                if let Some(index) = recovery_channel {
+                if let Some((index, rtp_stalled)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
