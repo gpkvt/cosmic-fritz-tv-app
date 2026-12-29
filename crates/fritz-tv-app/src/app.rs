@@ -1065,11 +1065,11 @@ impl cosmic::Application for TvApp {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.network_buffer_ms = value.clone();
                     if let Ok(milliseconds) = value.parse::<u32>() {
-                        if (1_000..=15_000).contains(&milliseconds) {
+                        if (200..=15_000).contains(&milliseconds) {
                             if let Err(error) = save_network_buffer_ms(milliseconds) {
                                 self.status = format!("Could not save network buffer: {error}");
                             } else {
-                                self.status = format!("Network buffer set to {milliseconds} ms; it will apply on the next channel tune.");
+                                self.status = format!("RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
                     }
@@ -3055,9 +3055,9 @@ impl TvApp {
                 .push(widget::text_input("1000", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
                     .width(Length::Fixed(110.0)))
-                .push(widget::text::body("SAT>IP network buffer (milliseconds)"))
+                .push(widget::text::body("SAT>IP RTP jitter delay (milliseconds)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("10000 ms is the default deep SAT>IP jitter buffer. Use 10000–15000 ms if avoiding brief network/decoder stalls matters more than low channel-change delay. This deliberately adds live latency: playback waits for the RTP jitter buffer; it does not mean the raw input queue should be full. The raw RTP input queue has 64 MiB of burst headroom and normally stays near 0% because packets are handed to the jitter buffer immediately."))
+            .push(widget::text::caption("A 60-second compressed transport-stream prebuffer holds data during decoder stalls. Playback starts as soon as 200 ms is queued; it does not wait for the full minute. The queue refills continuously during normal playback and can grow toward 60 seconds when downstream decoding falls behind. RTP jitter delay defaults to 200 ms and can be raised independently."))
             .push(widget::text::title3("Recording storage"))
             .push(widget::text::title3("Recordings list housekeeping"))
             .push(widget::row::with_capacity(2)
@@ -3736,7 +3736,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "RTP delay {} ms · Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB ({input_buffers}/{input_capacity_buffers} packets) · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms", stats.jitter_latency_ms
+        "Prebuffer {}/60000 ms · RTP jitter {} ms · Input {input_percent}% {input_kb}/{input_capacity_kb} KiB · Video {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms} ms", stats.prebuffer_queue_ns / 1_000_000, stats.jitter_latency_ms
     )
 }
 
@@ -4599,14 +4599,14 @@ fn load_network_buffer_ms() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|milliseconds| (1_000..=15_000).contains(milliseconds))
-        .unwrap_or(10_000)
+        .filter(|milliseconds| (200..=15_000).contains(milliseconds))
+        .unwrap_or(200)
         .to_string()
 }
 
 fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
-    if !(1_000..=15_000).contains(&milliseconds) {
-        return Err("Network buffer must be between 1000 and 15000 milliseconds.".into());
+    if !(200..=15_000).contains(&milliseconds) {
+        return Err("RTP jitter delay must be between 200 and 15000 milliseconds.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
