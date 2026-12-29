@@ -45,7 +45,6 @@ pub enum Message {
     SelectPage(Page),
     SelectChannel(usize),
     ReconnectChannel(Page, usize),
-    ToggleFavorite(String),
     StartChannelDrag(Page, usize),
     DropChannel(Page, usize),
     HoverChannelDrop(Page, usize),
@@ -1021,13 +1020,6 @@ impl cosmic::Application for TvApp {
             }
             Message::SelectPage(page) => {
                 self.page = page;
-            }
-            Message::ToggleFavorite(url) => {
-                if !self.favorite_urls.insert(url.clone()) { self.favorite_urls.remove(&url); }
-                match save_favorite_urls(&self.favorite_urls) {
-                    Ok(()) => self.status = if self.favorite_urls.contains(&url) { "Channel added to favourites.".into() } else { "Channel removed from favourites.".into() },
-                    Err(error) => self.status = format!("Could not save favourites: {error}"),
-                }
             }
             Message::ToggleFavoritesOnly => {
                 self.favorites_only = !self.favorites_only;
