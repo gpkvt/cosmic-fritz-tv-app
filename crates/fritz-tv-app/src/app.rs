@@ -191,6 +191,7 @@ pub struct TvApp {
     programmes: Vec<Programme>,
     scheduled_recordings: Vec<ScheduledRecording>,
     recording_rules: Vec<RecordingRule>,
+    last_series_schedule_scan: Option<Instant>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
     guide_time_offset_hours: i64,
@@ -371,6 +372,7 @@ impl cosmic::Application for TvApp {
             programmes: Vec::new(),
             scheduled_recordings,
             recording_rules: load_recording_rules(),
+            last_series_schedule_scan: None,
             programme_index: HashMap::new(),
             guide_search: String::new(),
             guide_time_offset_hours: 0,
@@ -1830,13 +1832,80 @@ impl cosmic::Application for TvApp {
                 let now = chrono::Utc::now().timestamp();
                 if let Ok(dir) = app_data_dir() {
                     let database = dir.join("tv.sqlite3");
-                    if let Err(error) = crate::recording_scheduler::start_due(
-                        database.clone(), self.tuner_pools.clone(), now,
-                    ) {
-                        self.status = format!("Recording scheduler error: {error}");
-                    }
-                    if let Ok(store) = Store::open(database) {
+                    if let Ok(store) = Store::open(&database) {
+                        // Materialize series rules at a low cadence. The scheduler
+                        // itself still checks due jobs every second, while EPG
+                        // refreshes can add new future occurrences without
+                        // repeatedly rewriting the same rows.
+                        let scan_series = self.last_series_schedule_scan
+                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60));
+                        if scan_series {
+                            self.last_series_schedule_scan = Some(Instant::now());
+                            let rules = store.load_recording_rules().unwrap_or_default();
+                            let mut added = 0usize;
+                            let mut unsupported = 0usize;
+                            for programme in self.programmes.iter().filter(|programme| programme.end > now) {
+                                let matches_rule = rules.iter().any(|rule|
+                                    rule.title.eq_ignore_ascii_case(&programme.title)
+                                        && normalize_epg_channel_name(&rule.channel_id)
+                                            == normalize_epg_channel_name(&programme.channel_id)
+                                );
+                                if !matches_rule { continue; }
+                                let Some(channel) = self.tv_channels.iter().find(|channel|
+                                    programme_matches_channel(programme, channel)
+                                ) else { continue; };
+                                let raw_url = if self.prefer_hd {
+                                    channel.hd_url.as_deref().unwrap_or(&channel.url)
+                                } else {
+                                    channel.sd_url.as_deref().unwrap_or(&channel.url)
+                                }.to_owned();
+                                let supported = Url::parse(&raw_url).ok()
+                                    .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten())
+                                    .is_some();
+                                if !supported {
+                                    unsupported += 1;
+                                    continue;
+                                }
+                                let job = ScheduledRecording {
+                                    programme_id: programme.id.clone(),
+                                    channel_id: programme.channel_id.clone(),
+                                    title: programme.title.clone(),
+                                    raw_url,
+                                    starts_at: programme.start,
+                                    ends_at: programme.end,
+                                    pre_roll_seconds: 300,
+                                    post_roll_seconds: 600,
+                                    status: "pending".into(),
+                                    recording_path: None,
+                                    error: None,
+                                };
+                                match store.schedule_recording_if_absent(&job) {
+                                    Ok(true) => added += 1,
+                                    Ok(false) => {},
+                                    Err(error) => {
+                                        self.status = format!("Could not schedule series occurrence: {error}");
+                                        break;
+                                    }
+                                }
+                            }
+                            if added > 0 {
+                                self.status = format!("Series rules scheduled {added} new recording(s) with 5-minute pre-roll and 10-minute post-roll.");
+                                let _ = notify_rust::Notification::new()
+                                    .summary("Series recordings scheduled")
+                                    .body(&format!("{added} future programme occurrence(s) added to the recording schedule."))
+                                    .appname("COSMIC FRITZ! TV").show();
+                            } else if unsupported > 0 {
+                                self.status = format!("{unsupported} series occurrence(s) could not be scheduled because they are not SAT>IP DVB-C channels.");
+                            }
+                        }
+                        if let Err(error) = crate::recording_scheduler::start_due(
+                            database.clone(), self.tuner_pools.clone(), now,
+                        ) {
+                            self.status = format!("Recording scheduler error: {error}");
+                        }
                         self.scheduled_recordings = store.load_scheduled_recordings().unwrap_or_default();
+                    } else if let Err(error) = Store::open(database) {
+                        self.status = format!("Could not open recording schedule: {error}");
                     }
                 }
             }
@@ -3298,7 +3367,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules currently identify future matches; automatic scheduled capture is not active yet. When scheduled capture is enabled, these pre-roll and post-roll margins are the required recording window. Manual recordings still capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
