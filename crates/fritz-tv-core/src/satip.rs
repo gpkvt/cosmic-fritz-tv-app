@@ -1,7 +1,7 @@
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 use tokio::{
@@ -456,23 +456,34 @@ pub struct RtpReorderResult {
     pub discontinuity: bool,
 }
 
-/// Small bounded RTP sequence reorderer for disk capture.
+struct PendingRtpPayload {
+    payload: Vec<u8>,
+    arrived: Instant,
+}
+
+/// Bounded RTP sequence reorderer with an optional playout hold.
 ///
-/// GStreamer continues to own the live RTP jitterbuffer in the normal live
-/// pipeline. Timeshift capture uses this bounded reorder window so the stored
-/// MPEG-TS byte stream is not written in UDP arrival order.
+/// The hold delays emission by the configured network-buffer duration, giving
+/// packets time to arrive out of order before the payload is committed to disk.
 pub struct RtpReorderBuffer {
     expected: Option<u16>,
-    pending: std::collections::HashMap<u16, Vec<u8>>,
+    pending: std::collections::HashMap<u16, PendingRtpPayload>,
     max_pending: usize,
+    latency: Duration,
 }
 
 impl RtpReorderBuffer {
+    /// Construct a reorderer that emits contiguous packets immediately.
     pub fn new(max_pending: usize) -> Self {
+        Self::with_latency(max_pending, Duration::ZERO)
+    }
+
+    pub fn with_latency(max_pending: usize, latency: Duration) -> Self {
         Self {
             expected: None,
             pending: std::collections::HashMap::new(),
             max_pending: max_pending.max(1),
+            latency,
         }
     }
 
@@ -487,15 +498,16 @@ impl RtpReorderBuffer {
         }
         let expected = self.expected.unwrap();
         let distance = sequence.wrapping_sub(expected);
-        // A distance in the upper half of the sequence space is an old or
-        // duplicate packet relative to the current window.
         if distance >= 0x8000 {
             return RtpReorderResult::default();
         }
-        self.pending.entry(sequence).or_insert_with(|| payload.to_vec());
+        self.pending.entry(sequence).or_insert_with(|| PendingRtpPayload {
+            payload: payload.to_vec(),
+            arrived: Instant::now(),
+        });
 
         let mut result = RtpReorderResult::default();
-        self.drain_contiguous(&mut result.payloads);
+        self.drain_ready(Instant::now(), &mut result);
 
         if self.pending.len() >= self.max_pending && !self.pending.is_empty() {
             let expected = self.expected.unwrap();
@@ -505,22 +517,47 @@ impl RtpReorderBuffer {
                 if next != expected {
                     self.expected = Some(next);
                     result.discontinuity = true;
-                    self.drain_contiguous(&mut result.payloads);
+                    self.drain_ready_force(&mut result.payloads);
                 }
             }
         }
         result
     }
 
-    fn drain_contiguous(&mut self, output: &mut Vec<Vec<u8>>) {
-        while let Some(expected) = self.expected {
-            let Some(payload) = self.pending.remove(&expected) else { break; };
-            output.push(payload);
+    fn drain_ready(&mut self, now: Instant, result: &mut RtpReorderResult) {
+        loop {
+            let Some(expected) = self.expected else { break; };
+            if let Some(packet) = self.pending.get(&expected) {
+                if now.saturating_duration_since(packet.arrived) < self.latency {
+                    break;
+                }
+                let packet = self.pending.remove(&expected).unwrap();
+                result.payloads.push(packet.payload);
+                self.expected = Some(expected.wrapping_add(1));
+                continue;
+            }
+
+            let next = self.pending.iter()
+                .min_by_key(|(sequence, _)| sequence.wrapping_sub(expected));
+            let Some((next_sequence, next_packet)) = next else { break; };
+            if now.saturating_duration_since(next_packet.arrived) < self.latency {
+                break;
+            }
+            self.expected = Some(*next_sequence);
+            result.discontinuity = true;
+        }
+    }
+
+    fn drain_ready_force(&mut self, output: &mut Vec<Vec<u8>>) {
+        loop {
+            let Some(expected) = self.expected else { break; };
+            let Some(packet) = self.pending.get(&expected) else { break; };
+            let packet = self.pending.remove(&expected).unwrap();
+            output.push(packet.payload);
             self.expected = Some(expected.wrapping_add(1));
         }
     }
 }
-
 
 /// RAII reservation for a local RTP/RTCP port pair while RTSP SETUP is in flight.
 /// Unlike TunerLease, this also covers cancellation before a session is constructed.
@@ -795,6 +832,16 @@ mod tests {
         assert_eq!(reorder.push(u16::MAX, b"a").payloads, vec![b"a".to_vec()]);
         assert!(reorder.push(1, b"c").payloads.is_empty());
         assert_eq!(reorder.push(0, b"b").payloads, vec![b"b".to_vec(), b"c".to_vec()]);
+    }
+
+    #[test]
+    fn rtp_reorder_buffer_applies_configured_network_buffer_delay() {
+        let mut reorder = RtpReorderBuffer::with_latency(16, Duration::from_millis(10));
+        assert!(reorder.push(50, b"a").payloads.is_empty());
+        std::thread::sleep(Duration::from_millis(15));
+        assert_eq!(reorder.push(51, b"b").payloads, vec![b"a".to_vec()]);
+        std::thread::sleep(Duration::from_millis(15));
+        assert_eq!(reorder.push(52, b"c").payloads, vec![b"b".to_vec()]);
     }
 
     #[test]
