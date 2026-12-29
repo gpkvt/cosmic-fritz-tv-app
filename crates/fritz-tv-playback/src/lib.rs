@@ -153,7 +153,7 @@ pub struct TsInput {
 
 impl TsInput {
     /// Current bytes waiting in the GStreamer appsrc queue.
-    /// This is used by the timeshift feeder to adapt its catch-up rate.
+    /// This reports the primary appsrc queue occupancy.
     pub fn queued_bytes(&self) -> u64 {
         self.appsrc.property::<u64>("current-level-bytes")
     }
@@ -258,9 +258,9 @@ impl Player {
         self.start_transport_stream(network_buffer_ms, true)
     }
 
-    /// Build the same decoder graph with an MPEG-TS appsrc. A separate
-    /// timeshift reader feeds this source from disk while SAT>IP capture
-    /// continues independently.
+    /// Build the decoder graph with an MPEG-TS appsrc for disk-backed
+    /// recording/timeshift playback. The reader applies back-pressure here,
+    /// never on the live SAT>IP receive path.
     pub fn start_timeshift_ts(&mut self) -> Result<TsInput, PlaybackError> {
         self.start_transport_stream(0, false)
     }
