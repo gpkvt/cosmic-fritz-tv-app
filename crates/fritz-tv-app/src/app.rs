@@ -21,10 +21,10 @@ fn channel_logo_display_size(path: &str) -> (f32, f32) {
         .map(|(width, height)| {
             // The requirement is a minimum rendered height, not a
             // minimum of whichever source-image dimension happens to be smaller.
-            let scale = 512.0 / height as f32;
-            (width as f32 * scale, 512.0)
+            let scale = (512.0 / height as f32).min(256.0 / width as f32);
+            (width as f32 * scale, height as f32 * scale)
         })
-        .unwrap_or((512.0, 512.0));
+        .unwrap_or((256.0, 512.0));
     if let Ok(mut cache) = cache.lock() { cache.insert(path.to_owned(), size); }
     size
 }
@@ -2581,7 +2581,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Fixed(276.0)).height(Length::Fixed(532.0))
+                            .width(Length::Fixed(256.0)).height(Length::Fixed(532.0))
                             .padding(10)
                             .center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2607,7 +2607,9 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
-                        .width(Length::Fixed(28.0)))
+                        .width(Length::Fixed(28.0))
+                        .height(Length::Fixed(28.0))
+                        .padding(0))
                     .spacing(8)
                     .align_y(Alignment::Center);
                 let is_drop_target = self.drag_target == Some((Page::Tv, index)) && self.drag_source.is_some();
@@ -2619,9 +2621,9 @@ impl TvApp {
                         .push(actions)
                         .spacing(8)
                         .align_y(Alignment::Center)
-                        .width(Length::Fill)
+                        .width(Length::Shrink)
                 )
-                .width(Length::Fill)
+                .width(Length::Shrink)
                 .padding(0)
                 .style(move |_| {
                     let style = widget::container::Style::default();
