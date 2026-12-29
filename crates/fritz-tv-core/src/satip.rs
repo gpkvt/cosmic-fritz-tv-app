@@ -620,6 +620,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancelled_tune_reservation_returns_port() {
+        let ports = Arc::new(Mutex::new(vec![15000]));
+        {
+            let port = ports.lock().unwrap().pop().unwrap();
+            let _reservation = PortReservation::new(port, ports.clone());
+            assert!(ports.lock().unwrap().is_empty());
+        }
+        assert_eq!(*ports.lock().unwrap(), vec![15000]);
+    }
+
+    #[test]
+    fn successful_tune_reservation_transfers_port_without_returning_it() {
+        let ports = Arc::new(Mutex::new(vec![15000]));
+        let port = ports.lock().unwrap().pop().unwrap();
+        let reservation = PortReservation::new(port, ports.clone());
+        assert_eq!(reservation.release(), 15000);
+        assert!(ports.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn builds_dvbc_satip_uri() {
         let params = DvbCParams {
             source: 1, frequency_mhz: 240, symbol_rate: 6900,
