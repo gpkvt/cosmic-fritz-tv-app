@@ -510,9 +510,16 @@ impl cosmic::Application for TvApp {
                         .push(widget::text::body(&programme.title))
                         .push(progress_with_times);
                 } else {
+                    let idle_progress = cosmic::iced::widget::Stack::new()
+                        .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, 0.0))
+                            .width(Length::Fill).height(Length::Fixed(22.0)))
+                        .push(widget::container(widget::text::caption("LIVE · programme timing unavailable"))
+                            .width(Length::Fill).height(Length::Fixed(22.0))
+                            .center_x(Length::Fill).center_y(Length::Fill))
+                        .width(Length::Fill).height(Length::Fixed(22.0));
                     programme_bar = programme_bar
                         .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
-                        .push(widget::text::caption("Programme timing unavailable — no current EPG entry"));
+                        .push(idle_progress);
                 }
                 let left = widget::row::with_capacity(6)
                     .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
@@ -674,9 +681,16 @@ impl cosmic::Application for TvApp {
                         )).unwrap_or_else(|| "Next: unavailable".into())))
                         .align_y(Alignment::Center));
             } else {
+                let idle_progress = cosmic::iced::widget::Stack::new()
+                    .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, 0.0))
+                        .width(Length::Fill).height(Length::Fixed(22.0)))
+                    .push(widget::container(widget::text::caption("LIVE · programme timing unavailable"))
+                        .width(Length::Fill).height(Length::Fixed(22.0))
+                        .center_x(Length::Fill).center_y(Length::Fill))
+                    .width(Length::Fill).height(Length::Fixed(22.0));
                 programme_bar = programme_bar
                     .push(widget::text::body(selected_channel.map(|channel| channel.name.as_str()).unwrap_or("Live TV")))
-                    .push(widget::text::caption("Programme timing unavailable — no current EPG entry"));
+                    .push(idle_progress);
                 if let Some(next) = next_show {
                     programme_bar = programme_bar.push(widget::text::caption(format!(
                         "Next: {} · starts {}", next.title, clock(next.start)
