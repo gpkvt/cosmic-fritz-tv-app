@@ -2,7 +2,7 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{PlaybackStats, Player, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
+use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
@@ -1786,7 +1786,16 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500)) {
+                                let timeshift_store = self.timeshift_store.clone();
+                                let timeshift_writer = timeshift_store.as_ref()
+                                    .and_then(|store| TimeshiftWriter::spawn(store.clone(), 2048).ok());
+                                let active_timeshift_store = if timeshift_writer.is_some() { timeshift_store } else { None };
+                                let start_result = if active_timeshift_store.is_some() {
+                                    player.start_timeshift_ts()
+                                } else {
+                                    player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500))
+                                };
+                                match start_result {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -1810,10 +1819,8 @@ impl cosmic::Application for TvApp {
                                         if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
-                                        let timeshift_writer = self.timeshift_store.as_ref()
-                                            .and_then(|store| TimeshiftWriter::spawn(store.clone(), 2048).ok());
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -5115,6 +5122,7 @@ async fn run_satip_stream(
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
     timeshift_writer: Option<TimeshiftWriter>,
+    timeshift_store: Option<TimeshiftStore>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5170,6 +5178,40 @@ async fn run_satip_stream(
     }
     let mut received_packets = 0u64;
     let mut timeshift_sequence = 0u64;
+    let mut rtp_reorder = RtpReorderBuffer::new(64);
+
+    // Disk playback runs on its own thread. It may block when the decoder is
+    // paused or back-pressured, but SAT>IP capture and disk writing continue
+    // independently on this async receive task and the writer worker.
+    let reader_stop = Arc::new(AtomicBool::new(false));
+    if let Some(store) = timeshift_store.clone() {
+        let reader_input = input.clone();
+        let reader_stop_thread = reader_stop.clone();
+        std::thread::Builder::new()
+            .name("fritz-tv-timeshift-reader".into())
+            .spawn(move || {
+                let Ok(mut cursor) = TimeshiftCursor::at_live_edge(store.clone()) else { return; };
+                while !reader_stop_thread.load(Ordering::Acquire) {
+                    match cursor.read_next(7 * 188) {
+                        Ok(Some(bytes)) => {
+                            if reader_input.push_ts(&bytes).is_err() {
+                                if reader_stop_thread.load(Ordering::Acquire) { break; }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                        Err(_) => {
+                            if let Ok(next) = TimeshiftCursor::at_oldest(store.clone()) {
+                                cursor = next;
+                            } else {
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                        }
+                    }
+                }
+            })
+            .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
+    }
     let mut rtp_reorder = RtpReorderBuffer::new(64);
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
@@ -5385,19 +5427,20 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if let Err(error) = input.push_rtp(&buffer[..length]) {
-                    // Channel changes stop the receiver and replace the shared
-                    // GStreamer pipeline immediately. The old appsrc can therefore
-                    // return "Pad is flushing" before the stop branch wins the
-                    // select above. That is an expected teardown race, not a
-                    // playback failure for the newly selected channel.
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
+                if timeshift_store.is_none() {
+                    if let Err(error) = input.push_rtp(&buffer[..length]) {
+                        // Channel changes stop the receiver and replace the shared
+                        // GStreamer pipeline immediately. The old appsrc can therefore
+                        // return "Pad is flushing" before the stop branch wins the
+                        // select above. That is an expected teardown race.
+                        match stop.try_recv() {
+                            Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                                requested_stop = true;
+                                break Ok(());
+                            }
+                            Err(oneshot::error::TryRecvError::Empty) => {
+                                break Err(error.to_string());
+                            }
                         }
                     }
                 }
@@ -5449,6 +5492,7 @@ async fn run_satip_stream(
             Err(error) => break Err(format!("SAT>IP receive failed: {error}")),
         }
     };
+    reader_stop.store(true, Ordering::Release);
     let teardown = lease.teardown().await;
     if generation_counter.load(Ordering::Acquire) == watch_generation {
         watch_ready.store(false, Ordering::Release);

@@ -344,6 +344,9 @@ impl TimeshiftWriter {
                 "timeshift writer queue capacity must be positive",
             ));
         }
+        // Each tuned service starts a fresh transport window; never allow a
+        // previous channel's TS packets to remain seekable in the new session.
+        store.clear()?;
         let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
