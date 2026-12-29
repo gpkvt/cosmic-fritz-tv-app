@@ -30,12 +30,16 @@ pub fn start_due(
         tokio::spawn(async move {
             let (stop, receiver) = oneshot::channel();
             let status = Arc::new(Mutex::new(format!("Scheduled recording: {}", job.title)));
+            // Keep the active-file handle local to this job. The recording
+            // engine uses it to publish the temporary path while capture runs.
+            let active_path = Arc::new(Mutex::new(None::<PathBuf>));
             let mut recording = Box::pin(crate::recording::record(
                 job.raw_url.clone(),
                 job.title.clone(),
                 pools,
                 receiver,
                 status,
+                active_path,
             ));
             let deadline_seconds = job.ends_at
                 .saturating_add(job.post_roll_seconds)
