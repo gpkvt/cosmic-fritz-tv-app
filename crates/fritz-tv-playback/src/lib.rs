@@ -90,6 +90,8 @@ pub struct PlaybackStats {
     pub jitter_latency_ms: u32,
     pub prebuffer_queue_ns: u64,
     pub prebuffer_queue_capacity_ns: u64,
+    pub prebuffer_queue_bytes: u64,
+    pub prebuffer_queue_capacity_bytes: u64,
     pub input_buffer_bytes: u64,
     pub input_buffer_capacity_bytes: u64,
     pub input_buffer_buffers: u64,
@@ -231,7 +233,10 @@ impl Player {
         // queue grows up to its full time limit and then applies backpressure upstream.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
         prebuffer_queue.set_property("max-size-time", 60_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 0u32);
+        // Keep a byte ceiling as well as the 60-second time ceiling. Some
+        // MPEG-TS buffers carry PTS but no duration, so queue time alone can
+        // under-report occupancy; bytes provide a reliable second measure.
+        prebuffer_queue.set_property("max-size-bytes", 256 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property("min-threshold-time", 200_000_000u64);
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
@@ -494,6 +499,8 @@ impl Player {
             jitter_latency_ms: jitterbuffer.property::<u32>("latency"),
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
             prebuffer_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
+            prebuffer_queue_bytes: prebuffer_queue.property::<u32>("current-level-bytes") as u64,
+            prebuffer_queue_capacity_bytes: prebuffer_queue.property::<u32>("max-size-bytes") as u64,
             input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
             input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
