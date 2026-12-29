@@ -400,7 +400,21 @@ impl cosmic::Application for TvApp {
                 } else if let Some(channel) = channel {
                     indicator = indicator.push(widget::text::title2(&channel.name));
                 }
-                let overlay: Element<'_, Message> = widget::container(indicator)
+                let logo_panel = widget::container(indicator)
+                    .padding([18, 24])
+                    .width(Length::Shrink)
+                    .style(|_| {
+                        widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.58)
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
+                                width: 1.0,
+                                radius: 16.0.into(),
+                            })
+                    });
+                let overlay: Element<'_, Message> = widget::container(logo_panel)
                     .width(Length::Fill).height(Length::Fill)
                     .center_x(Length::Fill).center_y(Length::Fill)
                     .into();
