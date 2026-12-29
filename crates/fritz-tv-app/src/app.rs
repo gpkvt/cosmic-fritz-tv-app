@@ -615,18 +615,8 @@ impl cosmic::Application for TvApp {
             .spacing(10)
             .align_y(Alignment::Center);
 
-        let main = match self.page {
-            Page::Tv => self.channel_page(&self.tv_channels),
-            Page::Radio => self.radio_page(),
-            Page::Guide => self.guide_page(),
-            Page::Recordings => self.recordings_page(),
-            Page::Settings => self.settings_page(),
-            Page::Log => self.log_page(),
-        };
-
-        let mut content = widget::column::with_capacity(5).push(toolbar);
-        content = content.push(widget::container(main).width(Length::Fill).height(Length::Fill));
-        if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+        let toolbar: Element<'_, Message> = toolbar.into();
+        let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
@@ -702,9 +692,9 @@ impl cosmic::Application for TvApp {
                 .push(controls)
                 .padding([8, 12])
                 .spacing(8);
-            content = content.push(widget::container(playbar).width(Length::Fill));
-        }
-        if self.status_bar_visible {
+            Some(widget::container(playbar).width(Length::Fill).into())
+        } else { None };
+        let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
@@ -729,7 +719,7 @@ impl cosmic::Application for TvApp {
             let buffer_detail = buffer_detail;
             let frame_detail = frame_detail;
             let frame = self.buffering_animation_frame;
-            content = content.push(widget::container(widget::responsive(move |size| {
+            Some(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
                     &buffer_detail, &frame_detail, size.width, self.pip_mode,
@@ -739,8 +729,25 @@ impl cosmic::Application for TvApp {
                 // keeps the more comfortable status-bar padding.
                 .height(Length::Shrink)
                 .padding(if self.pip_mode { [2, 6] } else { [6, 12] })
-                .width(Length::Fill));
-        }
+                .width(Length::Fill).into())
+        } else { None };
+
+        let mut content: Element<'_, Message> = if self.page == Page::Tv {
+            self.channel_page(&self.tv_channels, toolbar, playbar, status)
+        } else {
+            let main = match self.page {
+                Page::Tv => unreachable!(),
+                Page::Radio => self.radio_page(),
+                Page::Guide => self.guide_page(),
+                Page::Recordings => self.recordings_page(),
+                Page::Settings => self.settings_page(),
+                Page::Log => self.log_page(),
+            };
+            widget::column::with_capacity(3)
+                .push(toolbar)
+                .push(widget::container(main).width(Length::Fill).height(Length::Fill))
+                .spacing(8).height(Length::Fill).into()
+        };
         let content: Element<'_, Message> = content.spacing(8).height(Length::Fill).into();
         let mut window_stack = cosmic::iced::widget::Stack::new()
             .push(content)
@@ -2824,7 +2831,13 @@ impl TvApp {
         };
     }
 
-    fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
+    fn channel_page<'a>(
+        &'a self,
+        channels: &'a [ChannelEntry],
+        toolbar: Element<'a, Message>,
+        playbar: Option<Element<'a, Message>>,
+        status: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
         const RAIL_WIDTH: f32 = 320.0;
         const CARD_WIDTH: f32 = 300.0;
         const CARD_HEIGHT: f32 = 76.0;
@@ -3053,8 +3066,9 @@ impl TvApp {
 
         // The channel browser is a full-height left rail. All TV workspace
         // controls and the live picture occupy the flexible area to its right.
-        let mut right = widget::column::with_capacity(5)
-            .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() });
+        let mut right = widget::column::with_capacity(9)
+            .push(toolbar)
+            .push(self.tv_page_heading());
         if self.teletext_enabled {
             right = right.push(teletext_controls);
         }
@@ -3077,6 +3091,8 @@ impl TvApp {
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill));
+        if let Some(playbar) = playbar { right = right.push(playbar); }
+        if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
             .push(widget::container(widget::scrollable(list))
                 .width(Length::Fixed(320.0))
