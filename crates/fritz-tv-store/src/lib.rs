@@ -398,6 +398,12 @@ impl Store {
         Ok(jobs)
     }
 
+    pub fn cancel_scheduled_recording(&self, programme_id: &str) -> Result<bool, StoreError> {
+        Ok(self.connection.execute(
+            "DELETE FROM scheduled_recordings WHERE programme_id=?1 AND status='pending'", [programme_id],
+        )? > 0)
+    }
+
     pub fn update_scheduled_recording(&self, programme_id: &str, status: &str, path: Option<&str>, error: Option<&str>) -> Result<(), StoreError> {
         self.connection.execute(
             "UPDATE scheduled_recordings SET status=?2, recording_path=?3, error=?4 WHERE programme_id=?1",
@@ -573,6 +579,44 @@ mod tests {
         assert_eq!(rules[0].title, "Evening News");
         store.remove_recording_rule("NPO 1", "Evening News").unwrap();
         assert!(store.load_recording_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn scheduled_recordings_are_persisted_and_claimed_only_once() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-1".into(), channel_id: "news".into(), title: "Evening News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 2400,
+            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert_eq!(store.claim_due_recordings(now + 299).unwrap().len(), 0);
+        let claimed = store.claim_due_recordings(now + 300).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].programme_id, "scheduled-1");
+        assert_eq!(store.claim_due_recordings(now + 301).unwrap().len(), 0);
+        assert!(store.cancel_scheduled_recording("scheduled-1").unwrap() == false);
+        store.update_scheduled_recording("scheduled-1", "completed", Some("/recording.ts"), None).unwrap();
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "completed");
+        assert_eq!(loaded[0].recording_path.as_deref(), Some("/recording.ts"));
+    }
+
+    #[test]
+    fn pending_scheduled_recordings_can_be_cancelled() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-cancel".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 1200,
+            pre_roll_seconds: 600, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert!(store.cancel_scheduled_recording("scheduled-cancel").unwrap());
+        assert!(store.load_scheduled_recordings().unwrap().is_empty());
     }
 
     #[test]
