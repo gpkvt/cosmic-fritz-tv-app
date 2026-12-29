@@ -316,7 +316,8 @@ impl Store {
             "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at FROM programmes ORDER BY starts_at"
         )?;
         let rows = statement.query_map([], programme_from_row)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        let programmes = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok(fritz_tv_core::deduplicate_programmes(programmes))
     }
 
     /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
