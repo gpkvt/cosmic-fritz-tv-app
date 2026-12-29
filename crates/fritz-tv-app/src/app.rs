@@ -4792,7 +4792,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
 
         let stream_id = self.frame.stream_id;
         let needs_resources = pipeline.frames.get(&stream_id)
-            .is_none_or(|frame| frame.texture_size != (width, height));
+            .map_or(true, |frame| frame.texture_size != (width, height));
         if needs_resources {
             // Main TV and PiP have independent GPU surfaces. Keep the cache
             // bounded so stopped streams cannot accumulate texture memory.
