@@ -911,13 +911,36 @@ impl cosmic::Application for TvApp {
                 Page::Log => self.log_page(),
             };
             // Anchor every workspace directly below the navigation bar.
-            let right = widget::column::with_capacity(2)
-                .push(toolbar)
+            let mut right = widget::column::with_capacity(3)
+                .push(toolbar);
+
+            // Keep the live picture at the top of every workspace, immediately
+            // below the page tabs. It remains visible while browsing the guide,
+            // recordings and settings, without creating a second playback session.
+            if self.playback_active
+                && self.selected_channel_page == Some(Page::Tv)
+            {
+                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                    video_shader_view(frame, false)
+                } else {
+                    widget::container(cosmic::iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                };
+                right = right.push(widget::container(live_video)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(260.0)));
+            }
+
+            let right = right
                 .push(widget::container(main)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_y(Alignment::Start))
-                .spacing(8)
+                // No vertical gap between the navigation tabs and the live
+                // video slot; the only horizontal inset is the channel rail.
+                .spacing(0)
                 .align_x(Alignment::Start)
                 .height(Length::Fill);
             widget::row::with_capacity(2)
@@ -3014,14 +3037,14 @@ impl TvApp {
         // controls and the live picture occupy the flexible area to its right.
         let mut right = widget::column::with_capacity(8)
             .push(toolbar);
-        right = right.push(self.tv_page_heading());
-        // The video owns the flexible middle area; its playback controls
-        // are composited transparently over the bottom edge of the picture.
+        // The live picture starts directly below the page tabs. Keep labels
+        // and secondary controls beneath it so they never push video down.
         right = right.push(widget::container(preview)
             .width(Length::Fill)
-            .height(Length::Fill)
+            .height(Length::FillPortion(8))
             .center_x(Length::Fill)
             .center_y(Length::Fill));
+        right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
             .push(widget::container(list)
