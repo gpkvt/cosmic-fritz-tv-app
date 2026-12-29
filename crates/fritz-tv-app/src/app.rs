@@ -327,10 +327,21 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
+            if self.selected_channel_page == Some(Page::Tv) {
+                let info_toggle: Element<'_, Message> = widget::container(
+                    widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
+                        .on_press(Message::ToggleProgrammeInfo)
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .align_y(Alignment::Start)
+                .padding(16)
+                .into();
+                fullscreen = fullscreen.push(info_toggle);
+            }
             if self.programme_info_visible {
                 // Keep the information panel at its natural content height.
-                // A full-height column/spacer can participate in Stack sizing
-                // and make the video appear divided into separate regions.
                 let overlay: Element<'_, Message> = widget::container(
                     self.programme_info_overlay()
                 )
@@ -1630,6 +1641,19 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
+        if self.selected_channel_page == Some(Page::Tv) {
+            let info_toggle: Element<'_, Message> = widget::container(
+                widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
+                    .on_press(Message::ToggleProgrammeInfo)
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Start)
+            .padding(12)
+            .into();
+            preview_stack = preview_stack.push(info_toggle);
+        }
         if self.programme_info_visible && self.selected_channel_page == Some(Page::Tv) {
             let overlay: Element<'_, Message> = widget::container(
                 self.programme_info_overlay()
@@ -1675,7 +1699,6 @@ impl TvApp {
 
         widget::column::with_capacity(9)
             .push(if self.page == Page::Tv { self.tv_page_heading() } else { widget::text::title1(self.page.title()).into() })
-            .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" }).on_press(Message::ToggleProgrammeInfo))
             .push(teletext_controls)
             .push(widget::row::with_capacity(2)
                 .push(widget::container(widget::scrollable(list))
