@@ -2750,13 +2750,16 @@ impl TvApp {
             .into()
     }
     fn guide_page(&self) -> Element<'_, Message> {
+        widget::responsive(move |size| {
         let now = chrono::Utc::now().timestamp();
         let hour = now.div_euclid(3600) * 3600;
         let window_start = hour.saturating_add(self.guide_time_offset_hours.saturating_mul(3600));
         let window_hours = 4i64;
         let window_end = window_start.saturating_add(window_hours * 3600);
-        let pixels_per_hour = 180.0f32;
-        let timeline_width = pixels_per_hour * window_hours as f32;
+        // Use the entire available window width for the four-hour grid.
+        // Keep a fixed channel column and distribute the remaining width evenly.
+        let timeline_width = (size.width - 214.0).max(480.0);
+        let pixels_per_hour = timeline_width / window_hours as f32;
         let query = self.guide_search.trim().to_lowercase();
         let range_label = |timestamp: i64| {
             chrono::DateTime::from_timestamp(timestamp, 0)
@@ -2841,7 +2844,21 @@ impl TvApp {
                     }
                     timeline = timeline.push(widget::container(card.spacing(2))
                         .width(Length::Fixed(width - 4.0))
-                        .padding([4, 2]));
+                        .height(Length::Fill)
+                        .padding([5, 5])
+                        .style(move |_| widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                if is_current {
+                                    cosmic::iced::Color::from_rgba(0.20, 0.28, 0.34, 0.72)
+                                } else {
+                                    cosmic::iced::Color::from_rgba(0.14, 0.17, 0.20, 0.62)
+                                }
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, if is_current { 0.42 } else { 0.22 }),
+                                width: 1.0,
+                                radius: 6.0.into(),
+                            })));
                     cursor = cursor.max(visible_end);
                 }
                 if cursor < window_end {
@@ -2850,14 +2867,32 @@ impl TvApp {
                 }
                 let timeline_cell = widget::container(timeline)
                     .width(Length::Fixed(timeline_width))
-                    .height(Length::Fixed(68.0));
+                    .height(Length::Fixed(76.0))
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.42)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.20),
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        }));
                 rows = rows.push(widget::container(
                     widget::row::with_capacity(2)
                         .push(channel_cell)
                         .push(timeline_cell)
                         .spacing(8)
                         .align_y(Alignment::Center)
-                ).padding([3, 6]).width(Length::Fill));
+                ).padding([4, 6]).width(Length::Fill)
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.16)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.12),
+                            width: 1.0,
+                            radius: 10.0.into(),
+                        })));
             }
         }
 
@@ -2893,7 +2928,9 @@ impl TvApp {
         if shown == 0 {
             content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
         }
-        content.into()
+        content.width(Length::Fill).into()
+        })
+        .into()
     }
 
     fn settings_page(&self) -> Element<'_, Message> {
