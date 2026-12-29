@@ -688,7 +688,7 @@ impl cosmic::Application for TvApp {
             content = content.push(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
-                    &buffer_detail, &frame_detail, size.width,
+                    &buffer_detail, &frame_detail, size.width, self.pip_mode,
                 )
             }))
                 // Keep the responsive diagnostics compact instead of allowing
@@ -3680,10 +3680,26 @@ fn status_row(
     buffer_detail: &str,
     frame_detail: &str,
     available_width: f32,
+    pip_mode: bool,
 ) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
     let width_chars = (available_width.max(0.0) / 7.2).floor() as usize;
+    if pip_mode {
+        let compact_status = truncate_status(status, width_chars.saturating_sub(28).max(6));
+        let mut row = widget::row::with_capacity(4);
+        if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
+            row = row.push(widget::text::caption(SPINNER[frame % SPINNER.len()]));
+        }
+        return row
+            .push(widget::text::caption(compact_status).width(Length::Fill))
+            .push(widget::text::caption(buffer_state.to_owned()))
+            .push(widget::text::caption(bitrate.to_owned()))
+            .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into();
+    }
     let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(8));
     let detail_chars = width_chars.saturating_sub(18).max(12) / 2;
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
