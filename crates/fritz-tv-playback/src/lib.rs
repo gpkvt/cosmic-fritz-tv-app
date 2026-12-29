@@ -227,16 +227,13 @@ impl Player {
         rtp_jitterbuffer.set_property("do-lost", true);
         let rtp_depay = gst::ElementFactory::make("rtpmp2tdepay")
             .name("rtp_mpegts_depay").build()?;
-        // Keep a bounded, non-leaky transport handoff between RTP depayloading
-        // and tsdemux. During a channel change the new service may need to deliver
-        // PAT/PMT, codec headers and an H.264 IDR before the decoder can output a
-        // frame. Dropping this queue's oldest buffers during that acquisition can
-        // repeatedly discard the very data needed to start decoding. The byte limit is 2 MiB; five seconds
-        // is only a maximum backlog: when playback is healthy the queue drains
-        // immediately and adds no fixed five-second delay.
+        // Retain transport data across short decoder/UI scheduling stalls.
+        // These are maximum queue capacities, not startup delays: in healthy
+        // playback the queues drain immediately. Never discard transport data
+        // here; losing PAT/PMT, codec headers or an IDR can force a full rebuffer.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 5_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 2 * 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 10_000_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 16 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
@@ -248,15 +245,15 @@ impl Player {
         // without repeatedly starving the decoder on transient packet jitter.
         demux.set_property("latency", 700i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
-        // Let the encoded video branch absorb a short decoder scheduling
-        // pause without immediately back-pressuring the shared TS demuxer.
-        video_queue.set_property("max-size-time", 2_000_000_000u64);
+        // Retain up to ten seconds of encoded video through short decoder
+        // scheduling stalls. This is capacity only; it adds no fixed latency.
+        video_queue.set_property("max-size-time", 10_000_000_000u64);
         video_queue.set_property("max-size-bytes", 0u32);
         video_queue.set_property("max-size-buffers", 0u32);
-        // Live TV must not let a stalled codec back-pressure tsdemux. Keep
-        // the newest encoded data and discard stale queued data if decoding
-        // falls behind; the watchdog restarts a decoder that stops producing.
-        video_queue.set_property_from_str("leaky", "downstream");
+        // Do not discard encoded frames: a dropped reference frame can make
+        // the decoder wait for the next random-access frame and rebuffer.
+        // Bounded back-pressure is preferable to silently losing A/V data.
+        video_queue.set_property_from_str("leaky", "no");
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
@@ -280,13 +277,12 @@ impl Player {
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep audio independently buffered so brief sink scheduling delays
         // do not immediately stall demuxing and starve the video branch.
-        audio_queue.set_property("max-size-time", 2_000_000_000u64);
+        audio_queue.set_property("max-size-time", 10_000_000_000u64);
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
-        // A blocked/unsupported audio decoder or sink must never stop the
-        // shared MPEG-TS demuxer from feeding video. Audio is live, so discard
-        // the oldest queued audio instead of stalling the transport stream.
-        audio_queue.set_property_from_str("leaky", "downstream");
+        // Keep audio data instead of silently dropping it when the audio
+        // sink is briefly delayed. The bounded queue absorbs short stalls.
+        audio_queue.set_property_from_str("leaky", "no");
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
@@ -313,18 +309,17 @@ impl Player {
         // need-data/enough-data/seek-data signals. Disable their per-buffer
         // emission overhead on the high-rate SAT>IP receive path.
         appsrc.set_property("emit-signals", false);
-        // Never let downstream decoding stall the UDP receive task. Keep
-        // a bounded queue and discard the oldest queued RTP datagrams only
-        // under sustained overload; the RTP jitter buffer then detects gaps.
-        appsrc.set_property("block", false);
-        // Keep the receiver-to-jitterbuffer handoff short and bounded. RTP
-        // datagrams have no per-buffer duration, so bound by bytes and packet
-        // count. Under sustained overload, discard the oldest packets rather
-        // than allowing a large backlog to move playback away from live TV.
-        appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 4_096u64);
+        // Apply back-pressure rather than silently dropping RTP datagrams.
+        // The large kernel receive queue absorbs short scheduling stalls while
+        // this bounded appsrc queue waits for the jitter buffer to catch up.
+        appsrc.set_property("block", true);
+        // Keep a substantial but bounded RTP handoff. When downstream briefly
+        // slows, block the producer and let the 8 MiB kernel socket queue absorb
+        // the burst instead of dropping packets and forcing decoder recovery.
+        appsrc.set_property("max-bytes", 16 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 16_384u64);
         appsrc.set_property("max-time", 0u64);
-        appsrc.set_property_from_str("leaky-type", "downstream");
+        appsrc.set_property_from_str("leaky-type", "none");
         appsrc.set_property("caps", &gst::Caps::builder("application/x-rtp")
             .field("media", "video")
             .field("encoding-name", "MP2T")
