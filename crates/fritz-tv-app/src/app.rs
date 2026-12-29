@@ -163,6 +163,7 @@ pub struct TvApp {
     pip_player: Option<Player>,
     pip_task: Option<tokio::task::JoinHandle<()>>,
     pip_stop: Option<oneshot::Sender<()>>,
+    pip_error: Option<Arc<Mutex<Option<String>>>>,
 
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
@@ -333,6 +334,7 @@ impl cosmic::Application for TvApp {
             pip_player: None,
             pip_task: None,
             pip_stop: None,
+            pip_error: None,
 
             player,
             timeshift_store,
@@ -1197,7 +1199,8 @@ impl cosmic::Application for TvApp {
                 self.pip_player.take();
                 self.pip_frame = None;
                 self.pip_channel = None;
-                let Some(mut channel) = self.tv_channels.get(index).cloned() else { return Task::none(); };
+                self.pip_error = None;
+                let Some(mut channel = self.tv_channels.get(index).cloned() else { return Task::none(); };
                 if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
                 else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
                 let parsed = Url::parse(&channel.url).ok();
@@ -1220,6 +1223,7 @@ impl cosmic::Application for TvApp {
                                 let pip_ready = Arc::new(AtomicBool::new(false));
                                 let pip_generation = Arc::new(AtomicU64::new(1));
                                 let pip_error = Arc::new(Mutex::new(None));
+                                self.pip_error = Some(pip_error.clone());
                                 let names: HashMap<String, String> = self.tv_channels.iter()
                                     .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone())).collect();
                                 let eit_queue = self.eit_queue.clone();
@@ -1229,7 +1233,7 @@ impl cosmic::Application for TvApp {
                                 self.pip_task = Some(tokio::spawn(async move {
                                     let result = run_satip_stream(host, port, params, input, stop_receiver,
                                         names, eit_queue, pip_progress, pip_bitrate, satip_log, tuner_pools,
-                                        pip_quality, pip_activity, pip_ready, pip_generation, 1,
+                                        pip_quality, pip_activity, pip_ready, pip_generation, 1, true,
                                         None, None, cursor).await;
                                     if let Err(error) = result {
                                         if let Ok(mut slot) = pip_error.lock() { *slot = Some(error); }
@@ -1255,6 +1259,7 @@ impl cosmic::Application for TvApp {
                 self.pip_player.take();
                 self.pip_channel = None;
                 self.pip_frame = None;
+                self.pip_error = None;
                 self.status = "PiP closed; main channel continues.".into();
             }
             Message::TimeshiftSeekBackward => self.seek_timeshift(-30),
@@ -2022,7 +2027,7 @@ impl cosmic::Application for TvApp {
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store, timeshift_cursor).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, false, timeshift_writer, active_timeshift_store, timeshift_cursor).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -2278,7 +2283,17 @@ impl cosmic::Application for TvApp {
                     }
                 }
 
-                if let Some(player) = self.pip_player.as_ref() {
+                let pip_failure = self.pip_error.as_ref()
+                    .and_then(|slot| slot.lock().ok()?.take());
+                if let Some(error) = pip_failure {
+                    self.status = format!("PiP unavailable: {error}");
+                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                    self.pip_task.take();
+                    self.pip_player.take();
+                    self.pip_channel = None;
+                    self.pip_frame = None;
+                    self.pip_error = None;
+                } else if let Some(player) = self.pip_player.as_ref() {
                     self.pip_frame = player.latest_frame();
                     if let Some(error) = player.poll_error() {
                         self.status = format!("PiP playback error: {error}");
@@ -5636,6 +5651,7 @@ async fn run_satip_stream(
     watch_ready: Arc<AtomicBool>,
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
+    require_spare_tuner: bool,
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
@@ -5657,9 +5673,17 @@ async fn run_satip_stream(
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
-    let lease = tokio::select! {
-        result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
-        _ = &mut stop => return Ok(()),
+    let lease = if require_spare_tuner {
+        tokio::select! {
+            result = pool.try_tune(&params) => result?
+                .ok_or_else(|| "No spare FRITZ!Box SAT>IP tuner is available; main playback was left untouched.".to_owned())?,
+            _ = &mut stop => return Ok(()),
+        }
+    } else {
+        tokio::select! {
+            result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
+            _ = &mut stop => return Ok(()),
+        }
     };
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
