@@ -480,7 +480,7 @@ impl cosmic::Application for TvApp {
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(widget::row::with_capacity(2)
                             .push(widget::text::caption(duration_label(elapsed))
-                                .class(cosmic::theme::Text::Accent))
+                                .class(cosmic::theme::Text::Primary))
                             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                             .push(widget::text::caption(format!("−{}", duration_label(remaining)))
                                 .class(cosmic::theme::Text::Accent))
