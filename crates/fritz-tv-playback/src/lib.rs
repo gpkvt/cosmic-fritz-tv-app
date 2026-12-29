@@ -47,8 +47,8 @@ pub enum PlaybackError {
 /// element cannot negotiate the stream's codec profile or memory format.
 fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
     let hardware = [
-        "vah264dec", "vah265dec", "vavp9dec", "vaav1dec",
-        "vaapih264dec", "vaapih265dec",
+        "vah264dec", "vah265dec", "vampeg2dec", "vampeg4dec", "vavp9dec", "vaav1dec",
+        "vaapih264dec", "vaapih265dec", "vaapimpeg2dec", "vaapimpeg4dec",
         "nvh264dec", "nvh265dec", "nvav1dec",
         "v4l2h264dec", "v4l2h265dec",
         "qsvh264dec", "qsvh265dec", "qsvav1dec",
