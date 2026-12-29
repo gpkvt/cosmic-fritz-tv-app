@@ -127,6 +127,7 @@ pub struct Player {
     ts_video_sink: Option<gst_app::AppSink>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
+    video_frame_sequence: Arc<AtomicU64>,
     diagnostics: Arc<Mutex<Vec<String>>>,
 }
 
@@ -183,10 +184,10 @@ impl Player {
 
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
-        let sequence = Arc::new(AtomicU64::new(0));
+        let video_frame_sequence = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         prefer_hardware_video_decoders(&diagnostics);
-        let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
+        let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
         let audio_sink = make_audio_sink("audio_output")?;
@@ -204,6 +205,7 @@ impl Player {
             ts_video_sink: None,
             latest_frame,
             latest_teletext_frame,
+            video_frame_sequence,
             diagnostics,
         })
     }
@@ -255,6 +257,7 @@ impl Player {
         self.ts_video_sink = None;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
+        self.video_frame_sequence.store(0, Ordering::Relaxed);
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
@@ -555,7 +558,7 @@ impl Player {
         });
 
         teletext_decoder.link(&teletext_sink_element)?;
-        configure_video_sink(&video_sink, self.latest_frame.clone(), Arc::new(AtomicU64::new(0)));
+        configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone());
         configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)));
         pipeline.set_state(gst::State::Playing)?;
         let appsrc = appsrc.downcast::<gst_app::AppSrc>()
@@ -653,7 +656,7 @@ impl Player {
         // across GStreamer releases. The sequence is incremented by our own
         // new-sample callback for every decoded frame delivered to the app.
         let frame = self.latest_frame.lock().ok().and_then(|slot| slot.clone());
-        let video_rendered = frame.as_ref().map(|frame| frame.sequence).unwrap_or(0);
+        let video_rendered = self.video_frame_sequence.load(Ordering::Relaxed);
         let video_width = frame.as_ref().map(|frame| frame.width).unwrap_or(0);
         let video_height = frame.as_ref().map(|frame| frame.height).unwrap_or(0);
         let video_average_fps = frame.as_ref().and_then(|frame| {
