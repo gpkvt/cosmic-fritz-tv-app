@@ -452,7 +452,7 @@ impl Player {
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // RTP reordering is handled upstream. Keep only a small PCR/PTS
         // scheduling allowance here; do not add another large live delay.
-        demux.set_property("latency", 100i32);
+        demux.set_property("latency", 500i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         // Bound encoded backlog below one second. Do not make this queue leaky:
         // dropping compressed reference frames can break decoding until an IDR.
@@ -493,7 +493,7 @@ impl Player {
         // The appsink's NV12 caps drive negotiation directly; no extra capsfilter is needed.
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "NV12").build())
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
             // Keep video on the same GStreamer pipeline clock as audio.
             // The appsink callback publishes each frame only when its decoded
             // PTS is due, preventing the UI's latest-frame display from running
