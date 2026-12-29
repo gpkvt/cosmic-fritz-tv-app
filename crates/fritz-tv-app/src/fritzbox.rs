@@ -272,7 +272,7 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
         ("sonnenklartv", "sonnenklar"), ("welt", "n24"), ("n24doku", "n24"),
         ("radiobremen", "radio_bremen"), ("rtl", "rtl"), ("sat1", "sat1"),
-        ("kabel1", "kabel1"), ("kabel1doku", "kabel1_doku"),
+        ("kabel1", "kabel1"), ("kabel1doku", "kabel1_doku"), ("kabeleinsdoku", "kabel1_doku"),
         ("ntv", "ntv"), ("cnn", "cnn"), ("bloomberg", "bloomberg"),
         ("ardalpha", "ard_alpha"), ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
         // These names are used by FRITZ!Box's legacy compact logo endpoint;
@@ -447,6 +447,8 @@ mod tests {
             ("Kabel 1", "/tv/logos/kabel1.png"),
             ("N24 Doku", "/tv/logos/n24.png"),
             ("Kabel 1 Doku", "/tv/logos/kabel1_doku.png"),
+            ("Kabel Eins Doku", "/tv/logos/kabel1_doku.png"),
+            ("Kabel Eins Doku HD", "/tv/logos/hd/kabel1_doku_hd.png"),
             ("France 2", "/tv/logos/france2.png"),
             ("Tunisia 1", "/tv/logos/tunisia1.png"),
             ("1+1 International", "/tv/logos/11international.png"),
