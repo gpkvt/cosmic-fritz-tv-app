@@ -3121,13 +3121,8 @@ impl TvApp {
                         .on_release(Message::DropChannel(page, index))
                         .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
                         .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
-                    widget::container(
-                        widget::column::with_capacity(2)
-                            .push(widget::text::body(channel.name.clone()))
-                            .push(widget::text::caption("Tune · drag to reorder · hold right-click to favourite"))
-                            .spacing(2)
-                    )
-                    .padding([6, 9])
+                    widget::container(widget::text::caption(channel.name.clone()))
+                    .padding([3, 6])
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
                             cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.82)
