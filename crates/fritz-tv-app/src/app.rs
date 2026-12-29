@@ -3685,7 +3685,7 @@ impl TvApp {
                 }
                 let timeline_cell = widget::container(timeline)
                     .width(Length::Fixed(timeline_width))
-                    .height(Length::Fixed(76.0))
+                    .height(Length::Fixed(112.0))
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
                             cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.42)
