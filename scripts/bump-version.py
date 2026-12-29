@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "Cargo.toml"
-PARTS = {"patch": 2, "minor": 1, "major": 0}
+PARTS = {"patch", "minor", "major"}
 
 
 def main() -> int:
@@ -16,17 +16,27 @@ def main() -> int:
         print("Usage: python3 scripts/bump-version.py [patch|minor|major]", file=sys.stderr)
         return 2
 
-    content = MANIFEST.read_text(encoding="utf-8")
-    match = re.search(
-        r"(?ms)(^\[workspace\.package\]\s*\n.*?^version\s*=\s*\")"
-        r"(\d+)\.(\d+)\.(\d+)(\"\s*$)",
-        content,
-    )
-    if not match:
-        print("Could not find a numeric workspace.package version in Cargo.toml.", file=sys.stderr)
+    lines = MANIFEST.read_text(encoding="utf-8").splitlines(keepends=True)
+    try:
+        section = lines.index("[workspace.package]\n")
+    except ValueError:
+        print("Could not find [workspace.package] in Cargo.toml.", file=sys.stderr)
         return 1
 
-    major, minor, patch = map(int, match.group(2, 3, 4))
+    version_line = next(
+        (i for i in range(section + 1, len(lines)) if lines[i].startswith("version = ")),
+        None,
+    )
+    if version_line is None:
+        print("Could not find workspace package version.", file=sys.stderr)
+        return 1
+
+    match = re.fullmatch(r'version = "(\d+)\.(\d+)\.(\d+)"\s*\n?', lines[version_line])
+    if not match:
+        print("Workspace version must use numeric MAJOR.MINOR.PATCH format.", file=sys.stderr)
+        return 1
+
+    major, minor, patch = map(int, match.groups())
     if part == "major":
         major, minor, patch = major + 1, 0, 0
     elif part == "minor":
@@ -34,10 +44,11 @@ def main() -> int:
     else:
         patch += 1
 
-    old = f"{match.group(2)}.{match.group(3)}.{match.group(4)}"
+    old = ".".join(match.groups())
     new = f"{major}.{minor}.{patch}"
-    updated = content[:match.start(2)] + new + content[match.end(5):]
-    MANIFEST.write_text(updated, encoding="utf-8")
+    ending = "\n" if lines[version_line].endswith("\n") else ""
+    lines[version_line] = f'version = "{new}"{ending}'
+    MANIFEST.write_text("".join(lines), encoding="utf-8")
     print(f"Workspace version: {old} -> {new}")
     return 0
 
