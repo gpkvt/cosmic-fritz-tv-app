@@ -476,6 +476,14 @@ impl Player {
         // itself create combing, flicker and unstable output.
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
+        // Drop stale progressive frames only after deinterlacing has consumed
+        // ordered fields. This bounds display latency without corrupting the
+        // deinterlacer's temporal input.
+        let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
+        video_output_queue.set_property("max-size-time", 0u64);
+        video_output_queue.set_property("max-size-bytes", 0u32);
+        video_output_queue.set_property("max-size-buffers", 1u32);
+        video_output_queue.set_property_from_str("leaky", "downstream");
         // The appsink's NV12 caps drive negotiation directly; no extra capsfilter is needed.
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
