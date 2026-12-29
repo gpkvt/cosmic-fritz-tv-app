@@ -31,6 +31,7 @@ struct ChannelEntry {
 pub enum Message {
     SelectPage(Page),
     ActivatePageTab(cosmic::widget::segmented_button::Entity),
+    ActivateChannelFilterTab(cosmic::widget::segmented_button::Entity),
     SelectChannel(usize),
     ReconnectChannel(Page, usize),
     StartChannelDrag(Page, usize),
@@ -119,6 +120,7 @@ pub struct TvApp {
     core: cosmic::Core,
     page: Page,
     page_tab_model: cosmic::widget::segmented_button::SingleSelectModel,
+    channel_filter_tab_model: cosmic::widget::segmented_button::SingleSelectModel,
     selected_channel: Option<usize>,
     primary_selected_channel: Option<usize>,
     selected_channel_page: Option<Page>,
@@ -271,10 +273,12 @@ impl cosmic::Application for TvApp {
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
         let page_tab_model = build_page_tab_model(log_tab_visible);
+        let channel_filter_tab_model = build_channel_filter_tab_model(favorites_only);
         let mut app = Self {
             core,
             page: Page::Tv,
             page_tab_model,
+            channel_filter_tab_model,
             selected_channel: None,
             primary_selected_channel: None,
             selected_channel_page: None,
@@ -578,16 +582,11 @@ impl cosmic::Application for TvApp {
         let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3("FRITZ! TV"));
         if self.page == Page::Tv {
-            toolbar = toolbar.push(
-                widget::button::text(if self.channel_filter_menu_open { "CHANNELS  ▴" } else { "CHANNELS  ▾" })
-                    .on_press(Message::ToggleChannelFilterMenu)
-            );
-            if self.channel_filter_menu_open {
-                toolbar = toolbar.push(
-                    widget::button::text(if self.favorites_only { "Show all channels" } else { "Show favourites" })
-                        .on_press(Message::ToggleFavoritesOnly)
-                );
-            }
+            let channel_filter_tabs = widget::tab_bar::horizontal(&self.channel_filter_tab_model)
+                .button_height(32)
+                .button_spacing(2)
+                .on_activate(Message::ActivateChannelFilterTab);
+            toolbar = toolbar.push(widget::container(channel_filter_tabs));
         }
         let page_tabs = widget::tab_bar::horizontal(&self.page_tab_model)
             .button_height(36)
@@ -1120,8 +1119,18 @@ impl cosmic::Application for TvApp {
                 }
                 self.page = page;
             }
+            Message::ActivateChannelFilterTab(entity) => {
+                let Some(favorites_only) = self.channel_filter_tab_model.data::<bool>(entity).copied() else { return Task::none(); };
+                self.channel_filter_tab_model.activate(entity);
+                self.favorites_only = favorites_only;
+                self.channel_filter_menu_open = false;
+            }
             Message::ToggleFavoritesOnly => {
                 self.favorites_only = !self.favorites_only;
+                if let Some(entity) = self.channel_filter_tab_model.iter()
+                    .find(|entity| self.channel_filter_tab_model.data::<bool>(*entity) == Some(&self.favorites_only)) {
+                    self.channel_filter_tab_model.activate(entity);
+                }
                 self.channel_filter_menu_open = false;
             }
             Message::ToggleChannelFilterMenu => {
@@ -3847,6 +3856,17 @@ fn status_row(
         .push(diagnostics)
         .spacing(4)
         .into()
+}
+
+fn build_channel_filter_tab_model(favorites_only: bool) -> cosmic::widget::segmented_button::SingleSelectModel {
+    let mut model = cosmic::widget::segmented_button::Model::builder();
+    for (label, selected) in [("All", false), ("Favourites", true)] {
+        model = model.insert(|builder| {
+            let item = builder.text(label).data(selected);
+            if selected == favorites_only { item.activate() } else { item }
+        });
+    }
+    model.build()
 }
 
 fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::SingleSelectModel {
