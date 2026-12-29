@@ -314,6 +314,35 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
     Url::parse(&format!("https://download.avm.de/tv/logos/{path}")).ok()
 }
 
+/// Build the same legacy logo URL used by the FRITZ!Box DVB-C web UI.
+/// AVM's DVB-C UI uses compact service-name filenames on tv.avm.de rather
+/// than the curated, underscored public download archive.
+pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
+    let lower = name.to_ascii_lowercase();
+    let mut filename = String::new();
+    let mut chars = lower.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            filename.push_str("and");
+        } else if ch.is_ascii_alphanumeric() {
+            filename.push(ch);
+        }
+        // AVM's legacy naming omits spaces, punctuation and non-ASCII
+        // characters rather than transliterating them.
+    }
+    if filename.is_empty() { return None; }
+    if quality == "hd" && !["hd", "uhd", "fhd"].iter().any(|suffix| filename.ends_with(suffix)) {
+        filename.push_str("hd");
+    }
+    filename.push_str(".png");
+    let path = match quality {
+        "radio" => format!("/tvapp/logos/radio/{filename}"),
+        "hd" => format!("/tvapp/logos/hd/{filename}"),
+        _ => format!("/tvapp/logos/{filename}"),
+    };
+    Url::parse(&format!("http://tv.avm.de{path}")).ok()
+}
+
 fn avm_logo_filename(name: &str) -> Option<String> {
     avm_logo_url(name, if name.to_ascii_lowercase().ends_with(" hd") { "hd" } else { "sd" })
         .and_then(|url| url.path_segments()?.last().map(str::to_owned))
@@ -417,6 +446,16 @@ fn header<'a>(response: &'a str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_the_same_compact_logo_paths_as_the_fritzbox_tv_ui() {
+        assert_eq!(fritzbox_logo_url("Kabel Eins Doku HD", "hd").unwrap().as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/kabeleinsdokuhd.png");
+        assert_eq!(fritzbox_logo_url("WDR Köln HD", "hd").unwrap().as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/wdrklnhd.png");
+        assert_eq!(fritzbox_logo_url("QVC Beauty & Style HD", "hd").unwrap().as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/qvcbeautyandstylehd.png");
+    }
 
     #[test]
     fn resolves_avm_aliases_for_hd_international_and_shopping_channels() {
