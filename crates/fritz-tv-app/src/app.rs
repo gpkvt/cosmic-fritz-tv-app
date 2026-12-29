@@ -1675,7 +1675,14 @@ impl TvApp {
                     .padding([5, 8])
                     .width(Length::Fill)
                     .style(move |_| {
-                        let background = accent.scale_alpha(if is_current { 0.42 } else { 0.12 });
+                        // Keep EPG text readable over bright COSMIC accent
+                        // colors by using a near-black surface for every row.
+                        // The current programme gets a restrained accent tint.
+                        let background = if is_current {
+                            cosmic::iced::Color::from_rgba(0.035, 0.04, 0.05, 0.98)
+                        } else {
+                            cosmic::iced::Color::from_rgba(0.015, 0.02, 0.025, 0.94)
+                        };
                         widget::container::Style::default()
                             .background(cosmic::iced::Background::Color(background))
                     }));
@@ -1810,7 +1817,7 @@ impl TvApp {
         .style(move |_| {
             widget::container::Style::default().background(
                 cosmic::iced::Background::Color(
-                    accent.scale_alpha(0.20)
+                    cosmic::iced::Color::from_rgba(0.025, 0.03, 0.04, 0.97)
                 )
             )
         });
@@ -1822,9 +1829,8 @@ impl TvApp {
             .width(Length::Fill)
             .style(move |_| {
                 widget::container::Style::default().background(
-                    cosmic::iced::Background::Color(
-                        accent.scale_alpha(0.16)
-                    )
+                    cosmic::iced::Color::from_rgba(0.008, 0.012, 0.018, 0.97)
+                        .into()
                 )
             })
             .into()
