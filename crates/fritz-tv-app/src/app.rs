@@ -6311,7 +6311,12 @@ async fn run_satip_stream(
     let mut received_packets = 0u64;
     // Keep unexpected RTP sources visible: silently discarding them can look
     // exactly like a dead SAT>IP stream even while UDP datagrams are arriving.
-    let mut unexpected_rtp_sources = HashMap::<SocketAddr, u64>::new();
+    let mut unexpected_rtp_sources = HashMap::<SocketAddr, (u64, u64, Option<u16>, Option<u32>)>::new();
+    let mut diagnostic_packets = 0u64;
+    let mut diagnostic_bytes = 0u64;
+    let mut last_rtp_sequence: Option<u16> = None;
+    let mut rtp_sequence_gaps = 0u64;
+    let mut rtp_sequence_reordered = 0u64;
     let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
@@ -6387,6 +6392,8 @@ async fn run_satip_stream(
     let mut service_names = HashMap::<u16, String>::new();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
+    let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
+    transport_diagnostics.tick().await;
     let mut requested_stop = false;
     let receive_result = loop {
         match tokio::select! {
@@ -6395,6 +6402,27 @@ async fn run_satip_stream(
             // stopped. Keep the RTSP session alive on an independent timer;
             // tying OPTIONS to an RTP receive timeout lets RTCP traffic starve
             // keepalives until the FRITZ!Box's 60-second session expires.
+            _ = transport_diagnostics.tick() => {
+                let unexpected = unexpected_rtp_sources.iter()
+                    .map(|(source, (count, bytes, sequence, ssrc))| {
+                        format!("{source}: {count} datagrams/{bytes} bytes, last seq={sequence:?}, SSRC={ssrc:08x?}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let last_rtp_age = rtp_activity.lock().ok()
+                    .and_then(|activity| activity.map(|at| at.elapsed().as_secs_f64()));
+                let accepted_rate = diagnostic_packets as f64 / 5.0;
+                let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
+                if let Ok(mut entries) = satip_log.lock() {
+                    entries.push(format!(
+                        "SAT>IP transport diagnostic: accepted RTP={diagnostic_packets} packets/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); last accepted RTP age={}s; sequence gaps/reordered={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets}; unexpected sources=[{}]",
+                        last_rtp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
+                        if unexpected.is_empty() { "none".into() } else { unexpected }
+                    ));
+                }
+                diagnostic_packets = 0;
+                diagnostic_bytes = 0;
+            }
             _ = keepalive.tick() => {
                 match lease.session().keep_alive().await {
                     Ok((request, response)) => {
@@ -6463,18 +6491,30 @@ async fn run_satip_stream(
         } {
             Ok((length, source)) => {
                 if source != expected_rtp {
-                    let count = unexpected_rtp_sources.entry(source).or_default();
-                    *count = count.saturating_add(1);
-                    if *count == 1 || *count % 100 == 0 {
+                    let stats = unexpected_rtp_sources.entry(source).or_insert((0, 0, None, None));
+                    stats.0 = stats.0.saturating_add(1);
+                    stats.1 = stats.1.saturating_add(length as u64);
+                    let packet_info = match RtpPacket::parse(&buffer[..length]) {
+                        Ok(packet) => {
+                            stats.2 = Some(packet.sequence_number);
+                            stats.3 = Some(packet.ssrc);
+                            format!("RTP PT={} seq={} timestamp={} SSRC={:08x}", packet.payload_type, packet.sequence_number, packet.timestamp, packet.ssrc)
+                        }
+                        Err(error) => format!("not valid RTP: {error}"),
+                    };
+                    if stats.0 == 1 || stats.0 % 100 == 0 {
                         if let Ok(mut entries) = satip_log.lock() {
                             entries.push(format!(
-                                "Unexpected SAT>IP RTP source {source}: {count} datagrams received; negotiated source is {expected_rtp}. These packets are being discarded."
+                                "Unexpected SAT>IP RTP source {source}: {} datagrams/{} bytes received; negotiated source is {expected_rtp}; last packet {packet_info}. Discarding.",
+                                stats.0, stats.1
                             ));
                         }
                     }
                     continue;
                 }
                 received_packets += 1;
+                diagnostic_packets += 1;
+                diagnostic_bytes += length as u64;
                 window_packets += 1;
                 window_bytes += length as u64;
                 *packet_sizes.entry(length).or_default() += 1;
@@ -6509,6 +6549,15 @@ async fn run_satip_stream(
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
                         valid_rtp_packets += 1;
+                        if let Some(previous) = last_rtp_sequence {
+                            let delta = packet.sequence_number.wrapping_sub(previous);
+                            if delta > 1 && delta < 0x8000 {
+                                rtp_sequence_gaps = rtp_sequence_gaps.saturating_add((delta - 1) as u64);
+                            } else if delta == 0 || delta >= 0x8000 {
+                                rtp_sequence_reordered = rtp_sequence_reordered.saturating_add(1);
+                            }
+                        }
+                        last_rtp_sequence = Some(packet.sequence_number);
                         packet
                     }
                     Err(error) => {
