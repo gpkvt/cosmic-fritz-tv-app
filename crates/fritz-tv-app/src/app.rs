@@ -3,7 +3,7 @@ use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
-use fritz_tv_store::{RecordingRule, Store};
+use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -137,6 +137,8 @@ pub enum Message {
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
+    ScheduleRecording(usize, i64),
+    RecordingSchedulerTick,
     AddSeriesRecording(usize),
     RemoveSeriesRecording(String, String),
     ReminderTick,
@@ -186,6 +188,7 @@ pub struct TvApp {
     volume: f64,
     muted: bool,
     programmes: Vec<Programme>,
+    scheduled_recordings: Vec<ScheduledRecording>,
     recording_rules: Vec<RecordingRule>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
@@ -319,6 +322,12 @@ impl cosmic::Application for TvApp {
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
         let page_tab_model = build_page_tab_model(log_tab_visible);
+        let scheduled_recordings = app_data_dir().ok().and_then(|dir| {
+            std::fs::create_dir_all(&dir).ok()?;
+            let store = Store::open(dir.join("tv.sqlite3")).ok()?;
+            let _ = store.recover_interrupted_recordings();
+            store.load_scheduled_recordings().ok()
+        }).unwrap_or_default();
         let mut app = Self {
             core,
             page: Page::Tv,
@@ -359,6 +368,7 @@ impl cosmic::Application for TvApp {
             volume: 1.0,
             muted: false,
             programmes: Vec::new(),
+            scheduled_recordings,
             recording_rules: load_recording_rules(),
             programme_index: HashMap::new(),
             guide_search: String::new(),
@@ -1069,6 +1079,7 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
+            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::RecordingSchedulerTick),
             cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
@@ -1752,6 +1763,94 @@ impl cosmic::Application for TvApp {
                     }) {
                         Ok(()) => self.status = format!("Reminder set for {} (5 minutes before start).", programme.title),
                         Err(error) => self.status = format!("Could not save reminder: {error}"),
+                    }
+                }
+            }
+            Message::ScheduleRecording(index, pre_roll_seconds) => {
+                if !matches!(pre_roll_seconds, 300 | 600) {
+                    self.status = "Choose a 5- or 10-minute recording lead-in.".into();
+                } else if let Some(programme) = self.programmes.get(index).cloned() {
+                    let now = chrono::Utc::now().timestamp();
+                    if programme.end <= now {
+                        self.status = "This programme has already ended.".into();
+                    } else if let Some(channel) = self.tv_channels.iter().find(|channel| programme_matches_channel(&programme, channel)) {
+                        let raw_url = if self.prefer_hd {
+                            channel.hd_url.as_deref().unwrap_or(&channel.url)
+                        } else { channel.sd_url.as_deref().unwrap_or(&channel.url) }.to_owned();
+                        let job = ScheduledRecording {
+                            programme_id: programme.id.clone(), channel_id: programme.channel_id.clone(),
+                            title: programme.title.clone(), raw_url, starts_at: programme.start, ends_at: programme.end,
+                            pre_roll_seconds, post_roll_seconds: 0, status: "pending".into(),
+                            recording_path: None, error: None,
+                        };
+                        let result = app_data_dir().and_then(|dir| {
+                            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                            let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                            store.schedule_recording(&job).map_err(|error| error.to_string())?;
+                            store.load_scheduled_recordings().map_err(|error| error.to_string())
+                        });
+                        match result {
+                            Ok(jobs) => {
+                                self.scheduled_recordings = jobs;
+                                let lead = pre_roll_seconds / 60;
+                                self.status = format!("Recording scheduled: {} · starts {} minutes before the programme. Keep the app running.", programme.title, lead);
+                                let _ = notify_rust::Notification::new().summary("Recording scheduled")
+                                    .body(&format!("{} · {} minute lead-in", programme.title, lead))
+                                    .appname("COSMIC FRITZ! TV").show();
+                            }
+                            Err(error) => self.status = format!("Could not schedule recording: {error}"),
+                        }
+                    } else {
+                        self.status = format!("No imported TV channel matches EPG channel ‘{}’.", programme.channel_id);
+                    }
+                }
+            }
+            Message::RecordingSchedulerTick => {
+                let now = chrono::Utc::now().timestamp();
+                if let Ok(dir) = app_data_dir() {
+                    if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
+                        if let Ok(jobs) = store.claim_due_recordings(now) {
+                            for job in jobs {
+                                if job.ends_at.saturating_add(job.post_roll_seconds) <= now {
+                                    let _ = store.update_scheduled_recording(&job.programme_id, "missed", None, Some("The app was not running during the recording window."));
+                                    continue;
+                                }
+                                let pools = self.tuner_pools.clone();
+                                let database = dir.join("tv.sqlite3");
+                                tokio::spawn(async move {
+                                    let (stop, receiver) = oneshot::channel();
+                                    let status = Arc::new(Mutex::new(format!("Scheduled recording: {}", job.title)));
+                                    let mut recording = Box::pin(crate::recording::record(
+                                        job.raw_url.clone(), job.title.clone(), pools, receiver, status,
+                                    ));
+                                    let deadline_seconds = job.ends_at.saturating_add(job.post_roll_seconds).saturating_sub(now).max(0) as u64;
+                                    let deadline = tokio::time::Instant::now() + Duration::from_secs(deadline_seconds);
+                                    let result = tokio::select! {
+                                        result = &mut recording => result,
+                                        _ = tokio::time::sleep_until(deadline) => {
+                                            let _ = stop.send(());
+                                            recording.await
+                                        }
+                                    };
+                                    if let Ok(store) = Store::open(database) {
+                                        match result {
+                                            Ok(path) => {
+                                                let path_text = path.to_string_lossy().to_string();
+                                                let _ = store.update_scheduled_recording(&job.programme_id, "completed", Some(&path_text), None);
+                                                let _ = notify_rust::Notification::new().summary("Recording completed")
+                                                    .body(&format!("{} was saved.", job.title)).appname("COSMIC FRITZ! TV").show();
+                                            }
+                                            Err(error) => {
+                                                let _ = store.update_scheduled_recording(&job.programme_id, "failed", None, Some(&error));
+                                                let _ = notify_rust::Notification::new().summary("Recording failed")
+                                                    .body(&format!("{}: {}", job.title, error)).appname("COSMIC FRITZ! TV").show();
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        self.scheduled_recordings = store.load_scheduled_recordings().unwrap_or_default();
                     }
                 }
             }
@@ -3670,8 +3769,14 @@ impl TvApp {
                         .push(widget::button::text(&programme.title)
                             .on_press(Message::GuideSelectChannel(channel_index)))
                         .push(widget::text::caption(format!("{start_label}–{end_label}")))
-                        .push(widget::button::text("Remind me")
-                            .on_press(Message::SetReminder(programme_index)));
+                        .push(widget::row::with_capacity(3)
+                            .push(widget::button::text("Remind")
+                                .on_press(Message::SetReminder(programme_index)))
+                            .push(widget::button::text("Record −5m")
+                                .on_press(Message::ScheduleRecording(programme_index, 300)))
+                            .push(widget::button::text("Record −10m")
+                                .on_press(Message::ScheduleRecording(programme_index, 600)))
+                            .spacing(4));
                     if is_current {
                         card = card.push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
                     }
@@ -3700,7 +3805,7 @@ impl TvApp {
                 }
                 let timeline_cell = widget::container(timeline)
                     .width(Length::Fixed(timeline_width))
-                    .height(Length::Fixed(112.0))
+                    .height(Length::Fixed(124.0))
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
                             cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.42)
