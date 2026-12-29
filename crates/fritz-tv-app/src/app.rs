@@ -6309,6 +6309,9 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
+    // Keep unexpected RTP sources visible: silently discarding them can look
+    // exactly like a dead SAT>IP stream even while UDP datagrams are arriving.
+    let mut unexpected_rtp_sources = HashMap::<SocketAddr, u64>::new();
     let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
@@ -6494,6 +6497,15 @@ async fn run_satip_stream(
         } {
             Ok((length, source)) => {
                 if source != expected_rtp {
+                    let count = unexpected_rtp_sources.entry(source).or_default();
+                    *count = count.saturating_add(1);
+                    if *count == 1 || *count % 100 == 0 {
+                        if let Ok(mut entries) = satip_log.lock() {
+                            entries.push(format!(
+                                "Unexpected SAT>IP RTP source {source}: {count} datagrams received; negotiated source is {expected_rtp}. These packets are being discarded."
+                            ));
+                        }
+                    }
                     continue;
                 }
                 received_packets += 1;
