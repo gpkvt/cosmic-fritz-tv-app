@@ -194,7 +194,7 @@ mod tests {
 }
 
 
-/// Start a paced MPEG-TS reader for a saved or still-growing recording.
+/// Start a clock-driven MPEG-TS reader for a saved or still-growing recording.
 ///
 /// The growing flag keeps the reader waiting at the current file end; completed
 /// files send EOS to GStreamer once their final packet has been delivered. Pausing
