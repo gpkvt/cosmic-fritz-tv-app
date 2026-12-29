@@ -203,15 +203,17 @@ pub fn spawn_recording_reader(
                     continue;
                 }
 
-                let next = cursor.lock().ok().and_then(|mut slot| {
-                    let reader = slot.as_mut()?;
+                let next = cursor.lock().ok().map(|mut slot| {
+                    let reader = slot.as_mut().ok_or_else(|| super::PlaybackError::Stream(
+                        "Recording playback cursor is unavailable".into()
+                    ))?;
                     match reader.read_next(64 * 1024) {
                         Ok(Some(bytes)) => {
                             // Keep the cursor lock through push so a seek can
                             // pause, flush the pipeline, and reposition without
                             // an already-read pre-seek chunk arriving afterward.
-                            input.push_ts(&bytes).map(|_| Some(bytes))
-                                .map_err(|error| error)
+                            input.push_ts(&bytes)?;
+                            Ok(Some(bytes))
                         }
                         Ok(None) => Ok(None),
                         Err(error) => Err(super::PlaybackError::Stream(format!(
@@ -244,11 +246,9 @@ pub fn spawn_recording_reader(
                         break;
                     }
                     Some(Err(error)) => return Err(error),
-                    None => {
-                        return Err(super::PlaybackError::Stream(
-                            "Recording playback cursor is unavailable".into()
-                        ));
-                    }
+                    None => return Err(super::PlaybackError::Stream(
+                        "Recording playback cursor is unavailable".into()
+                    )),
                 }
             }
             Ok(())
