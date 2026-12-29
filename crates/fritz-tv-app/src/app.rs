@@ -2609,6 +2609,8 @@ impl cosmic::Application for TvApp {
                     self.recording_task.take();
                     self.recording_stop = None;
                     self.recording_active = false;
+                    self.recording_growing.store(false, Ordering::Release);
+                    if let Ok(mut path) = self.recording_current_path.lock() { *path = None; }
                     if let Ok(value) = self.recording_status.lock() {
                         self.status = value.clone();
                     }
