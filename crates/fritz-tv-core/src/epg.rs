@@ -41,7 +41,7 @@ fn normalized_programme_text(value: &str) -> String {
 pub fn programmes_are_duplicates(left: &Programme, right: &Programme) -> bool {
     if left.channel_id != right.channel_id
         || normalized_programme_text(&left.title) != normalized_programme_text(&right.title)
-        || left.start.abs_diff(right.start) > EPG_DUPLICATE_START_TOLERANCE_SECONDS
+        || left.start.abs_diff(right.start) > EPG_DUPLICATE_START_TOLERANCE_SECONDS as u64
     {
         return false;
     }
