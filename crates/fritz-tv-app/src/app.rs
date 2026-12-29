@@ -1963,7 +1963,26 @@ impl TvApp {
                     .unwrap_or_else(|| "--:--".into())
             };
             if let Some(programme) = current_show {
-                heading = heading.push(widget::text::caption(format!("{} · started {}", programme.title, clock(programme.start))));
+                let elapsed = now.saturating_sub(programme.start).max(0);
+                let ago = if elapsed < 60 {
+                    "just now".to_owned()
+                } else if elapsed < 3600 {
+                    format!("{} min ago", elapsed / 60)
+                } else if elapsed < 86400 {
+                    let hours = elapsed / 3600;
+                    let minutes = (elapsed % 3600) / 60;
+                    if minutes == 0 { format!("{} hr ago", hours) }
+                    else { format!("{} hr {} min ago", hours, minutes) }
+                } else {
+                    let days = elapsed / 86400;
+                    let hours = (elapsed % 86400) / 3600;
+                    if hours == 0 { format!("{} days ago", days) }
+                    else { format!("{} days {} hr ago", days, hours) }
+                };
+                heading = heading.push(widget::text::caption(format!(
+                    "{} · started {} · {}",
+                    programme.title, clock(programme.start), ago
+                )));
             }
             if let Some(programme) = next_show {
                 heading = heading.push(widget::text::caption(format!("Next: {} · starts {}", programme.title, clock(programme.start))));
