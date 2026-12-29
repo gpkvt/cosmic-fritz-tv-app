@@ -3564,9 +3564,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 fn video_shader_view(frame: &VideoFrame) -> Element<'_, Message> {
-    cosmic::iced::widget::shader::Shader::new(VideoProgram { frame: frame.clone() })
+    // The shader fills the available viewport, while its fragment shader
+    // letterboxes/pillarboxes the source around the viewport centre using
+    // the frame's display aspect ratio. Keep the viewport itself centred on
+    // both axes so fullscreen, main preview and floating PiP share the same
+    // no-stretch/no-crop behavior.
+    let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
+        VideoProgram { frame: frame.clone() },
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
+    widget::container(video)
         .width(Length::Fill)
         .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
         .into()
 }
 
