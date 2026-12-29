@@ -193,11 +193,10 @@ impl TimeshiftStore {
                 }
             }
 
-            let write_offset = state.current_length;
+            // The active segment is append-only. Its file cursor already
+            // follows current_length, so avoid a seek and flush per batch.
             let file = state.current.as_mut().expect("segment opened above");
-            file.seek(SeekFrom::Start(write_offset))?;
             file.write_all(&bytes[..take])?;
-            file.flush()?;
             state.current_length += take as u64;
             state.next_offset += take as u64;
             let current_length = state.current_length;
