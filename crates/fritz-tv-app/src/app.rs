@@ -2569,7 +2569,7 @@ impl TvApp {
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 12.0.into() }))
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.30), width: 1.0, radius: 7.0.into() }))
                             .into()
                     })
                     .unwrap_or_else(|| {
@@ -3069,7 +3069,7 @@ impl TvApp {
     }
 
     fn radio_page(&self) -> Element<'_, Message> {
-        let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(3);
+        let mut stations = widget::column::with_capacity(self.radio_channels.len().max(2)).spacing(1);
         stations = stations.push(widget::row::with_capacity(2)
             .push(widget::text::title3("YOUR STATIONS"))
             .push(widget::button::text(if self.favorites_only { "Show all" } else { "★ Favourites" }).on_press(Message::ToggleFavoritesOnly))
@@ -3088,8 +3088,8 @@ impl TvApp {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Fixed(36.0)).height(Length::Fixed(36.0)))
-                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
+                             .width(Length::Fixed(30.0)).height(Length::Fixed(30.0)))
+                            .width(Length::Fixed(34.0)).height(Length::Fixed(34.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -3099,7 +3099,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("♫"))
-                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
+                            .width(Length::Fixed(34.0)).height(Length::Fixed(34.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
                                 .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
@@ -3109,7 +3109,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Fixed(42.0)).height(Length::Fixed(42.0))
+                            .width(Length::Fixed(34.0)).height(Length::Fixed(34.0))
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::ChannelPointerPress(Page::Radio, index))
@@ -3121,7 +3121,7 @@ impl TvApp {
                 let drag_handle: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(widget::text::caption("⠿"))
-                            .width(Length::Fixed(14.0)).height(Length::Fixed(28.0))
+                            .width(Length::Fixed(10.0)).height(Length::Fixed(20.0))
                             .center_y(Length::Fill).center_x(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Radio, index))
@@ -3132,19 +3132,19 @@ impl TvApp {
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(station.url.clone()))
-                        .width(Length::Fixed(24.0)))
+                        .width(Length::Fixed(18.0)))
                     .align_y(Alignment::Center);
                 stations = stations.push(widget::container(
                     widget::row::with_capacity(3)
                         .push(drag_handle)
                         .push(selected)
                         .push(actions)
-                        .spacing(3)
+                        .spacing(1)
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                 )
                 .width(Length::Fill)
-                .padding([0, 2, 0, 0]));
+                .padding(0));
             }
         }
 
