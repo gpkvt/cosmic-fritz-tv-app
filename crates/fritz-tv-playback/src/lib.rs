@@ -457,14 +457,14 @@ impl Player {
         // Bounded back-pressure is preferable to silently losing A/V data.
         video_queue.set_property_from_str("leaky", "no");
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
-        // Decoded frames are no longer codec reference data. Keep only a tiny
-        // newest-frame queue here: if deinterlacing falls behind, discard stale
-        // decoded frames rather than back-pressuring the decoder and RTP input.
+        // Preserve sequential decoded frames through deinterlacing: dropping
+        // fields before this stage damages motion reconstruction. Bound this
+        // hand-off by a few frames and apply freshness dropping afterwards.
         let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
         video_decode_queue.set_property("max-size-time", 0u64);
         video_decode_queue.set_property("max-size-bytes", 0u32);
-        video_decode_queue.set_property("max-size-buffers", 1u32);
-        video_decode_queue.set_property_from_str("leaky", "downstream");
+        video_decode_queue.set_property("max-size-buffers", 3u32);
+        video_decode_queue.set_property_from_str("leaky", "no");
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
@@ -565,7 +565,7 @@ impl Player {
         }
         pipeline.add_many(&[
             &prebuffer_queue, &demux, &video_queue, &video_decode,
-            &video_decode_queue, &deinterlace, &video_convert, &video_sink_element, &audio_queue, &audio_decode,
+            &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
@@ -604,7 +604,8 @@ impl Player {
         prebuffer_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
-        deinterlace.link(&video_convert)?;
+        deinterlace.link(&video_output_queue)?;
+        video_output_queue.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
         audio_convert.link(&audio_resample)?;
