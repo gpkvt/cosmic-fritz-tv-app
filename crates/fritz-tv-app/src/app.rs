@@ -3639,7 +3639,7 @@ impl TvApp {
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text("−30 s").on_press(Message::SeekRecording(-30)))
                 .push(widget::button::text("+30 s").on_press(Message::SeekRecording(30)))
-                .push(widget::button::text("Go Live").on_press(Message::RecordingGoLive))
+                .push(widget::button::text(if self.recording_playback_growing.load(Ordering::Acquire) { "Go Live" } else { "Go to End" }).on_press(Message::RecordingGoLive))
                 .push(widget::button::text("Stop").on_press(Message::StopRecordingPlayback))
                 .spacing(8).align_y(Alignment::Center);
             content = content.push(widget::container(controls)
