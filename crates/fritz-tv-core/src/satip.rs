@@ -284,7 +284,11 @@ impl RtspSession {
     /// sent on a separate TCP connection, even when the Session header matches.
     pub async fn keep_alive(&self) -> Result<(), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
-        let uri = self.stream_uri();
+        // SAT>IP 1.2 specifies the server root as the OPTIONS request URI
+        // used to maintain a session. The stream-specific URI is used for
+        // PLAY/TEARDOWN, but some SAT>IP servers do not refresh the session
+        // timeout when OPTIONS is sent to /stream=<id>.
+        let uri = format!("rtsp://{}/", self.target.server);
         let req = format!("OPTIONS {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
         let mut control = self.control.lock().await;
         let response = exchange(&mut control, &req, self.target.timeout).await?;
