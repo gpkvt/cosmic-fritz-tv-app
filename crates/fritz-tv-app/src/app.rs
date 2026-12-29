@@ -348,17 +348,21 @@ impl cosmic::Application for TvApp {
                 fullscreen = fullscreen.push(overlay);
             }
             if self.selected_channel_page == Some(Page::Tv) {
-                let controls: Element<'_, Message> = widget::row::with_capacity(3)
+                let mut controls = widget::row::with_capacity(4)
                     .push(widget::button::text(if self.programme_info_visible { "Hide info" } else { "Info" })
                         .on_press(Message::ToggleProgrammeInfo))
                     .push(widget::button::text("⛶").on_press(Message::ToggleFullscreen))
                     .push(widget::button::text(if self.playback_paused { "▶" } else { "⏸" })
-                        .on_press(Message::TogglePlaybackPause))
-                    .push(if self.selected_channel.and_then(|index| self.tv_channels.get(index)).is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some()) {
-                        widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press(Message::ToggleChannelQuality)
-                    } else { widget::button::text("Quality").on_press(Message::Noop) })
-                    .spacing(6)
-                    .into();
+                        .on_press(Message::TogglePlaybackPause));
+                if self.selected_channel.and_then(|index| self.tv_channels.get(index))
+                    .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some())
+                {
+                    controls = controls.push(
+                        widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                            .on_press(Message::ToggleChannelQuality)
+                    );
+                }
+                let controls: Element<'_, Message> = controls.spacing(6).into();
                 let info_toggle: Element<'_, Message> = widget::container(controls)
                     .width(Length::Fill)
                     .height(Length::Fill)
