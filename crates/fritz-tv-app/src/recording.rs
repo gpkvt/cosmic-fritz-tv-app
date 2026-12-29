@@ -49,9 +49,13 @@ pub async fn record(
     status: Arc<Mutex<String>>,
 ) -> Result<PathBuf, String> {
     let url = url::Url::parse(&raw_url).map_err(|error| error.to_string())?;
-    let params = DvbCParams::from_satip_url(&url)
+    let mut params = DvbCParams::from_satip_url(&url)
         .map_err(|error| error.to_string())?
         .ok_or("Direct recording currently requires a SAT>IP DVB-C channel")?;
+    // Request every PID on the tuned multiplex so the recording retains
+    // Teletext (including page 888) and DVB subtitle streams, even when the
+    // imported channel URL only listed video/audio and EPG PIDs.
+    params.pids = "all".into();
     let host = url.host_str().ok_or("SAT>IP URL has no server host")?.to_owned();
     let port = url.port().unwrap_or(554);
     let mut addresses = tokio::net::lookup_host((host.as_str(), port)).await
