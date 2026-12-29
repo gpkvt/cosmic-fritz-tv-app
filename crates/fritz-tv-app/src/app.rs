@@ -2825,8 +2825,8 @@ impl TvApp {
     }
 
     fn channel_page<'a>(&'a self, channels: &'a [ChannelEntry]) -> Element<'a, Message> {
-        const RAIL_WIDTH: f32 = 196.0;
-        const CARD_WIDTH: f32 = 176.0;
+        const RAIL_WIDTH: f32 = 320.0;
+        const CARD_WIDTH: f32 = 300.0;
         const CARD_HEIGHT: f32 = 76.0;
         const LOGO_WIDTH: f32 = 160.0;
         const LOGO_HEIGHT: f32 = 60.0;
@@ -3084,7 +3084,7 @@ impl TvApp {
             .push(widget::container(right)
                 .width(Length::Fill)
                 .height(Length::Fill))
-            .spacing(20)
+            .spacing(0)
             .height(Length::Fill)
             .into()
     }
