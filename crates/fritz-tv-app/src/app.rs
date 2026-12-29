@@ -66,6 +66,10 @@ pub enum Message {
     StopPlayback,
     StartRecording,
     StopRecording,
+    EditRecording(String),
+    RecordingEditTitleChanged(String),
+    SaveRecordingTitle,
+    CancelRecordingEdit,
     ToggleMute,
     VolumeDown,
     VolumeUp,
@@ -163,6 +167,8 @@ pub struct TvApp {
     recording_stop: Option<oneshot::Sender<()>>,
     recording_active: bool,
     recording_status: Arc<Mutex<String>>,
+    recording_editing: Option<String>,
+    recording_edit_title: String,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     satip_tuner_ready: Arc<AtomicBool>,
@@ -313,6 +319,8 @@ impl cosmic::Application for TvApp {
             recording_stop: None,
             recording_active: false,
             recording_status: Arc::new(Mutex::new("No active recording".into())),
+            recording_editing: None,
+            recording_edit_title: String::new(),
             epg_scan_task: None,
             tuner_pools: Arc::new(Mutex::new(HashMap::new())),
             satip_tuner_ready: Arc::new(AtomicBool::new(false)),
@@ -1717,6 +1725,27 @@ impl cosmic::Application for TvApp {
                     self.status = "Select a SAT>IP TV channel before recording.".into();
                 }
             }
+            Message::EditRecording(filename) => {
+                self.recording_edit_title = filename.strip_suffix(".ts").unwrap_or(&filename).to_owned();
+                self.recording_editing = Some(filename);
+            }
+            Message::RecordingEditTitleChanged(value) => self.recording_edit_title = value,
+            Message::CancelRecordingEdit => {
+                self.recording_editing = None;
+                self.recording_edit_title.clear();
+            }
+            Message::SaveRecordingTitle => {
+                if let Some(filename) = self.recording_editing.clone() {
+                    match crate::recording::rename_recording(&filename, &self.recording_edit_title) {
+                        Ok(new_filename) => {
+                            self.recording_editing = None;
+                            self.recording_edit_title.clear();
+                            self.status = format!("Recording renamed to {new_filename}.");
+                        }
+                        Err(error) => self.status = format!("Could not rename recording: {error}"),
+                    }
+                }
+            }
             Message::StopRecording => {
                 if let Some(stop) = self.recording_stop.take() {
                     let _ = stop.send(());
@@ -2457,105 +2486,130 @@ impl TvApp {
         let now = chrono::Utc::now().timestamp();
         let bitrate_mbps = self.recording_bitrate_mbps.trim().parse::<f64>()
             .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
+        const START_MARGIN: i64 = 5 * 60;
+        const END_MARGIN: i64 = 10 * 60;
         let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
         let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
         let mut count = 0usize;
         let mut total_bytes = 0u128;
 
-        // Show every persisted rule, including rules with no matching EPG entry
-        // in the current guide window. Rule management must not depend on EPG.
         for rule in &self.recording_rules {
             let matching: Vec<_> = self.programmes.iter().filter(|programme|
                 programme.start > now
                     && programme.title.eq_ignore_ascii_case(&rule.title)
                     && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
             ).collect();
-            rule_rows = rule_rows.push(widget::row::with_capacity(3)
-                .push(widget::column::with_capacity(2)
-                    .push(widget::text::body(&rule.title))
-                    .push(widget::text::caption(&rule.channel_id))
-                    .width(Length::Fill)
-                    .spacing(2))
-                .push(widget::text::caption(format!(
-                    "{} future match(es)", matching.len()
-                )))
-                .push(widget::button::text("Remove")
-                    .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
-                .spacing(16).align_y(Alignment::Center));
+            rule_rows = rule_rows.push(widget::container(
+                widget::row::with_capacity(3)
+                    .push(widget::column::with_capacity(2)
+                        .push(widget::text::body(&rule.title))
+                        .push(widget::text::caption(&rule.channel_id))
+                        .width(Length::Fill).spacing(2))
+                    .push(widget::text::caption(format!("{} future match(es)", matching.len())))
+                    .push(widget::button::text("Remove")
+                        .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
+                    .spacing(16).align_y(Alignment::Center)
+            ).padding(10));
 
             for programme in matching {
                 count += 1;
-                let duration_seconds = programme.end.saturating_sub(programme.start).max(0) as f64;
-                let estimated_bytes = (duration_seconds * bitrate_mbps * 1_000_000.0 / 8.0)
+                let padded_duration = programme.end.saturating_sub(programme.start)
+                    .saturating_add(START_MARGIN + END_MARGIN).max(0) as f64;
+                let estimated_bytes = (padded_duration * bitrate_mbps * 1_000_000.0 / 8.0)
                     .max(0.0).min(u64::MAX as f64) as u64;
                 total_bytes = total_bytes.saturating_add(estimated_bytes as u128);
                 let estimated_size = format_storage_size(estimated_bytes);
-                let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                let start = chrono::DateTime::from_timestamp(programme.start.saturating_sub(START_MARGIN), 0)
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
                     .unwrap_or_else(|| "Time unavailable".into());
-                upcoming_rows = upcoming_rows.push(widget::row::with_capacity(2)
-                    .push(widget::column::with_capacity(2)
-                        .push(widget::text::body(&programme.title))
-                        .push(widget::text::caption(format!("{} · {start}", rule.channel_id)))
-                        .width(Length::Fill)
-                        .spacing(2))
-                    .push(widget::text::caption(format!("Estimated {estimated_size}")))
-                    .spacing(16).align_y(Alignment::Center));
+                let end = chrono::DateTime::from_timestamp(programme.end.saturating_add(END_MARGIN), 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                    .unwrap_or_else(|| "--:--".into());
+                upcoming_rows = upcoming_rows.push(widget::container(
+                    widget::row::with_capacity(2)
+                        .push(widget::column::with_capacity(3)
+                            .push(widget::text::body(&programme.title))
+                            .push(widget::text::caption(format!("{} · {start}–{end}", rule.channel_id)))
+                            .push(widget::text::caption("5 min early · 10 min late"))
+                            .width(Length::Fill).spacing(2))
+                        .push(widget::text::caption(format!("~{estimated_size}")))
+                        .spacing(16).align_y(Alignment::Center)
+                ).padding(10));
             }
         }
 
-        let total_size = format_storage_size(total_bytes.min(u64::MAX as u128) as u64);
-        let recording_status = self.recording_status.lock().map(|value| value.clone()).unwrap_or_else(|_| "Recording status unavailable".into());
-        let recording_controls: Element<'_, Message> = if self.recording_active {
-            widget::row::with_capacity(2)
-                .push(widget::text::body(recording_status).width(Length::Fill))
-                .push(widget::button::text("■  Stop recording").on_press(Message::StopRecording))
-                .align_y(Alignment::Center)
-                .into()
-        } else {
-            widget::text::body(recording_status).into()
-        };
-        let mut content = widget::column::with_capacity(12)
-            .push(widget::text::title1("Recordings"))
-            .push(widget::text::title3("Live recording"))
-            .push(recording_controls)
-            .push(widget::text::caption("Manual SAT>IP recordings are saved as original MPEG-TS files in ~/Videos/COSMIC FRITZ TV. A separate tuner is used; all multiplex PIDs are captured to retain Teletext and DVB subtitles, so files can be larger than single-service recordings."))
-            .push(widget::text::title3("Series rules"))
-            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
         let saved_recordings = crate::recording::list_recordings();
         let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
         if saved_recordings.is_empty() {
             saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
         } else {
-            for (name, bytes) in saved_recordings {
-                saved_rows = saved_rows.push(widget::row::with_capacity(2)
-                    .push(widget::text::body(name).width(Length::Fill))
-                    .push(widget::text::caption(format_storage_size(bytes)))
-                    .align_y(Alignment::Center));
+            for (filename, bytes) in saved_recordings {
+                let title = filename.strip_suffix(".ts").unwrap_or(&filename);
+                let row: Element<'_, Message> = if self.recording_editing.as_deref() == Some(filename.as_str()) {
+                    widget::column::with_capacity(2)
+                        .push(widget::text_input("Recording title", &self.recording_edit_title)
+                            .on_input(Message::RecordingEditTitleChanged).width(Length::Fill))
+                        .push(widget::row::with_capacity(2)
+                            .push(widget::button::text("Save title").on_press(Message::SaveRecordingTitle))
+                            .push(widget::button::text("Cancel").on_press(Message::CancelRecordingEdit))
+                            .spacing(8))
+                        .spacing(6).into()
+                } else {
+                    widget::row::with_capacity(3)
+                        .push(widget::column::with_capacity(2)
+                            .push(widget::text::body(title))
+                            .push(widget::text::caption(format_storage_size(bytes)))
+                            .width(Length::Fill).spacing(2))
+                        .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
+                        .align_y(Alignment::Center).into()
+                };
+                saved_rows = saved_rows.push(widget::container(row).padding(10));
             }
         }
-        content = content
-            .push(widget::text::title3("Saved recordings"))
-            .push(widget::scrollable(saved_rows).height(Length::Fixed(160.0)));
+
+        let recording_status = self.recording_status.lock().map(|value| value.clone())
+            .unwrap_or_else(|_| "Recording status unavailable".into());
+        let recording_controls: Element<'_, Message> = if self.recording_active {
+            widget::row::with_capacity(2)
+                .push(widget::text::body(recording_status).width(Length::Fill))
+                .push(widget::button::text("■  Stop recording").on_press(Message::StopRecording))
+                .align_y(Alignment::Center).into()
+        } else {
+            widget::text::body(recording_status).into()
+        };
+
+        let mut content = widget::column::with_capacity(12)
+            .push(widget::text::title1("Recordings"))
+            .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recordings.len(), self.recording_rules.len())))
+            .push(widget::container(widget::column::with_capacity(2)
+                .push(widget::text::title3("Current recording"))
+                .push(recording_controls)
+                .padding(12))
+                .width(Length::Fill))
+            .push(widget::text::title3("Recording library"))
+            .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
+            .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
+            .push(widget::text::title3("Series rules"))
+            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
         if self.recording_rules.is_empty() {
             content = content.push(widget::text::body(
                 "No series rules saved. Open programme information on a show and choose Record all future occurrences."
             ));
         } else {
-            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(180.0)));
+            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(150.0)));
         }
         content = content
-            .push(widget::text::title3("Upcoming recordings"))
-            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size}")))
-            .push(widget::text::caption(format!("Based on {bitrate_mbps:.1} Mbps average bitrate across scheduled programmes.")));
+            .push(widget::text::title3("Upcoming recording windows"))
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
+            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
         if count == 0 {
             content = content.push(widget::text::body(
-                "No matching future EPG occurrences are currently available. All saved rules remain listed above and will match new guide data."
+                "No matching future EPG occurrences are currently available. Saved rules remain available for future guide updates."
             ));
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules and upcoming EPG matches are still planning entries; automatic scheduled recording is not enabled yet. Manual recordings are captured directly from SAT>IP without transcoding."))
+        content.push(widget::text::caption("Series rules currently identify future matches; automatic scheduled capture is not active yet. When scheduled capture is enabled, these pre-roll and post-roll margins are the required recording window. Manual recordings still capture SAT>IP directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
