@@ -8,7 +8,10 @@ pub fn list_recordings() -> Vec<(String, u64)> {
     let mut files = entries.filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("ts") { return None; }
+            if path.extension().and_then(|value| value.to_str()) != Some("ts")
+                || path.file_name().and_then(|value| value.to_str()).is_some_and(|name| name.ends_with(".partial.ts")) {
+                return None;
+            }
             let metadata = entry.metadata().ok()?;
             if !metadata.is_file() { return None; }
             Some((path.file_name()?.to_string_lossy().into_owned(), metadata.len(), metadata.modified().ok()))
