@@ -483,10 +483,6 @@ impl TunerPool {
         Self::new(server, count, first_rtp_port)
     }
 
-    pub fn capacity(&self) -> usize {
-        self.permits.available_permits()
-            + self.available_ports.lock().map(|ports| ports.len()).unwrap_or(0)
-    }
     pub fn new(server: SocketAddr, max_tuners: usize, first_rtp_port: u16) -> Result<Self, SatIpError> {
         if max_tuners == 0 {
             return Err(SatIpError::Protocol("tuner pool must contain at least one tuner".into()));
