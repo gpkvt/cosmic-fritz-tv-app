@@ -53,6 +53,7 @@ pub enum Message {
     LibraryLoaded(Result<(Vec<ChannelData>, Vec<ChannelData>), String>),
     DownloadAllChannelLogos,
     ChannelLogosDownloaded(Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String>),
+    ChannelLogoProgressTick,
     FrameTick,
     TeletextImagePrepared(u64, Option<VideoImageHandle>),
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
@@ -167,6 +168,8 @@ pub struct TvApp {
     auto_delete_viewed: bool,
     auto_delete_older: bool,
     recording_retention_days: String,
+    logo_download_active: bool,
+    logo_download_progress: Arc<Mutex<(usize, usize)>>,
     log_entries: Vec<String>,
 }
 
@@ -287,6 +290,8 @@ impl cosmic::Application for TvApp {
             clear_channels_on_import: false,
             fritzbox_discovery_progress: Arc::new(Mutex::new(None)),
             fritzbox_discovery_active: false,
+            logo_download_active: false,
+            logo_download_progress: Arc::new(Mutex::new((0, 0))),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
@@ -451,6 +456,10 @@ impl cosmic::Application for TvApp {
         if self.fritzbox_discovery_active {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
                 .map(|_| Message::FritzBoxDiscoveryTick));
+        }
+        if self.logo_download_active {
+            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(250))
+                .map(|_| Message::ChannelLogoProgressTick));
         }
         if self.playback_active {
             // Only refresh video at its decoded frame cadence while the TV page
@@ -851,13 +860,27 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::DownloadAllChannelLogos => {
-                self.status = "Downloading channel logos…".into();
+                if self.logo_download_active { return Task::none(); }
+                self.logo_download_active = true;
+                if let Ok(mut progress) = self.logo_download_progress.lock() { *progress = (0, 0); }
+                self.status = "Preparing channel logo download…".into();
                 self.record_status();
-                return cosmic::task::future(async {
-                    Message::ChannelLogosDownloaded(download_all_channel_logos().await)
+                let progress = self.logo_download_progress.clone();
+                return cosmic::task::future(async move {
+                    Message::ChannelLogosDownloaded(download_all_channel_logos(progress).await)
                 });
             }
-            Message::ChannelLogosDownloaded(result) => match result {
+            Message::ChannelLogoProgressTick => {
+                if let Ok(progress) = self.logo_download_progress.lock() {
+                    let (done, total) = *progress;
+                    if total > 0 {
+                        self.status = format!("Downloading channel logos… {done}/{total} channels checked ({}%).", done.saturating_mul(100) / total);
+                    }
+                }
+            }
+            Message::ChannelLogosDownloaded(result) => {
+                self.logo_download_active = false;
+                match result {
                 Ok((tv, radio, downloaded, total)) => {
                     self.tv_channels = tv.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
                     self.radio_channels = radio.into_iter().map(|(name, detail, url, logo, tvg_id, hd_url, sd_url, _variant_hint)| ChannelEntry { name, detail, url, logo, tvg_id, hd_url, sd_url }).collect();
@@ -865,6 +888,7 @@ impl cosmic::Application for TvApp {
                     self.record_status();
                 }
                 Err(error) => self.status = format!("Could not download channel logos: {error}"),
+                }
             },
             Message::LibraryLoaded(result) => match result {
                 Ok((tv, radio)) => {
@@ -2053,8 +2077,11 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("Retention preferences are saved now. Automatic cleanup will take effect when local recording and watched-status tracking are implemented."))
             .push(widget::text::title3("Channel logos"))
-            .push(widget::button::text("Download all channel logos").on_press(Message::DownloadAllChannelLogos))
-            .push(widget::text::caption("Downloads and caches available logos for all imported TV and radio channels."))
+            .push(widget::button::text(if self.logo_download_active { "Downloading logos…" } else { "Download all channel logos" }).on_press(Message::DownloadAllChannelLogos))
+            .push(widget::text::caption(if self.logo_download_active {
+                let (done, total) = self.logo_download_progress.lock().map(|progress| *progress).unwrap_or((0, 0));
+                format!("Downloading and caching logos: {done} of {total} channels checked ({}%).", if total > 0 { done.saturating_mul(100) / total } else { 0 })
+            } else { "Downloads and caches available logos for all imported TV and radio channels.".into() }))
             .push(widget::text::title3("TV and radio sources"))
             .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD, SD and radio channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
@@ -2801,16 +2828,31 @@ async fn import_playlist(clear_existing: bool) -> Result<(Vec<ChannelData>, Vec<
     Ok((tv, radio, path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
 }
 
-async fn download_all_channel_logos() -> Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String> {
+async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Result<(Vec<ChannelData>, Vec<ChannelData>, usize, usize), String> {
     let database = app_data_dir()?.join("tv.sqlite3");
     if !database.exists() {
         return Ok((Vec::new(), Vec::new(), 0, 0));
     }
     let store = Store::open(database).map_err(|error| error.to_string())?;
     let channels = store.load_channels().map_err(|error| error.to_string())?;
-    let tv = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Tv)).await;
-    let radio = channel_entries(channels.iter().filter(|channel| channel.kind == fritz_tv_core::ChannelKind::Radio)).await;
-    let total = tv.len() + radio.len();
+    let total = channels.len();
+    if let Ok(mut state) = progress.lock() { *state = (0, total); }
+    let mut tv_raw = Vec::new();
+    let mut radio_raw = Vec::new();
+    let mut completed = 0usize;
+    for batch in channels.chunks(8) {
+        let logos = futures_util::future::join_all(batch.iter().map(|channel| cached_logo(channel.logo.as_ref()))).await;
+        for (channel, logo) in batch.iter().zip(logos) {
+            let detail = channel.group.clone().unwrap_or_else(|| channel.url.host_str().unwrap_or("Stream").to_owned());
+            let entry = (channel.name.clone(), detail, channel.url.to_string(), logo, channel.tvg_id.clone(), None, None,
+                channel.attributes.get("cosmic-fritz-tv-quality").and_then(|quality| match quality.as_str() { "hd" => Some(true), "sd" => Some(false), _ => None }));
+            if channel.kind == fritz_tv_core::ChannelKind::Tv { tv_raw.push(entry); } else { radio_raw.push(entry); }
+            completed += 1;
+        }
+        if let Ok(mut state) = progress.lock() { *state = (completed, total); }
+    }
+    let tv = group_channel_variants(tv_raw);
+    let radio = group_channel_variants(radio_raw);
     let downloaded = tv.iter().chain(radio.iter()).filter(|channel| channel.3.is_some()).count();
     Ok((tv, radio, downloaded, total))
 }
