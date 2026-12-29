@@ -259,10 +259,25 @@ impl Player {
         // Bounded back-pressure is preferable to silently losing A/V data.
         video_queue.set_property_from_str("leaky", "no");
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        // Decoded frames are no longer codec reference data. Keep only a tiny
+        // newest-frame queue here: if deinterlacing falls behind, discard stale
+        // decoded frames rather than back-pressuring the decoder and RTP input.
+        let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
+        video_decode_queue.set_property("max-size-time", 0u64);
+        video_decode_queue.set_property("max-size-bytes", 0u32);
+        video_decode_queue.set_property("max-size-buffers", 2u32);
+        video_decode_queue.set_property_from_str("leaky", "downstream");
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
+        // Separate deinterlacing from colour conversion and the CPU frame copy
+        // performed by appsink. Only the newest two decoded frames are retained.
+        let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
+        video_output_queue.set_property("max-size-time", 0u64);
+        video_output_queue.set_property("max-size-bytes", 0u32);
+        video_output_queue.set_property("max-size-buffers", 2u32);
+        video_output_queue.set_property_from_str("leaky", "downstream");
         // Let GStreamer honour the interlace flags carried by the stream.
         // Forcing a deinterlacer on incorrectly flagged/progressive frames can
         // itself create combing, flicker and unstable output.
@@ -336,8 +351,9 @@ impl Player {
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add_many(&[
-            &appsrc, &rtp_jitterbuffer, &rtp_depay, &prebuffer_queue, &demux, &video_queue, &video_decode, &deinterlace,
-            &video_convert, &video_caps, &video_sink_element, &audio_queue, &audio_decode,
+            &appsrc, &rtp_jitterbuffer, &rtp_depay, &prebuffer_queue, &demux, &video_queue, &video_decode,
+            &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_caps,
+            &video_sink_element, &audio_queue, &audio_decode,
             &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
@@ -347,7 +363,9 @@ impl Player {
         rtp_depay.link(&prebuffer_queue)?;
         prebuffer_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
-        deinterlace.link(&video_convert)?;
+        video_decode_queue.link(&deinterlace)?;
+        deinterlace.link(&video_output_queue)?;
+        video_output_queue.link(&video_convert)?;
         video_convert.link(&video_caps)?;
         video_caps.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
@@ -433,8 +451,8 @@ impl Player {
             }
         });
 
-        let video_target = deinterlace.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("video deinterlacer has no sink pad".into()))?;
+        let video_target = video_decode_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
         let video_pad_diagnostics = self.diagnostics.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -445,7 +463,7 @@ impl Player {
                     "video output already linked".to_owned()
                 };
                 if let Ok(mut entries) = video_pad_diagnostics.lock() {
-                    entries.push(format!("Decoded video pad {} ({caps}): {result}", src_pad.name()));
+                    entries.push(format!("Decoded video pad {} ({caps}) -> newest-frame queue: {result}", src_pad.name()));
                 }
             }
         });
