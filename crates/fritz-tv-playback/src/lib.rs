@@ -49,10 +49,30 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
         .map_err(PlaybackError::from)
 }
 
+
+/// Snapshot of live SAT>IP pipeline queue levels and sink/transport counters.
+#[derive(Debug, Clone, Default)]
+pub struct PlaybackStats {
+    pub input_buffer_bytes: u64,
+    pub input_buffer_capacity_bytes: u64,
+    pub video_queue_ns: u64,
+    pub video_queue_capacity_ns: u64,
+    pub audio_queue_ns: u64,
+    pub audio_queue_capacity_ns: u64,
+    pub jitter_lost: u64,
+    pub jitter_late: u64,
+    pub video_dropped: u64,
+    pub video_rendered: u64,
+}
+
 pub struct Player {
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
+    ts_jitterbuffer: Option<gst::Element>,
+    ts_video_queue: Option<gst::Element>,
+    ts_audio_queue: Option<gst::Element>,
+    ts_video_sink: Option<gst_app::AppSink>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     diagnostics: Arc<Mutex<Vec<String>>>,
@@ -96,6 +116,10 @@ impl Player {
             playbin,
             ts_pipeline: None,
             ts_appsrc: None,
+            ts_jitterbuffer: None,
+            ts_video_queue: None,
+            ts_audio_queue: None,
+            ts_video_sink: None,
             latest_frame,
             latest_teletext_frame,
             diagnostics: Arc::new(Mutex::new(Vec::new())),
@@ -106,6 +130,10 @@ impl Player {
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
         self.playbin.set_state(gst::State::Null)?;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         self.playbin.set_property("uri", uri);
@@ -122,6 +150,10 @@ impl Player {
         self.playbin.set_state(gst::State::Null)?;
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
@@ -304,6 +336,10 @@ impl Player {
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
+        self.ts_jitterbuffer = Some(rtp_jitterbuffer);
+        self.ts_video_queue = Some(video_queue);
+        self.ts_audio_queue = Some(audio_queue);
+        self.ts_video_sink = Some(video_sink);
         Ok(TsInput { appsrc })
     }
 
@@ -322,6 +358,10 @@ impl Player {
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
         self.playbin.set_state(gst::State::Null)?;
         Ok(())
     }
@@ -341,6 +381,31 @@ impl Player {
         } else {
             self.playbin.set_property("mute", muted);
         }
+    }
+
+    /// Read live queue occupancy and transport/video sink counters.
+    /// Queue levels are actual queued data, not the configured maximum latency.
+    pub fn playback_stats(&self) -> Option<PlaybackStats> {
+        let appsrc = self.ts_appsrc.as_ref()?;
+        let video_queue = self.ts_video_queue.as_ref()?;
+        let audio_queue = self.ts_audio_queue.as_ref()?;
+        let jitterbuffer = self.ts_jitterbuffer.as_ref()?;
+        let video_sink = self.ts_video_sink.as_ref()?;
+
+        let jitter_stats = jitterbuffer.property::<gst::Structure>("stats");
+        let sink_stats = video_sink.property::<gst::Structure>("stats");
+        Some(PlaybackStats {
+            input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
+            input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
+            video_queue_ns: video_queue.property::<u64>("current-level-time"),
+            video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
+            audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
+            audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
+            jitter_lost: jitter_stats.get::<u64>("num-lost").unwrap_or(0),
+            jitter_late: jitter_stats.get::<u64>("num-late").unwrap_or(0),
+            video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
+            video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
+        })
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
