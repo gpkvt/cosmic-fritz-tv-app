@@ -2579,14 +2579,17 @@ impl TvApp {
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&channel.url);
-                let drag_handle: Element<'_, Message> = widget::mouse_area(
-                    widget::container(widget::text::title2("⠿"))
-                        .width(Length::Fixed(20.0)).height(Length::Fixed(44.0))
-                        .center_y(Length::Fill).center_x(Length::Fill)
-                )
-                .on_press(Message::StartChannelDrag(Page::Tv, index))
-                .on_release(Message::DropChannel(Page::Tv, index))
-                .into();
+                let drag_handle: Element<'_, Message> = widget::tooltip(
+                    widget::mouse_area(
+                        widget::container(widget::text::title2("⠿"))
+                            .width(Length::Fixed(20.0)).height(Length::Fixed(44.0))
+                            .center_y(Length::Fill).center_x(Length::Fill)
+                    )
+                    .on_press(Message::StartChannelDrag(Page::Tv, index))
+                    .on_release(Message::DropChannel(Page::Tv, index)),
+                    widget::text::body("Drag to reorder"),
+                    widget::tooltip::Position::FollowCursor,
+                ).into();
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(channel.url.clone()))
@@ -3081,14 +3084,17 @@ impl TvApp {
                     widget::tooltip::Position::FollowCursor,
                 ).into();
                 let favorite = self.favorite_urls.contains(&station.url);
-                let drag_handle: Element<'_, Message> = widget::mouse_area(
-                    widget::container(widget::text::title2("⠿"))
-                        .width(Length::Fixed(20.0)).height(Length::Fixed(42.0))
-                        .center_y(Length::Fill).center_x(Length::Fill)
-                )
-                .on_press(Message::StartChannelDrag(Page::Radio, index))
-                .on_release(Message::DropChannel(Page::Radio, index))
-                .into();
+                let drag_handle: Element<'_, Message> = widget::tooltip(
+                    widget::mouse_area(
+                        widget::container(widget::text::title2("⠿"))
+                            .width(Length::Fixed(20.0)).height(Length::Fixed(42.0))
+                            .center_y(Length::Fill).center_x(Length::Fill)
+                    )
+                    .on_press(Message::StartChannelDrag(Page::Radio, index))
+                    .on_release(Message::DropChannel(Page::Radio, index)),
+                    widget::text::body("Drag to reorder"),
+                    widget::tooltip::Position::FollowCursor,
+                ).into();
                 let actions = widget::row::with_capacity(1)
                     .push(widget::button::text(if favorite { "★" } else { "☆" })
                         .on_press(Message::ToggleFavorite(station.url.clone()))
