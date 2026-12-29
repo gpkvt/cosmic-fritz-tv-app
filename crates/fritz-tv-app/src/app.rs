@@ -1829,48 +1829,13 @@ impl cosmic::Application for TvApp {
             Message::RecordingSchedulerTick => {
                 let now = chrono::Utc::now().timestamp();
                 if let Ok(dir) = app_data_dir() {
-                    if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
-                        if let Ok(jobs) = store.claim_due_recordings(now) {
-                            for job in jobs {
-                                if job.ends_at.saturating_add(job.post_roll_seconds) <= now {
-                                    let _ = store.update_scheduled_recording(&job.programme_id, "missed", None, Some("The app was not running during the recording window."));
-                                    continue;
-                                }
-                                let pools = self.tuner_pools.clone();
-                                let database = dir.join("tv.sqlite3");
-                                tokio::spawn(async move {
-                                    let (stop, receiver) = oneshot::channel();
-                                    let status = Arc::new(Mutex::new(format!("Scheduled recording: {}", job.title)));
-                                    let mut recording = Box::pin(crate::recording::record(
-                                        job.raw_url.clone(), job.title.clone(), pools, receiver, status,
-                                    ));
-                                    let deadline_seconds = job.ends_at.saturating_add(job.post_roll_seconds).saturating_sub(now).max(0) as u64;
-                                    let deadline = tokio::time::Instant::now() + Duration::from_secs(deadline_seconds);
-                                    let result = tokio::select! {
-                                        result = &mut recording => result,
-                                        _ = tokio::time::sleep_until(deadline) => {
-                                            let _ = stop.send(());
-                                            recording.await
-                                        }
-                                    };
-                                    if let Ok(store) = Store::open(database) {
-                                        match result {
-                                            Ok(path) => {
-                                                let path_text = path.to_string_lossy().to_string();
-                                                let _ = store.update_scheduled_recording(&job.programme_id, "completed", Some(&path_text), None);
-                                                let _ = notify_rust::Notification::new().summary("Recording completed")
-                                                    .body(&format!("{} was saved.", job.title)).appname("COSMIC FRITZ! TV").show();
-                                            }
-                                            Err(error) => {
-                                                let _ = store.update_scheduled_recording(&job.programme_id, "failed", None, Some(&error));
-                                                let _ = notify_rust::Notification::new().summary("Recording failed")
-                                                    .body(&format!("{}: {}", job.title, error)).appname("COSMIC FRITZ! TV").show();
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        }
+                    let database = dir.join("tv.sqlite3");
+                    if let Err(error) = crate::recording_scheduler::start_due(
+                        database.clone(), self.tuner_pools.clone(), now,
+                    ) {
+                        self.status = format!("Recording scheduler error: {error}");
+                    }
+                    if let Ok(store) = Store::open(database) {
                         self.scheduled_recordings = store.load_scheduled_recordings().unwrap_or_default();
                     }
                 }
