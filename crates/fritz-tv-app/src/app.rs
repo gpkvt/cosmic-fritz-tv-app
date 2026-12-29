@@ -2984,7 +2984,7 @@ fn video_image_view(allocation: &VideoImageAllocation) -> Element<'_, Message> {
         .into()
 }
 
-fn status_row(status: &str, buffer_state: &str, frame: usize, bitrate: &str) -> Element<'_, Message> {
+fn status_row<'a>(status: &'a str, buffer_state: &'a str, frame: usize, bitrate: &'a str) -> Element<'a, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     let mut row = widget::row::with_capacity(5);
     if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
