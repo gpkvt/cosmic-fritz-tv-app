@@ -168,6 +168,16 @@ impl TsInput {
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
+    /// Signal the end of a completed file-backed MPEG-TS stream.
+    pub fn end_of_stream(&self) -> Result<(), PlaybackError> {
+        if self.mode != TsInputMode::MpegTs {
+            return Err(PlaybackError::Stream("EOS is only valid for MPEG-TS input".into()));
+        }
+        self.appsrc.end_of_stream()
+            .map(|_| ())
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
+    }
+
     /// Push whole MPEG-TS packets directly into the demuxer-facing source.
     /// This mode is intended for data read from the disk-backed timeshift ring.
     pub fn push_ts(&self, transport_bytes: &[u8]) -> Result<(), PlaybackError> {
