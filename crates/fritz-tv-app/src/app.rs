@@ -1362,7 +1362,17 @@ impl TvApp {
             details = details.push(widget::text::body(subtitle));
         }
         if !description.is_empty() && description != subtitle {
-            details = details.push(widget::text::body(description));
+            details = details.push(
+                widget::column::with_capacity(2)
+                    .push(widget::text::caption("ABOUT THIS PROGRAMME"))
+                    .push(widget::text::body(description))
+                    .spacing(4)
+                    .width(Length::Fill)
+            );
+        } else if description.is_empty() && current.is_some() {
+            details = details.push(widget::text::caption(
+                "No programme description is available in the current EPG data."
+            ));
         }
 
         // Find other services carrying the same programme at the same time.
