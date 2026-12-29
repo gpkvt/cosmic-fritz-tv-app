@@ -14,6 +14,9 @@ pub enum StoreError {
     Url(#[from] url::ParseError),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingRule { pub channel_id: String, pub title: String }
+
 pub struct Store {
     connection: Connection,
 }
@@ -77,6 +80,12 @@ impl Store {
                  notified_at INTEGER,
                  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                  UNIQUE(programme_id)
+             );
+             CREATE TABLE IF NOT EXISTS recording_rules (
+                 channel_id TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                 PRIMARY KEY(channel_id, title)
              );
              CREATE TABLE IF NOT EXISTS layouts (
                  id INTEGER PRIMARY KEY,
@@ -308,6 +317,32 @@ impl Store {
         )?;
         let rows = statement.query_map([], programme_from_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
+    pub fn add_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO recording_rules(channel_id, title) VALUES (?1, ?2)",
+            params![channel_id, title.trim()],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_recording_rules(&self) -> Result<Vec<RecordingRule>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT channel_id, title FROM recording_rules ORDER BY title COLLATE NOCASE, channel_id"
+        )?;
+        let rows = statement.query_map([], |row| Ok(RecordingRule {
+            channel_id: row.get(0)?, title: row.get(1)?,
+        }))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    pub fn remove_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "DELETE FROM recording_rules WHERE channel_id=?1 AND title=?2", params![channel_id, title]
+        )?;
+        Ok(())
     }
 
     /// Return enabled reminders whose notification time has arrived.
