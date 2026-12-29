@@ -307,6 +307,18 @@ impl Player {
         Ok(TsInput { appsrc })
     }
 
+    /// Pause or resume the active GStreamer pipeline. This pauses live playback;
+    /// it does not create a rewindable timeshift buffer.
+    pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
+        let state = if paused { gst::State::Paused } else { gst::State::Playing };
+        if let Some(pipeline) = &self.ts_pipeline {
+            pipeline.set_state(state)?;
+        } else {
+            self.playbin.set_state(state)?;
+        }
+        Ok(())
+    }
+
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
