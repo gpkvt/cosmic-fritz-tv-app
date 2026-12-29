@@ -135,7 +135,7 @@ pub struct PlaybackStats {
 struct OutputRateState {
     last_sample_at: Instant,
     last_frame_count: u64,
-    smoothed_fps: f64,
+    smoothed_rate: f64,
 }
 
 impl OutputRateState {
@@ -144,15 +144,15 @@ impl OutputRateState {
         let delta = count.saturating_sub(self.last_frame_count);
         if elapsed >= 0.25 {
             let sample_rate = delta as f64 / elapsed;
-            self.smoothed_fps = if self.smoothed_fps <= 0.0 {
+            self.smoothed_rate = if self.smoothed_rate <= 0.0 {
                 sample_rate
             } else {
-                self.smoothed_fps * 0.7 + sample_rate * 0.3
+                self.smoothed_rate * 0.7 + sample_rate * 0.3
             };
             self.last_sample_at = now;
             self.last_frame_count = count;
         }
-        (self.smoothed_fps > 0.0).then_some(self.smoothed_fps)
+        (self.smoothed_rate > 0.0).then_some(self.smoothed_rate)
     }
 }
 
@@ -285,12 +285,12 @@ impl Player {
             video_rate_state: Mutex::new(OutputRateState {
                 last_sample_at: Instant::now(),
                 last_frame_count: 0,
-                smoothed_fps: 0.0,
+                smoothed_rate: 0.0,
             }),
             audio_rate_state: Mutex::new(OutputRateState {
                 last_sample_at: Instant::now(),
                 last_frame_count: 0,
-                smoothed_fps: 0.0,
+                smoothed_rate: 0.0,
             }),
             diagnostics,
         })
@@ -357,12 +357,12 @@ impl Player {
         if let Ok(mut rate) = self.video_rate_state.lock() {
             rate.last_sample_at = Instant::now();
             rate.last_frame_count = 0;
-            rate.smoothed_fps = 0.0;
+            rate.smoothed_rate = 0.0;
         }
         if let Ok(mut rate) = self.audio_rate_state.lock() {
             rate.last_sample_at = Instant::now();
             rate.last_frame_count = 0;
-            rate.smoothed_fps = 0.0;
+            rate.smoothed_rate = 0.0;
         }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
         // Re-apply and report the runtime decoder preference after clearing
