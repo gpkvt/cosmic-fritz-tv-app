@@ -72,7 +72,7 @@ impl RecordingCursor {
         let length = self.file.metadata()?.len();
         let live_edge = (length / TS_PACKET_SIZE) * TS_PACKET_SIZE;
         let aligned = (requested.min(live_edge) / TS_PACKET_SIZE) * TS_PACKET_SIZE;
-        let last_packet = live_edge.saturating_sub(TS_PACKET_SIZE);
+        let last_packet = aligned.min(live_edge.saturating_sub(TS_PACKET_SIZE));
         let scan_start = last_packet.saturating_sub(RANDOM_ACCESS_SCAN_BYTES)
             / TS_PACKET_SIZE * TS_PACKET_SIZE;
         let scan_length = last_packet.saturating_sub(scan_start) + TS_PACKET_SIZE;
