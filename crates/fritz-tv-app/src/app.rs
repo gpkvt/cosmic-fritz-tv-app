@@ -482,7 +482,7 @@ impl cosmic::Application for TvApp {
                     let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                     let remaining = programme.end.saturating_sub(now).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
-                    let progress_with_times = cosmic::iced::widget::Stack::new()
+                    let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                         .push(widget::container(
                             cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
@@ -498,7 +498,16 @@ impl cosmic::Application for TvApp {
                             .height(Length::Fixed(22.0))
                             .center_y(Length::Fill))
                         .width(Length::Fill)
-                        .height(Length::Fixed(22.0));
+                        .height(Length::Fixed(22.0)))
+                        .style(|_| widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                                width: 1.0,
+                                radius: 7.0.into(),
+                            }));
                     programme_bar = programme_bar
                         .push(widget::text::body(&programme.title))
                         .push(progress_with_times);
@@ -556,8 +565,13 @@ impl cosmic::Application for TvApp {
                     .width(Length::Fill)
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.32)
-                        )))
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.58)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
+                            width: 1.0,
+                            radius: 14.0.into(),
+                        }))
                     .into();
                 let overlay: Element<'_, Message> = widget::container(overlay)
                     .width(Length::Fill)
@@ -656,7 +670,7 @@ impl cosmic::Application for TvApp {
                 let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                 let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
-                let progress_with_times = cosmic::iced::widget::Stack::new()
+                let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                     .push(widget::container(
                         cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
@@ -672,7 +686,16 @@ impl cosmic::Application for TvApp {
                         .height(Length::Fixed(22.0))
                         .center_y(Length::Fill))
                     .width(Length::Fill)
-                    .height(Length::Fixed(22.0));
+                    .height(Length::Fixed(22.0)))
+                        .style(|_| widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                                width: 1.0,
+                                radius: 7.0.into(),
+                            }));
                 programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
                     .push(progress_with_times)
@@ -765,8 +788,13 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill)
                 .style(|_| widget::container::Style::default()
                     .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.32)
-                    )))
+                        cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.58)
+                    ))
+                    .border(cosmic::iced::Border {
+                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
+                        width: 1.0,
+                        radius: 14.0.into(),
+                    }))
                 .into())
         } else { None };
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
