@@ -4,10 +4,28 @@ use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RadioNowPlaying, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{Arc, Mutex, OnceLock}};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
+
+fn channel_logo_display_size(path: &str) -> (f32, f32) {
+    static DIMENSIONS: OnceLock<Mutex<HashMap<String, (f32, f32)>>> = OnceLock::new();
+    let cache = DIMENSIONS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock() {
+        if let Some(size) = cache.get(path) { return *size; }
+    }
+    let size = image::image_dimensions(path)
+        .ok()
+        .filter(|(width, height)| *width > 0 && *height > 0)
+        .map(|(width, height)| {
+            let scale = 256.0 / width.min(height) as f32;
+            (width as f32 * scale, height as f32 * scale)
+        })
+        .unwrap_or((256.0, 256.0));
+    if let Ok(mut cache) = cache.lock() { cache.insert(path.to_owned(), size); }
+    size
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page { Tv, Radio, Guide, Recordings, Settings, Log }
@@ -2567,10 +2585,11 @@ impl TvApp {
                 let logo: Element<'_, Message> = channel.logo.as_ref()
                     .map(|path| {
                         let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        let (logo_width, logo_height) = channel_logo_display_size(path);
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::image(handle)
-                             .width(Length::Shrink).height(Length::Fixed(128.0)))
-                            .width(Length::Shrink).height(Length::Fixed(148.0))
+                             .width(Length::Fixed(logo_width)).height(Length::Fixed(logo_height)))
+                            .width(Length::Shrink).height(Length::Fixed(logo_height + 20.0))
                             .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2581,7 +2600,7 @@ impl TvApp {
                     .unwrap_or_else(|| {
                         let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                         widget::container(widget::text::title2("▣"))
-                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                            .width(Length::Fixed(276.0)).height(Length::Fixed(276.0))
                             .padding(10)
                             .center_x(Length::Fill).center_y(Length::Fill)
                             .style(move |_| widget::container::Style::default()
@@ -2592,7 +2611,7 @@ impl TvApp {
                 let selected: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(
                         widget::container(logo)
-                            .width(Length::Shrink).min_width(Length::Fixed(148.0)).height(Length::Fixed(148.0))
+                            .width(Length::Shrink).height(Length::Shrink)
                             .center_x(Length::Fill).center_y(Length::Fill)
                     )
                     .on_press(Message::StartChannelDrag(Page::Tv, index))
