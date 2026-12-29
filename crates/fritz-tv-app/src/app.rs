@@ -30,6 +30,7 @@ struct ChannelEntry {
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectPage(Page),
+    ActivatePageTab(cosmic::widget::segmented_button::Entity),
     SelectChannel(usize),
     ReconnectChannel(Page, usize),
     StartChannelDrag(Page, usize),
@@ -117,6 +118,7 @@ pub enum Message {
 pub struct TvApp {
     core: cosmic::Core,
     page: Page,
+    page_tab_model: cosmic::widget::segmented_button::SingleSelectModel,
     selected_channel: Option<usize>,
     primary_selected_channel: Option<usize>,
     selected_channel_page: Option<Page>,
@@ -267,9 +269,12 @@ impl cosmic::Application for TvApp {
         };
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
+        let log_tab_visible = load_log_tab_visible();
+        let page_tab_model = build_page_tab_model(log_tab_visible);
         let mut app = Self {
             core,
             page: Page::Tv,
+            page_tab_model,
             selected_channel: None,
             primary_selected_channel: None,
             selected_channel_page: None,
@@ -343,7 +348,7 @@ impl cosmic::Application for TvApp {
             logo_download_progress: Arc::new(Mutex::new((0, 0))),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
             status_bar_visible: load_status_bar_visible(),
-            log_tab_visible: load_log_tab_visible(),
+            log_tab_visible,
             buffering_animation_frame: 0,
             playback_bitrate: None,
             auto_delete_viewed: load_bool_preference("auto-delete-viewed", false),
@@ -481,15 +486,23 @@ impl cosmic::Application for TvApp {
                     let remaining = programme.end.saturating_sub(now).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                     let progress_with_times = cosmic::iced::widget::Stack::new()
-                        .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, progress)).width(Length::Fill))
+                        .push(widget::container(
+                            cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
+                                .height(Length::Fixed(22.0))
+                        ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(widget::row::with_capacity(2)
-                            .push(widget::text::caption(duration_label(elapsed)))
+                            .push(widget::text::caption(duration_label(elapsed))
+                                .class(cosmic::theme::Text::Accent))
                             .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                            .push(widget::text::caption(format!("−{}", duration_label(remaining))))
+                            .push(widget::text::caption(format!("−{}", duration_label(remaining)))
+                                .class(cosmic::theme::Text::Accent))
                             .align_y(Alignment::Center)
                             .padding([0, 6]))
-                            .width(Length::Fill))
-                        .width(Length::Fill);
+                            .width(Length::Fill)
+                            .height(Length::Fixed(22.0))
+                            .center_y(Length::Fill))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(22.0));
                     programme_bar = programme_bar
                         .push(widget::text::body(&programme.title))
                         .push(progress_with_times);
@@ -561,10 +574,8 @@ impl cosmic::Application for TvApp {
             }
             return fullscreen.into();
         }
-        // Keep navigation in the app's top bar so the channel browser
-        // becomes the first content column.
-        let mode_label = if self.page == Page::Radio { "▣  TV" } else { "♫  Radio" };
-        let mut toolbar = widget::row::with_capacity(14)
+        // Main application navigation uses the native COSMIC tab bar.
+        let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3("FRITZ! TV"));
         if self.page == Page::Tv {
             toolbar = toolbar.push(
@@ -578,23 +589,15 @@ impl cosmic::Application for TvApp {
                 );
             }
         }
+        let page_tabs = widget::tab_bar::horizontal(&self.page_tab_model)
+            .button_height(36)
+            .button_spacing(4)
+            .on_activate(Message::ActivatePageTab)
+            .width(Length::Fill);
         toolbar = toolbar
-            .push(nav_button("Live TV", Page::Tv))
-            .push(nav_button("Programme guide", Page::Guide))
-            .push(nav_button("Recordings", Page::Recordings))
-            .push(nav_button("Settings", Page::Settings));
-        if self.log_tab_visible {
-            toolbar = toolbar.push(nav_button("Log", Page::Log));
-        }
-        toolbar = toolbar.push(cosmic::iced::widget::Space::new().width(Length::Fill));
-
-        toolbar = toolbar
-            .push(widget::button::text(mode_label).on_press(Message::SelectPage(
-                if self.page == Page::Radio { Page::Tv } else { Page::Radio }
-            )))
+            .push(widget::container(page_tabs).width(Length::Fill))
             .spacing(10)
             .align_y(Alignment::Center);
-
         let toolbar: Element<'_, Message> = toolbar.into();
         let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
@@ -637,15 +640,23 @@ impl cosmic::Application for TvApp {
                 let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                 let progress_with_times = cosmic::iced::widget::Stack::new()
-                    .push(widget::container(cosmic::iced::widget::progress_bar(0.0..=1.0, progress)).width(Length::Fill))
+                    .push(widget::container(
+                        cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
+                            .height(Length::Fixed(22.0))
+                    ).width(Length::Fill).height(Length::Fixed(22.0)))
                     .push(widget::container(widget::row::with_capacity(2)
-                        .push(widget::text::caption(duration_label(elapsed)))
+                        .push(widget::text::caption(duration_label(elapsed))
+                            .class(cosmic::theme::Text::Accent))
                         .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                        .push(widget::text::caption(format!("−{}", duration_label(remaining))))
+                        .push(widget::text::caption(format!("−{}", duration_label(remaining)))
+                            .class(cosmic::theme::Text::Accent))
                         .align_y(Alignment::Center)
                         .padding([0, 6]))
-                        .width(Length::Fill))
-                    .width(Length::Fill);
+                        .width(Length::Fill)
+                        .height(Length::Fixed(22.0))
+                        .center_y(Length::Fill))
+                    .width(Length::Fill)
+                    .height(Length::Fixed(22.0));
                 programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
                     .push(progress_with_times)
@@ -1085,10 +1096,19 @@ impl cosmic::Application for TvApp {
                     self.status = format!("Could not save Log-tab preference: {error}");
                 }
             }
+            Message::ActivatePageTab(entity) => {
+                let Some(page) = self.page_tab_model.data::<Page>(entity).copied() else { return Task::none(); };
+                self.page_tab_model.activate(entity);
+                return self.update(Message::SelectPage(page));
+            }
             Message::SelectPage(page) => {
                 if page == Page::Tv && self.selected_channel_page == Some(Page::Radio) {
                     self.selected_channel = self.primary_selected_channel;
                     self.selected_channel_page = self.primary_selected_channel.map(|_| Page::Tv);
+                }
+                if let Some(entity) = self.page_tab_model.iter()
+                    .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&page)) {
+                    self.page_tab_model.activate(entity);
                 }
                 self.page = page;
             }
@@ -3821,8 +3841,23 @@ fn status_row(
         .into()
 }
 
-fn nav_button(label: &'static str, target: Page) -> Element<'static, Message> {
-    widget::button::text(label).on_press(Message::SelectPage(target)).into()
+fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::SingleSelectModel {
+    let mut model = cosmic::widget::segmented_button::Model::builder();
+    let mut pages = vec![
+        ("Live TV", Page::Tv),
+        ("Programme guide", Page::Guide),
+        ("Radio", Page::Radio),
+        ("Recordings", Page::Recordings),
+        ("Settings", Page::Settings),
+    ];
+    if log_visible { pages.push(("Log", Page::Log)); }
+    for (label, page) in pages {
+        model = model.insert(|builder| {
+            let item = builder.text(label).data(page);
+            if page == Page::Tv { item.activate() } else { item }
+        });
+    }
+    model.build()
 }
 
 static IPTV_ORG_LOGO_CATALOG: tokio::sync::OnceCell<HashMap<String, String>> = tokio::sync::OnceCell::const_new();
