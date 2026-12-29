@@ -2558,7 +2558,7 @@ impl TvApp {
                 } else {
                     widget::row::with_capacity(3)
                         .push(widget::column::with_capacity(2)
-                            .push(widget::text::body(title))
+                            .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
                             .width(Length::Fill).spacing(2))
                         .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
