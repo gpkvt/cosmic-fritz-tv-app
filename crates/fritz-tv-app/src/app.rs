@@ -3599,6 +3599,8 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     } else { 0 };
     let input_kb = stats.input_buffer_bytes / 1024;
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
+    let input_buffers = stats.input_buffer_buffers;
+    let input_capacity_buffers = stats.input_buffer_capacity_buffers;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
     let video_percent = if stats.video_queue_capacity_ns > 0 {
@@ -3610,7 +3612,7 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
         (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
     } else { 0 };
     format!(
-        "Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB · Video queue {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio queue {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
+        "Input queue {input_percent}% {input_kb}/{input_capacity_kb} KiB · {input_buffers}/{input_capacity_buffers} RTP buffers · Video queue {video_percent}% {video_ms}/{video_capacity_ms} ms · Audio queue {audio_percent}% {audio_ms}/{audio_capacity_ms} ms"
     )
 }
 
@@ -4765,6 +4767,10 @@ async fn run_satip_stream(
     let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
     let expected_rtcp = SocketAddr::new(server.ip(), server_rtcp_port);
     if let Ok(mut entries) = satip_log.lock() {
+        entries.push(format!(
+            "RTP socket receive buffer: {} KiB actual (8 MiB requested by the app).",
+            lease.session().rtp_receive_buffer_bytes / 1024
+        ));
         entries.push(format!("Accepting RTP only from {expected_rtp} and RTCP only from {expected_rtcp}; other session packets will be discarded."));
     }
     if let Ok(mut slot) = progress.lock() {
@@ -4956,19 +4962,24 @@ async fn run_satip_stream(
                     }
                 };
                 for ts_packet in transport_stream.chunks_exact(188) {
-                    if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
-                        for section in sections {
-                            if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
-                                for service in services {
-                                    service_names.insert(service.service_id, service.name);
+                    // DVB SDT and EIT are carried on dedicated PIDs. Avoid
+                    // invoking either section assembler for every video/audio
+                    // packet in a high-bitrate HD multiplex.
+                    let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
+                    if pid == 0x0011 {
+                        if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
+                                    for service in services {
+                                        service_names.insert(service.service_id, service.name);
+                                    }
                                 }
                             }
                         }
-                    }
-                    if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
-                        for section in sections {
-                            if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
-                                if let Ok(mut queue) = eit_queue.lock() {
+                    } else if pid == 0x0012 {
+                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                     for event in events {
                                         let mut programme = event.programme;
                                         if let Some(service_name) = service_names.get(&event.service_id) {
@@ -4976,9 +4987,7 @@ async fn run_satip_stream(
                                                 programme.channel_id = channel_name.clone();
                                             }
                                         }
-                                        if queue.len() < 10_000 && !queue.iter().any(|entry| entry.id == programme.id) {
-                                            queue.push(programme);
-                                        }
+                                        enqueue_eit(&eit_queue, programme);
                                     }
                                 }
                             }
