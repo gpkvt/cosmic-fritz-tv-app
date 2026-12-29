@@ -4588,7 +4588,7 @@ struct VideoPipeline {
     uv_texture: Option<wgpu::Texture>,
     bind_group: Option<wgpu::BindGroup>,
     texture_size: Option<(u32, u32)>,
-    last_uploaded_sequence: Option<u64>,
+    last_uploaded_frame: Option<(u64, usize, VideoPixelFormat)>,
 }
 
 impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
@@ -4762,7 +4762,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         Self {
             render_pipeline, bind_group_layout, uniform_buffer, sampler,
             rgba_texture: None, y_texture: None, uv_texture: None,
-            bind_group: None, texture_size: None, last_uploaded_sequence: None,
+            bind_group: None, texture_size: None, last_uploaded_frame: None,
         }
     }
 }
@@ -4832,10 +4832,11 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             pipeline.uv_texture = Some(uv_texture);
             pipeline.bind_group = Some(bind_group);
             pipeline.texture_size = Some((width, height));
-            pipeline.last_uploaded_sequence = None;
+            pipeline.last_uploaded_frame = None;
         }
 
-        if pipeline.last_uploaded_sequence != Some(self.frame.sequence) {
+        let frame_identity = (self.frame.sequence, Arc::as_ptr(&self.frame.pixels) as usize, self.frame.pixel_format);
+        if pipeline.last_uploaded_frame != Some(frame_identity) {
             match self.frame.pixel_format {
                 VideoPixelFormat::Rgba => {
                     if let Some(texture) = &pipeline.rgba_texture {
@@ -4865,7 +4866,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                     }
                 }
             }
-            pipeline.last_uploaded_sequence = Some(self.frame.sequence);
+            pipeline.last_uploaded_frame = Some(frame_identity);
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
