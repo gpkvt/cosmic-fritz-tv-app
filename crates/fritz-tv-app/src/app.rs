@@ -75,6 +75,8 @@ pub enum Message {
     ChannelLast,
     StopPlayback,
     TogglePip,
+    StartPipChannel(usize),
+    StopPip,
     StartRecording,
     StopRecording,
     ToggleMute,
@@ -166,6 +168,12 @@ pub struct TvApp {
     prefer_hd: bool,
     fullscreen_video: bool,
     pip_mode: bool,
+    pip_channel: Option<usize>,
+    pip_player: Option<Player>,
+    pip_frame: Option<VideoFrame>,
+    pip_task: Option<tokio::task::JoinHandle<()>>,
+    pip_stop: Option<oneshot::Sender<()>>,
+    pip_status: Arc<Mutex<Option<String>>>,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
     last_current_programme_id: Option<String>,
@@ -315,6 +323,12 @@ impl cosmic::Application for TvApp {
             prefer_hd: true,
             fullscreen_video: false,
             pip_mode: false,
+            pip_channel: None,
+            pip_player: Player::new().ok(),
+            pip_frame: None,
+            pip_task: None,
+            pip_stop: None,
+            pip_status: Arc::new(Mutex::new(None)),
             programme_info_visible: true,
             programme_info_until: None,
             last_current_programme_id: None,
@@ -702,8 +716,9 @@ impl cosmic::Application for TvApp {
             .push(content)
             .width(Length::Fill)
             .height(Length::Fill);
-        if self.pip_mode && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-            let mini_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+        if self.pip_mode {
+            let pip_name = self.pip_channel.and_then(|index| self.tv_channels.get(index)).map(|channel| channel.name.as_str()).unwrap_or("Choose channel");
+            let mini_video: Element<'_, Message> = if let Some(frame) = &self.pip_frame {
                 video_shader_view(frame)
             } else {
                 widget::container(widget::text::body("Buffering…"))
@@ -808,10 +823,51 @@ impl cosmic::Application for TvApp {
                 }
                 return Task::none();
             }
+            Message::StartPipChannel(index) => {
+                let Some(mut channel) = self.tv_channels.get(index).cloned() else { self.status = "Choose a valid TV channel for PiP.".into(); return Task::none(); };
+                if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
+                else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                if let Some(player) = &mut self.pip_player { let _ = player.stop(); }
+                self.pip_channel = Some(index); self.pip_frame = None;
+                if let Some(player) = &mut self.pip_player {
+                    match Url::parse(&channel.url) {
+                        Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => match DvbCParams::from_satip_url(&url) {
+                            Ok(Some(params)) => match player.start_mpeg_ts(self.network_buffer_ms.parse::<u32>().ok().filter(|ms| (500..=5_000).contains(ms)).unwrap_or(3_000)) {
+                                Ok(input) => {
+                                    player.set_volume(self.volume); player.set_muted(true);
+                                    let host=url.host_str().unwrap_or_default().to_owned(); let port=url.port().unwrap_or(554);
+                                    let (tx,rx)=oneshot::channel(); self.pip_stop=Some(tx);
+                                    let pools=self.tuner_pools.clone(); let log=self.satip_log.clone(); let eit=self.eit_queue.clone(); let progress=self.pip_status.clone();
+                                    let bitrate=Arc::new(Mutex::new(None)); let quality=Arc::new(Mutex::new(None)); let activity=Arc::new(Mutex::new(None));
+                                    let names=self.tv_channels.iter().map(|entry|(normalize_epg_channel_name(&entry.name),entry.name.clone())).collect();
+                                    self.pip_task=Some(tokio::spawn(async move {
+                                        if let Err(error)=run_satip_stream(host,port,params,input,rx,names,eit,progress.clone(),bitrate,log,pools,quality,activity).await {
+                                            if let Ok(mut slot)=progress.lock(){*slot=Some(format!("PiP error: {error}"));}
+                                        }
+                                    }));
+                                    self.pip_mode=true; self.page=Page::Guide; self.status=format!("PiP tuned to {} on a separate tuner; audio muted.",channel.name);
+                                }
+                                Err(error)=>self.status=format!("Could not start PiP playback: {error}"),
+                            },
+                            Ok(None)=>{if let Err(error)=player.play_uri(&channel.url){self.status=format!("Could not play PiP channel: {error}");}else{player.set_muted(true);self.pip_mode=true;self.page=Page::Guide;self.status=format!("PiP tuned to {} (muted).",channel.name);}},
+                            Err(error)=>self.status=format!("Invalid PiP SAT>IP URL: {error}"),
+                        },
+                        Ok(_)=>{if let Err(error)=player.play_uri(&channel.url){self.status=format!("Could not play PiP channel: {error}");}else{player.set_muted(true);self.pip_mode=true;self.page=Page::Guide;self.status=format!("PiP tuned to {} (muted).",channel.name);}},
+                        Err(error)=>self.status=format!("Invalid PiP URL: {error}"),
+                    }
+                } else { self.status="GStreamer could not create the PiP player.".into(); }
+            }
+            Message::StopPip => {
+                if let Some(stop)=self.pip_stop.take(){let _=stop.send(());}
+                if let Some(player)=&mut self.pip_player{let _=player.stop();}
+                self.pip_task=None;self.pip_frame=None;self.pip_channel=None;self.pip_mode=false;
+                self.status="PiP playback stopped and tuner released.".into();
+            }
             Message::TogglePip => {
                 if self.pip_mode {
                     self.pip_mode = false;
-                    self.status = "Picture-in-picture closed.".into();
+                    self.status = "Picture-in-picture display closed; PiP stream remains tuned.".into();
                 } else if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                     self.pip_mode = true;
                     self.page = Page::Guide;
@@ -1764,6 +1820,7 @@ impl cosmic::Application for TvApp {
                         self.status = value.clone();
                     }
                 }
+                if let Some(player) = &self.pip_player { self.pip_frame = player.latest_frame(); }
                 let mut frame_tasks = Vec::new();
                 if self.playback_active && !self.playback_paused {
                     let rebuffering = self.video_frame.is_none()
