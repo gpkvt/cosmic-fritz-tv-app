@@ -124,6 +124,7 @@ pub struct Player {
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
     ts_jitterbuffer: Option<gst::Element>,
+    ts_input_selector: Option<gst::Element>,
     ts_prebuffer_queue: Option<gst::Element>,
     ts_video_queue: Option<gst::Element>,
     ts_audio_queue: Option<gst::Element>,
@@ -144,6 +145,7 @@ enum TsInputMode {
 #[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
+    timeshift_appsrc: Option<gst_app::AppSrc>,
     mode: TsInputMode,
 }
 
@@ -181,9 +183,11 @@ impl TsInput {
     /// Push whole MPEG-TS packets directly into the demuxer-facing source.
     /// This mode is intended for data read from the disk-backed timeshift ring.
     pub fn push_ts(&self, transport_bytes: &[u8]) -> Result<(), PlaybackError> {
-        if self.mode != TsInputMode::MpegTs {
-            return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
-        }
+        let appsrc = if self.mode == TsInputMode::MpegTs {
+            &self.appsrc
+        } else {
+            self.timeshift_appsrc.as_ref().ok_or_else(|| PlaybackError::Stream("timeshift input is not enabled for this pipeline".into()))?
+        };
         if transport_bytes.is_empty()
             || transport_bytes.len() % 188 != 0
             || transport_bytes.chunks_exact(188).any(|packet| packet[0] != 0x47)
@@ -191,7 +195,7 @@ impl TsInput {
             return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));
         }
         let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
-        self.appsrc.push_buffer(buffer)
+        appsrc.push_buffer(buffer)
             .map(|_| ())
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
@@ -218,6 +222,7 @@ impl Player {
             ts_pipeline: None,
             ts_appsrc: None,
             ts_jitterbuffer: None,
+            ts_input_selector: None,
             ts_prebuffer_queue: None,
             ts_video_queue: None,
             ts_audio_queue: None,
@@ -234,6 +239,7 @@ impl Player {
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
+        self.ts_input_selector = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
@@ -303,6 +309,31 @@ impl Player {
         let rtp_depay = if rtp_source {
             Some(gst::ElementFactory::make("rtpmp2tdepay")
                 .name("rtp_mpegts_depay").build()?)
+        } else { None };
+        // Live RTP and disk-backed timeshift are independent inputs. The
+        // selector keeps live packets flowing directly to the decoder while a
+        // separate bounded feeder is idle; rewind switches inputs without
+        // routing ordinary live playback through disk.
+        let timeshift_appsrc = if rtp_source {
+            let source = gst::ElementFactory::make("appsrc").name("timeshift_source").build()?;
+            source.set_property("is-live", true);
+            source.set_property("format", gst::Format::Bytes);
+            source.set_property("do-timestamp", false);
+            source.set_property("emit-signals", false);
+            source.set_property("block", true);
+            source.set_property("max-bytes", 1024 * 1024u64);
+            source.set_property("max-buffers", 0u64);
+            source.set_property("max-time", 0u64);
+            source.set_property_from_str("leaky-type", "none");
+            source.set_property("caps", &gst::Caps::builder("video/mpegts")
+                .field("systemstream", true).field("packetsize", 188i32).build());
+            Some(source)
+        } else { None };
+        let input_selector = if rtp_source {
+            let selector = gst::ElementFactory::make("input-selector").name("live_timeshift_selector").build()?;
+            selector.set_property("sync-streams", true);
+            selector.set_property("cache-buffers", false);
+            Some(selector)
         } else { None };
         // Retain transport data across short decoder/UI scheduling stalls.
         // These are maximum queue capacities, not startup delays: in healthy
@@ -434,7 +465,10 @@ impl Player {
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add(&appsrc)?;
-        if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift_source)) =
+            (&rtp_jitterbuffer, &rtp_depay, &input_selector, &timeshift_appsrc) {
+            pipeline.add_many(&[jitter, depay, selector, timeshift_source])?;
+        } else if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
             pipeline.add_many(&[jitter, depay])?;
         }
         pipeline.add_many(&[
@@ -445,7 +479,23 @@ impl Player {
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
-        if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift_source)) =
+            (&rtp_jitterbuffer, &rtp_depay, &input_selector, &timeshift_appsrc) {
+            appsrc.link(jitter)?;
+            jitter.link(depay)?;
+            let live_pad = selector.request_pad_simple("sink_%u")
+                .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate live input".into()))?;
+            let timeshift_pad = selector.request_pad_simple("sink_%u")
+                .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate timeshift input".into()))?;
+            depay.static_pad("src")
+                .ok_or_else(|| PlaybackError::Pipeline("RTP depayloader has no source pad".into()))?
+                .link(&live_pad)?;
+            timeshift_source.static_pad("src")
+                .ok_or_else(|| PlaybackError::Pipeline("timeshift appsrc has no source pad".into()))?
+                .link(&timeshift_pad)?;
+            selector.set_property("active-pad", &live_pad);
+            selector.link(&prebuffer_queue)?;
+        } else if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
             appsrc.link(jitter)?;
             jitter.link(depay)?;
             depay.link(&prebuffer_queue)?;
@@ -585,14 +635,34 @@ impl Player {
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
         self.ts_jitterbuffer = rtp_jitterbuffer;
+        self.ts_input_selector = input_selector;
         self.ts_prebuffer_queue = Some(prebuffer_queue);
         self.ts_video_queue = Some(video_queue);
         self.ts_audio_queue = Some(audio_queue);
         self.ts_video_sink = Some(video_sink);
+        let timeshift_appsrc = timeshift_appsrc
+            .map(|source| source.downcast::<gst_app::AppSrc>()
+                .map_err(|_| PlaybackError::Pipeline("timeshift_source is not an appsrc".into())))
+            .transpose()?;
         Ok(TsInput {
             appsrc,
+            timeshift_appsrc,
             mode: if rtp_source { TsInputMode::Rtp } else { TsInputMode::MpegTs },
         })
+    }
+
+    /// Select the direct network source or the independent disk-backed
+    /// timeshift source. The transport receiver remains active in both modes.
+    pub fn set_timeshift_source(&self, enabled: bool) -> Result<(), PlaybackError> {
+        let selector = self.ts_input_selector.as_ref()
+            .ok_or_else(|| PlaybackError::Stream("timeshift source is unavailable on this pipeline".into()))?;
+        let pads = selector.sink_pads();
+        let selected = pads.into_iter().find(|pad| {
+            let name = pad.name();
+            if enabled { name.ends_with("_1") } else { name.ends_with("_0") }
+        }).ok_or_else(|| PlaybackError::Pipeline("input-selector source pad is missing".into()))?;
+        selector.set_property("active-pad", &selected);
+        Ok(())
     }
 
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
