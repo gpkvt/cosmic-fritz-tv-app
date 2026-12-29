@@ -498,42 +498,50 @@ impl cosmic::Application for TvApp {
                     let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                     let remaining = programme.end.saturating_sub(now).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
+                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                    let elapsed_label = if progress >= 0.12 {
+                        widget::text::caption(duration_label(elapsed))
+                            .class(cosmic::theme::Text::from(contrasting_text_color(accent)))
+                    } else {
+                        widget::text::caption("")
+                    };
+                    let remaining_label = if progress < 1.0 {
+                        widget::text::caption(format!("−{}", duration_label(remaining)))
+                            .class(cosmic::theme::Text::from(contrasting_text_color(
+                                cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
+                            )))
+                    } else {
+                        widget::text::caption("")
+                    };
+                    let elapsed_width = if progress >= 1.0 {
+                        Length::Fill
+                    } else {
+                        Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
+                    };
+                    let remaining_width = if progress < 1.0 {
+                        Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
+                    } else {
+                        Length::Shrink
+                    };
+                    let time_labels = widget::row::with_capacity(2)
+                        .push(widget::container(elapsed_label)
+                            .width(elapsed_width)
+                            .align_x(Alignment::End)
+                            .padding([0, 6]))
+                        .push(widget::container(remaining_label)
+                            .width(remaining_width)
+                            .align_x(Alignment::End)
+                            .padding([0, 6]))
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(22.0));
                     let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                         .push(widget::container(
                             cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
-                        .push(widget::container(widget::row::with_capacity(2)
-                            .push(widget::container(if progress >= 0.12 {
-                                widget::text::caption(duration_label(elapsed))
-                                    .style({
-                                        let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                        let color = Some(contrasting_text_color(accent));
-                                        move |_| cosmic::iced::widget::text::Style { color }
-                                    })
-                            } else {
-                                widget::text::caption("")
-                            })
-                                .width(Length::Fill)
-                                .align_x(Alignment::End)
-                                .padding([0, 6]))
-                                .width(if progress >= 1.0 { Length::Fill } else { Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16) }))
-                            .push(if progress < 1.0 {
-                                widget::container(widget::text::caption(format!("−{}", duration_label(remaining)))
-                                    .style({
-                                        let color = Some(contrasting_text_color(cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)));
-                                        move |_| cosmic::iced::widget::text::Style { color }
-                                    }))
-                                    .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
-                                    .align_x(Alignment::End)
-                                    .padding([0, 6])
-                            } else {
-                                widget::container(widget::text::caption(""))
-                                    .width(Length::Shrink)
-                            })
-                            .align_y(Alignment::Center))
+                        .push(widget::container(time_labels)
                             .width(Length::Fill)
-                            .height(Length::Fixed(22.0))
-                            .center_y(Length::Fill))
+                            .height(Length::Fixed(22.0))))
                         .width(Length::Fill)
                         .height(Length::Fixed(22.0))
                         .style(|_| widget::container::Style::default()
@@ -544,8 +552,7 @@ impl cosmic::Application for TvApp {
                                 color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
                                 width: 1.0,
                                 radius: 7.0.into(),
-                            }));
-                    programme_bar = programme_bar
+                            }));                    programme_bar = programme_bar
                         .push(widget::text::body(&programme.title))
                         .push(progress_with_times);
                 } else {
@@ -707,54 +714,61 @@ impl cosmic::Application for TvApp {
                 let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
                 let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
+                let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                let elapsed_label = if progress >= 0.12 {
+                    widget::text::caption(duration_label(elapsed))
+                        .class(cosmic::theme::Text::from(contrasting_text_color(accent)))
+                } else {
+                    widget::text::caption("")
+                };
+                let remaining_label = if progress < 1.0 {
+                    widget::text::caption(format!("−{}", duration_label(remaining)))
+                        .class(cosmic::theme::Text::from(contrasting_text_color(
+                            cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
+                        )))
+                } else {
+                    widget::text::caption("")
+                };
+                let elapsed_width = if progress >= 1.0 {
+                    Length::Fill
+                } else {
+                    Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
+                };
+                let remaining_width = if progress < 1.0 {
+                    Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
+                } else {
+                    Length::Shrink
+                };
+                let time_labels = widget::row::with_capacity(2)
+                    .push(widget::container(elapsed_label)
+                        .width(elapsed_width)
+                        .align_x(Alignment::End)
+                        .padding([0, 6]))
+                    .push(widget::container(remaining_label)
+                        .width(remaining_width)
+                        .align_x(Alignment::End)
+                        .padding([0, 6]))
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(22.0));
                 let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                     .push(widget::container(
                         cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
-                    .push(widget::container(widget::row::with_capacity(2)
-                        .push(widget::container(if progress >= 0.12 {
-                            widget::text::caption(duration_label(elapsed))
-                                .style({
-                                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                                    let color = Some(contrasting_text_color(accent));
-                                    move |_| cosmic::iced::widget::text::Style { color }
-                                })
-                        } else {
-                            widget::text::caption("")
-                        })
-                            .width(Length::Fill)
-                            .align_x(Alignment::End)
-                            .padding([0, 6]))
-                            .width(if progress >= 1.0 { Length::Fill } else { Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16) }))
-                        .push(if progress < 1.0 {
-                            widget::container(widget::text::caption(format!("−{}", duration_label(remaining)))
-                                .style({
-                                    let color = Some(contrasting_text_color(cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)));
-                                    move |_| cosmic::iced::widget::text::Style { color }
-                                }))
-                                .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
-                                .align_x(Alignment::End)
-                                .padding([0, 6])
-                        } else {
-                            widget::container(widget::text::caption(""))
-                                .width(Length::Shrink)
-                        })
-                        .align_y(Alignment::Center))
+                    .push(widget::container(time_labels)
                         .width(Length::Fill)
-                        .height(Length::Fixed(22.0))
-                        .center_y(Length::Fill))
+                        .height(Length::Fixed(22.0))))
                     .width(Length::Fill)
                     .height(Length::Fixed(22.0))
-                        .style(|_| widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
-                            ))
-                            .border(cosmic::iced::Border {
-                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
-                                width: 1.0,
-                                radius: 7.0.into(),
-                            }));
-                programme_bar = programme_bar
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                            width: 1.0,
+                            radius: 7.0.into(),
+                        }));                programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
                     .push(progress_with_times)
                     .push(widget::row::with_capacity(2)
