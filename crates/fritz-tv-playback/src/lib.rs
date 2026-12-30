@@ -215,6 +215,11 @@ impl TsInput {
     /// Push whole MPEG-TS packets directly into the demuxer-facing source.
     /// This mode is intended for data read from the disk-backed timeshift ring.
     pub fn push_ts(&self, transport_bytes: &[u8]) -> Result<(), PlaybackError> {
+        self.push_ts_owned(transport_bytes.to_vec())
+    }
+
+    /// Transfer an owned timeshift read buffer to GStreamer without copying it.
+    pub fn push_ts_owned(&self, transport_bytes: Vec<u8>) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::MpegTs {
             return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
         }
@@ -224,7 +229,7 @@ impl TsInput {
         {
             return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));
         }
-        let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
+        let buffer = gst::Buffer::from_mut_slice(transport_bytes);
         self.appsrc.push_buffer(buffer)
             .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
