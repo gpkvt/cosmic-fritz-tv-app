@@ -402,9 +402,6 @@ impl Player {
         if ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&method) {
             self.deinterlace_method = method.to_owned();
         }
-        if ["auto", "tff", "bff"].contains(&self.deinterlace_field_order.as_str()) {
-            // Retain the configured field order when the caller updates mode/method.
-        }
     }
 
     /// Set field order to auto-detect, top-field-first, or bottom-field-first.
