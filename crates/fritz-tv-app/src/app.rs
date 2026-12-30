@@ -123,6 +123,7 @@ pub enum Message {
     NetworkBufferChanged(String),
     DeinterlaceModeChanged(String),
     DeinterlaceMethodChanged(String),
+    DeinterlaceFieldOrderChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
@@ -194,6 +195,7 @@ pub struct TvApp {
     network_buffer_ms: String,
     deinterlace_mode: String,
     deinterlace_method: String,
+    deinterlace_field_order: String,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -390,6 +392,7 @@ impl cosmic::Application for TvApp {
             network_buffer_ms: load_network_buffer_ms(),
             deinterlace_mode: load_deinterlace_mode(),
             deinterlace_method: load_deinterlace_method(),
+            deinterlace_field_order: load_deinterlace_field_order(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -1271,6 +1274,7 @@ impl cosmic::Application for TvApp {
                         let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
                             .filter(|ms| (200..=5_000).contains(ms)).unwrap_or(900);
                         pip_player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
+                        pip_player.set_deinterlace_field_order(&self.deinterlace_field_order);
                         match pip_player.start_mpeg_ts(buffer_ms) {
                             Ok(input) => {
                                 pip_player.set_volume(0.0);
@@ -1522,6 +1526,15 @@ impl cosmic::Application for TvApp {
                     match save_deinterlace_method(&value) {
                         Ok(()) => self.status = "Deinterlacing method saved; it will apply on the next channel tune.".into(),
                         Err(error) => self.status = format!("Could not save deinterlacing method: {error}"),
+                    }
+                }
+            }
+            Message::DeinterlaceFieldOrderChanged(value) => {
+                if ["auto", "tff", "bff"].contains(&value.as_str()) {
+                    self.deinterlace_field_order = value.clone();
+                    match save_deinterlace_field_order(&value) {
+                        Ok(()) => self.status = "Field order saved; it will apply on the next channel tune.".into(),
+                        Err(error) => self.status = format!("Could not save field order: {error}"),
                     }
                 }
             }
@@ -2241,6 +2254,7 @@ impl cosmic::Application for TvApp {
                                 // timeshift writer subscribes independently; disk is
                                 // read only after the user explicitly seeks backwards.
                                 player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
+                                player.set_deinterlace_field_order(&self.deinterlace_field_order);
                                 let start_result = player.start_mpeg_ts(network_buffer_ms);
                                 match start_result {
                                     Ok(input) => {
@@ -4540,6 +4554,16 @@ impl TvApp {
                     .on_press(Message::DeinterlaceMethodChanged("scalerbob".into())))
                 .spacing(6).align_y(Alignment::Center))
             .push(widget::text::caption("YADIF is the recommended default: an adaptive spatial/temporal algorithm that balances fine detail, moving edges and processing cost. TomsMoComp uses motion search to reconstruct moving areas and can retain detail, but is more computationally demanding. GreedyH is an advanced motion-adaptive detector; GreedyL is its simpler, lighter variant. Linear interpolates missing lines with low processing cost, but tends to soften small lettering and thin horizontal detail. Bob (scalerbob) doubles lines from each field for fluid field-rate motion; it is simple and can look softer or show line twitter. The best result depends on the broadcaster's field flags and content. Changes are saved immediately and take effect on the next channel tune."))
+            .push(widget::text::body("Field order"))
+            .push(widget::row::with_capacity(3)
+                .push(widget::button::text(if self.deinterlace_field_order == "auto" { "✓ Automatic" } else { "Automatic" })
+                    .on_press(Message::DeinterlaceFieldOrderChanged("auto".into())))
+                .push(widget::button::text(if self.deinterlace_field_order == "tff" { "✓ Top first" } else { "Top first" })
+                    .on_press(Message::DeinterlaceFieldOrderChanged("tff".into())))
+                .push(widget::button::text(if self.deinterlace_field_order == "bff" { "✓ Bottom first" } else { "Bottom first" })
+                    .on_press(Message::DeinterlaceFieldOrderChanged("bff".into())))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::text::caption("Field order describes which alternating picture field was captured first. Automatic lets GStreamer use the stream metadata and is correct for most channels. If motion looks like it judders or edges comb despite the right algorithm, try Top first or Bottom first; the wrong choice can make motion look worse. Leave this on Automatic unless you have a channel-specific problem. This is separate from the processing mode above."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
@@ -6170,6 +6194,23 @@ fn save_deinterlace_method(method: &str) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("deinterlace-method"), method).map_err(|error| error.to_string())
+}
+
+fn load_deinterlace_field_order() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-field-order")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| ["auto", "tff", "bff"].contains(&value.as_str()))
+        .unwrap_or_else(|| "auto".into())
+}
+
+fn save_deinterlace_field_order(order: &str) -> Result<(), String> {
+    if !["auto", "tff", "bff"].contains(&order) {
+        return Err("Unsupported field order.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("deinterlace-field-order"), order).map_err(|error| error.to_string())
 }
 
 fn load_recording_bitrate_mbps() -> String {
