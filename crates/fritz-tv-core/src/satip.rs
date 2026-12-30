@@ -330,16 +330,22 @@ impl RtspSession {
     /// Change channels inside the existing SAT>IP session with PLAY.
     /// The SAT>IP specification explicitly supports this without a new SETUP.
     pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
-        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
-            .await.map_err(|_| SatIpError::Timeout)??;
+        // Retune the existing SAT>IP session on its original persistent control
+        // connection. A fresh TCP connection can receive a nominal RTSP 200
+        // while the server's original SETUP session remains tied to its old
+        // connection/session timer, causing media to stop despite keepalives.
         let query = params.satip_uri(self.target.server).query().unwrap_or("").to_owned();
         let uri = format!("{}?{query}", self.stream_uri());
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
-            "PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
+            "PLAY {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\n\\r\\n",
             self.session_id
         );
-        let response = exchange(&mut control, &req, self.target.timeout).await?;
+        let mut control = self.control.lock().await;
+        let response = timeout(
+            self.target.timeout,
+            exchange(&mut control, &req, self.target.timeout),
+        ).await.map_err(|_| SatIpError::Timeout)??;
         ensure_ok(&response)
     }
 
