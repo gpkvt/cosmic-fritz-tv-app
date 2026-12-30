@@ -732,8 +732,15 @@ impl Player {
             if let Some((kind, target)) = target {
                 let result = if !target.is_linked() && kind == "video" {
                     let structure = caps.structure(0);
+                    // Prefer VA-API for H.264 when the plugin is installed.
+                    // Keep the software decoder as a construction-time fallback;
+                    // MPEG-2 remains software-decoded when vampeg2dec is unavailable.
                     let decoder_factory = if media == "video/x-h264" {
-                        Some("avdec_h264")
+                        Some(if gst::ElementFactory::find("vah264dec").is_some() {
+                            "vah264dec"
+                        } else {
+                            "avdec_h264"
+                        })
                     } else if media == "video/mpeg"
                         && structure.and_then(|s| s.get::<i32>("mpegversion").ok()) == Some(2)
                     {
@@ -750,10 +757,10 @@ impl Player {
                                 pad_pipeline.add(&decoder).map_err(|error| error.to_string())?;
 
                                 // tsdemux exposes H.264 as a byte-stream elementary
-                                // stream. Parse it before avdec_h264 so access-unit
+                                // stream. Parse it before either decoder so access-unit
                                 // boundaries and codec configuration are explicit.
                                 // MPEG-2 can be fed directly to its decoder.
-                                let parser = if factory == "avdec_h264" {
+                                let parser = if media == "video/x-h264" {
                                     let parser = gst::ElementFactory::make("h264parse")
                                         .name("video_parser").build()
                                         .map_err(|error| format!("could not create h264parse: {error}"))?;
