@@ -2024,15 +2024,17 @@ impl cosmic::Application for TvApp {
                                 // use the byte-stream appsrc. Keep the direct RTP path
                                 // when capture is unavailable; never feed TS into an RTP
                                 // jitterbuffer.
-                                let timeshift_store = if timeshift_writer.is_some() {
-                                    timeshift_store
-                                } else {
-                                    None
+                                let input_mode = fritz_tv_playback::select_satip_input_mode(
+                                    timeshift_store.is_some(),
+                                    timeshift_writer.is_some(),
+                                );
+                                let timeshift_store = match input_mode {
+                                    fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs => timeshift_store,
+                                    fritz_tv_playback::SatIpInputMode::LiveRtp => None,
                                 };
-                                let start_result = if timeshift_store.is_some() {
-                                    player.start_timeshift_ts()
-                                } else {
-                                    player.start_mpeg_ts(network_buffer_ms)
+                                let start_result = match input_mode {
+                                    fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs => player.start_timeshift_ts(),
+                                    fritz_tv_playback::SatIpInputMode::LiveRtp => player.start_mpeg_ts(network_buffer_ms),
                                 };
                                 match start_result {
                                     Ok(input) => {
