@@ -1256,7 +1256,7 @@ impl cosmic::Application for TvApp {
                 match (params, Player::new()) {
                     (Ok(Some(Some(params))), Ok(mut pip_player)) => {
                         let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
-                            .filter(|ms| (200..=5_000).contains(ms)).unwrap_or(1500);
+                            .filter(|ms| (200..=900).contains(ms)).unwrap_or(500);
                         match pip_player.start_mpeg_ts(buffer_ms) {
                             Ok(input) => {
                                 pip_player.set_volume(0.0);
@@ -4374,15 +4374,15 @@ impl TvApp {
                 .push(widget::text::body("Use RAM-backed storage (tmpfs; up to 8 GiB, no continuous SSD writes)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(3)
-                .push(widget::text_input("1500", &self.network_buffer_ms)
+                .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
                     .width(Length::Fixed(110.0)))
-                .push(widget::button::text("Wired · 1500 ms")
-                    .on_press(Message::NetworkBufferChanged("1500".into())))
-                .push(widget::button::text("Wi-Fi · 2000 ms")
-                    .on_press(Message::NetworkBufferChanged("2000".into())))
+                .push(widget::button::text("Wired · 500 ms")
+                    .on_press(Message::NetworkBufferChanged("500".into())))
+                .push(widget::button::text("Wi-Fi · 900 ms")
+                    .on_press(Message::NetworkBufferChanged("900".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 1500 ms on wired Ethernet or 2000 ms on Wi-Fi to absorb packet bursts and scheduling jitter. Higher values improve tolerance but increase live delay; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 900 ms on Wi-Fi. The live pipeline has a bounded latency budget; larger values can prevent GStreamer from scheduling audio/video. Changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
