@@ -1789,6 +1789,113 @@ impl cosmic::Application for TvApp {
                 Err(error) if error == "Import cancelled" => {}
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
+            Message::StartPip(index) => {
+                if !self.playback_active || self.selected_channel_page != Some(Page::Tv) {
+                    self.status = "Start the main TV channel before opening PiP.".into();
+                    return Task::none();
+                }
+                if self.selected_channel == Some(index) {
+                    self.status = "Choose a different channel to switch to.".into();
+                    return Task::none();
+                }
+                let Some(current_index) = self.selected_channel else {
+                    self.status = "No current channel is available to keep in PiP.".into();
+                    return Task::none();
+                };
+                let Some(mut channel) = self.tv_channels.get(current_index).cloned() else { return Task::none(); };
+                if self.prefer_hd {
+                    if let Some(url) = &channel.hd_url { channel.url = url.clone(); }
+                } else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
+                let parsed = match Url::parse(&channel.url) {
+                    Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => url,
+                    _ => {
+                        self.status = "PiP supports SAT>IP channels only.".into();
+                        return Task::none();
+                    }
+                };
+                let params = match DvbCParams::from_satip_url(&parsed) {
+                    Ok(Some(params)) => params,
+                    Ok(None) => {
+                        self.status = "The current channel is not a SAT>IP DVB-C stream.".into();
+                        return Task::none();
+                    }
+                    Err(error) => {
+                        self.status = format!("Could not parse PiP channel: {error}");
+                        return Task::none();
+                    }
+                };
+                let mut pip_player = match Player::new() {
+                    Ok(player) => player,
+                    Err(error) => {
+                        self.status = format!("Could not create PiP decoder: {error}");
+                        return Task::none();
+                    }
+                };
+                let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
+                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
+                let input = match pip_player.start_mpeg_ts(network_buffer_ms) {
+                    Ok(input) => input,
+                    Err(error) => {
+                        self.status = format!("Could not start PiP decoder: {error}");
+                        return Task::none();
+                    }
+                };
+                pip_player.set_volume(0.0);
+                pip_player.set_muted(true);
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+
+                let host = parsed.host_str().unwrap_or_default().to_owned();
+                let port = parsed.port().unwrap_or(554);
+                let progress = Arc::new(Mutex::new(None));
+                let bitrate = Arc::new(Mutex::new(None));
+                let signal_quality = Arc::new(Mutex::new(None));
+                let rtp_activity = Arc::new(Mutex::new(None));
+                let watch_ready = Arc::new(AtomicBool::new(false));
+                let generation_counter = Arc::new(AtomicU64::new(1));
+                let error_slot = Arc::new(Mutex::new(None));
+                let channel_names: HashMap<String, String> = self.tv_channels.iter()
+                    .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
+                    .collect();
+                let eit_queue = self.eit_queue.clone();
+                let satip_log = self.satip_log.clone();
+                let tuner_pools = self.tuner_pools.clone();
+                let cursor = Arc::new(Mutex::new(None));
+                let (stop_sender, stop_receiver) = oneshot::channel();
+                let task_error = error_slot.clone();
+                self.pip_task = Some(tokio::spawn(async move {
+                    let result = run_satip_stream(
+                        host, port, params, input, stop_receiver, channel_names, eit_queue,
+                        progress, bitrate, satip_log, tuner_pools, signal_quality,
+                        rtp_activity, watch_ready, generation_counter, 1, None, None,
+                        cursor, network_buffer_ms,
+                    ).await;
+                    if let Err(error) = result {
+                        if let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
+                    }
+                }));
+                self.pip_stop = Some(stop_sender);
+                self.pip_player = Some(pip_player);
+                self.pip_channel = Some(current_index);
+                self.pip_error = Some(error_slot);
+                self.status = format!("Keeping {} in PiP; switching to {}…",
+                    channel.name,
+                    self.tv_channels.get(index).map(|entry| entry.name.as_str()).unwrap_or("selected channel"));
+                return self.update(Message::SelectChannel(index));
+            }
+            Message::StopPip => {
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_channel = None;
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+                self.pip_error = None;
+                self.status = "PiP closed; main channel continues.".into();
+            }
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 let target_page = match &message {
@@ -2024,6 +2131,13 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_channel = None;
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+                self.pip_error = None;
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
@@ -2294,6 +2408,25 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
+                if let Some(error_slot) = &self.pip_error {
+                    if let Ok(mut slot) = error_slot.lock() {
+                        if let Some(error) = slot.take() {
+                            self.status = format!("PiP playback interrupted: {error}");
+                            self.log_entries.push(format!("{}  PiP playback error: {error}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                        }
+                    }
+                }
+                if let Some(player) = &self.pip_player {
+                    if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
+                        if let Some(frame) = player.latest_frame() {
+                            if self.pip_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence) {
+                                self.pip_frame = Some(frame);
+                                self.pip_last_frame_update = Some(Instant::now());
+                            }
+                        }
+                    }
+                }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
@@ -3140,7 +3273,30 @@ impl TvApp {
                                 .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
                     });
-                list = list.push(channel_card);
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    let pip_active = self.pip_channel == Some(index);
+                    let pip_url = if self.prefer_hd {
+                        channel.hd_url.as_deref().unwrap_or(&channel.url)
+                    } else {
+                        channel.sd_url.as_deref().unwrap_or(&channel.url)
+                    };
+                    let satip_channel = Url::parse(pip_url).ok()
+                        .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                    if pip_active || (satip_channel && self.selected_channel != Some(index)) {
+                        list = list.push(widget::row::with_capacity(2)
+                            .push(channel_card)
+                            .push(widget::button::text(if pip_active { "✓" } else { "+" })
+                                .on_press(Message::StartPip(index))
+                                .width(Length::Fixed(28.0))
+                                .height(Length::Fixed(CARD_HEIGHT)))
+                            .spacing(4)
+                            .align_y(Alignment::Center));
+                    } else {
+                        list = list.push(channel_card);
+                    }
+                } else {
+                    list = list.push(channel_card);
+                }
             }
         }
 
