@@ -367,6 +367,9 @@ impl Player {
         let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
         appsrc.set_property("is-live", true);
         appsrc.set_property("format", if rtp_source { gst::Format::Time } else { gst::Format::Bytes });
+        // Timestamp packet arrival at the live source. rtpjitterbuffer uses the
+        // RTP header clock to reconstruct stream PTS; do not synthesize audio or
+        // video timestamps here or apply per-stream timing offsets.
         appsrc.set_property("do-timestamp", rtp_source);
         appsrc.set_property("emit-signals", false);
         appsrc.set_property("block", !rtp_source);
@@ -450,9 +453,14 @@ impl Player {
         audio_output_queue.set_property("max-size-bytes", 256 * 1024u32);
         audio_output_queue.set_property("max-size-buffers", 0u32);
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
+        // Format/rate adaptation only; preserve the timestamps carried by
+        // MPEG-TS through decode and into the clock-synchronized audio sink.
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
         let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
+        // Keep audio on the pipeline clock, just like the live video appsink.
+        // No audio-specific delay or retimestamping is applied.
+        audio_sink.set_property("sync", true);
 
         let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
         teletext_queue.set_property("max-size-buffers", 8u32);
