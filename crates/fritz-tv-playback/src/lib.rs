@@ -722,14 +722,16 @@ impl Player {
         let appsrc = self.ts_appsrc.as_ref()?;
         let video_queue = self.ts_video_queue.as_ref()?;
         let audio_queue = self.ts_audio_queue.as_ref()?;
-        let jitterbuffer = self.ts_jitterbuffer.as_ref()?;
+        // Raw MPEG-TS timeshift playback has no RTP jitterbuffer. Its absence
+        // must not suppress otherwise available pipeline statistics.
+        let jitterbuffer = self.ts_jitterbuffer.as_ref();
         let prebuffer_queue = self.ts_prebuffer_queue.as_ref()?;
         let video_sink = self.ts_video_sink.as_ref()?;
 
-        let jitter_stats = jitterbuffer.property::<gst::Structure>("stats");
+        let jitter_stats = jitterbuffer.map(|element| element.property::<gst::Structure>("stats"));
         let sink_stats = video_sink.property::<gst::Structure>("stats");
         Some(PlaybackStats {
-            jitter_latency_ms: jitterbuffer.property::<u32>("latency"),
+            jitter_latency_ms: jitterbuffer.map_or(0, |element| element.property::<u32>("latency")),
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
             prebuffer_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
             prebuffer_queue_bytes: prebuffer_queue.property::<u32>("current-level-bytes") as u64,
@@ -742,10 +744,10 @@ impl Player {
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
-            jitter_lost: jitter_stats.get::<u64>("num-lost").unwrap_or(0),
-            jitter_late: jitter_stats.get::<u64>("num-late").unwrap_or(0),
-            jitter_duplicates: jitter_stats.get::<u64>("num-duplicates").unwrap_or(0),
-            jitter_avg_ns: jitter_stats.get::<u64>("avg-jitter").unwrap_or(0),
+            jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
+            jitter_late: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-late").ok()).unwrap_or(0),
+            jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
+            jitter_avg_ns: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0),
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
             video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
