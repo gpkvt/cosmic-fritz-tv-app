@@ -2050,7 +2050,7 @@ impl cosmic::Application for TvApp {
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, timeshift_store, timeshift_cursor, network_buffer_ms).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, None, timeshift_cursor, network_buffer_ms).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
