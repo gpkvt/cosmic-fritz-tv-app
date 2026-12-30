@@ -1028,15 +1028,9 @@ impl cosmic::Application for TvApp {
                     }))
                 .into())
         } else { None };
-        // The info overlay no longer duplicates programme progress. If the
-        // user normally hides the status bar, show it only while live TV info
-        // is on screen so playback/buffer state remains available in context.
-        let info_overlay_visible = self.programme_info_visible
-            && self.page == Page::Tv
-            && self.selected_channel_page == Some(Page::Tv)
-            && self.video_frame.is_some()
-            && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
-        let status: Option<Element<'_, Message>> = if self.status_bar_visible || info_overlay_visible {
+        // Respect the visibility preference everywhere, including while the
+        // temporary programme-info overlay is active.
+        let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
