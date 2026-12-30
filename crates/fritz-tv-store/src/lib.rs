@@ -777,6 +777,32 @@ mod tests {
     }
 
     #[test]
+    fn editing_or_removing_a_rule_only_clears_its_pending_series_jobs() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let make_job = |id: &str, title: &str| ScheduledRecording {
+            programme_id: id.into(), channel_id: "news".into(), title: title.into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now + 900, ends_at: now + 1800,
+            pre_roll_seconds: 900, post_roll_seconds: 1800,
+            status: "pending".into(), recording_path: None, error: None,
+        };
+        let series = make_job("series-pending", "Evening News");
+        let one_off = make_job("one-off", "Other programme");
+        let completed = make_job("series-completed", "Evening News");
+        store.schedule_series_recording_if_absent(&series, "news", "Evening News").unwrap();
+        store.schedule_series_recording_if_absent(&completed, "news", "Evening News").unwrap();
+        store.update_scheduled_recording("series-completed", "completed", Some("/completed.ts"), None).unwrap();
+        store.schedule_recording_if_absent(&one_off).unwrap();
+
+        assert_eq!(store.clear_pending_series_occurrences("news", "Evening News").unwrap(), 1);
+        let remaining = store.load_scheduled_recordings().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|job| job.programme_id == "one-off"));
+        assert!(remaining.iter().any(|job| job.programme_id == "series-completed" && job.status == "completed"));
+    }
+
+    #[test]
     fn existing_series_rules_migrate_to_original_search_title_and_all_days() {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(
