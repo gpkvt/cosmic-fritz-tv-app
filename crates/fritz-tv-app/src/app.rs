@@ -479,7 +479,7 @@ impl cosmic::Application for TvApp {
                 let mut indicator = widget::column::with_capacity(3).spacing(8)
                     .align_x(Alignment::Center)
                     .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
-                    .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+                    .push(widget::text::title3(if self.video_frame.is_some() { "Buffering…" } else { "Buffering…" }));
                 if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                     indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
                         .width(Length::Fixed(180.0)).height(Length::Fixed(102.0)));
@@ -948,7 +948,7 @@ impl cosmic::Application for TvApp {
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
-                else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
+                else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Buffering" }
                 else if self.video_frame.is_none() { "Buffering" }
                 else { "Live" };
             let active_player = self.player.as_ref();
@@ -3410,7 +3410,7 @@ impl TvApp {
             let mut indicator = widget::column::with_capacity(3).spacing(8)
                 .align_x(Alignment::Center)
                 .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
-                .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+                .push(widget::text::title3(if self.video_frame.is_some() { "Buffering…" } else { "Buffering…" }));
             if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                 indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
                     .width(Length::Fixed(150.0)).height(Length::Fixed(84.0)));
@@ -4368,7 +4368,7 @@ fn status_row(
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
     let compact_frames = truncate_status(frame_detail, detail_chars);
     let mut primary = widget::row::with_capacity(4);
-    if buffer_state == "Buffering" || buffer_state == "Rebuffering" {
+    if buffer_state == "Buffering" || buffer_state == "Buffering" {
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     primary = primary
