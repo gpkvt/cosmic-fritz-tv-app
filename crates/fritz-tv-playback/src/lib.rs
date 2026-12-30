@@ -400,184 +400,23 @@ impl Player {
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
         prefer_hardware_video_decoders(&self.diagnostics);
 
-        // Route dynamic transport-stream pads by media type. Unconstrained
-        // parse-launch demux links can send an audio stream to the video branch.
+        // Keep the live media graph deliberately small:
+        //
+        // RTP appsrc -> jitterbuffer -> depay -> selector -> TS demux
+        //   video: queue -> decodebin -> deinterlace -> convert -> appsink
+        //   audio: queue -> decodebin -> convert/resample -> audio sink
+        //
+        // The selector exists only for disk-backed timeshift. EPG, recording
+        // and UI work stay outside this pipeline.
         let pipeline = gst::Pipeline::new();
         let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
-        // Let GStreamer handle RTP packet ordering, duplicate detection,
-        // loss timing and 90 kHz timestamp reconstruction instead of feeding
-        // arrival-ordered MPEG-TS payloads directly into appsrc.
-        let rtp_jitterbuffer = if rtp_source {
-            let jitter = gst::ElementFactory::make("rtpjitterbuffer")
-                .name("rtp_jitterbuffer").build()?;
-            // The jitterbuffer is the single live RTP reorder point. Keep its
-            // latency explicitly bounded by the user's network setting and drop
-            // packets that have become too old for live presentation.
-            jitter.set_property("latency", network_buffer_ms.clamp(200, 900));
-            jitter.set_property("do-lost", true);
-            jitter.set_property("drop-on-latency", true);
-            jitter.set_property("faststart-min-packets", 2u32);
-            jitter.set_property("max-misorder-time", 1_000u32);
-            jitter.set_property("max-dropout-time", 5_000u32);
-            Some(jitter)
-        } else { None };
-        let rtp_depay = if rtp_source {
-            Some(gst::ElementFactory::make("rtpmp2tdepay")
-                .name("rtp_mpegts_depay").build()?)
-        } else { None };
-        // Live RTP and disk-backed timeshift are independent inputs. The
-        // selector keeps live packets flowing directly to the decoder while a
-        // separate bounded feeder is idle; rewind switches inputs without
-        // routing ordinary live playback through disk.
-        let timeshift_appsrc = if rtp_source {
-            let source = gst::ElementFactory::make("appsrc").name("timeshift_source").build()?;
-            source.set_property("is-live", true);
-            source.set_property("format", gst::Format::Bytes);
-            source.set_property("do-timestamp", false);
-            source.set_property("emit-signals", false);
-            source.set_property("block", true);
-            source.set_property("max-bytes", 1024 * 1024u64);
-            source.set_property("max-buffers", 0u64);
-            source.set_property("max-time", 0u64);
-            source.set_property_from_str("leaky-type", "none");
-            source.set_property("caps", &gst::Caps::builder("video/mpegts")
-                .field("systemstream", true).field("packetsize", 188i32).build());
-            Some(source)
-        } else { None };
-        let input_selector = if rtp_source {
-            let selector = gst::ElementFactory::make("input-selector").name("live_timeshift_selector").build()?;
-            // The MPEG-TS disk source has no appsrc timestamps; switching
-            // sources must not make it wait for the inactive RTP clock.
-            selector.set_property("sync-streams", false);
-            selector.set_property("cache-buffers", false);
-            Some(selector)
-        } else { None };
-        // Keep only a short, bounded transport cushion. This is a maximum,
-        // not a startup delay; live freshness wins over retaining stale data.
-        let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 2_000_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
-        prebuffer_queue.set_property("max-size-buffers", 0u32);
-        prebuffer_queue.set_property_from_str("leaky", "no");
-        // Never gate startup on queue occupancy: pass the first transport
-        // packets straight through so tsdemux can discover PAT/PMT immediately.
-        prebuffer_queue.set_property("min-threshold-time", 0u64);
-        prebuffer_queue.set_property("min-threshold-bytes", 0u32);
-        let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
-        // RTP reordering is handled upstream. Keep only a small PCR/PTS
-        // scheduling allowance here; do not add another large live delay.
-        demux.set_property("latency", 700i32);
-        let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
-        // Bound encoded backlog below one second. Do not make this queue leaky:
-        // dropping compressed reference frames can break decoding until an IDR.
-        video_queue.set_property("max-size-time", 2_000_000_000u64);
-        video_queue.set_property("max-size-bytes", 8 * 1024 * 1024u32);
-        video_queue.set_property("max-size-buffers", 0u32);
-        // Do not discard encoded frames: a dropped reference frame can make
-        // the decoder wait for the next random-access frame and rebuffer.
-        // Bounded back-pressure is preferable to silently losing A/V data.
-        video_queue.set_property_from_str("leaky", "no");
-        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
-        // Preserve sequential decoded frames through deinterlacing: dropping
-        // fields before this stage damages motion reconstruction. Bound this
-        // hand-off by a few frames and apply freshness dropping afterwards.
-        let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
-        video_decode_queue.set_property("max-size-time", 0u64);
-        video_decode_queue.set_property("max-size-bytes", 0u32);
-        video_decode_queue.set_property("max-size-buffers", 2u32);
-        video_decode_queue.set_property_from_str("leaky", "downstream");
-        // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
-        // fields directly to the UI as progressive frames causes visible
-        // combing/flicker, so deinterlace before conversion and capture.
-        let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
-        // Let GStreamer honour the interlace flags carried by the stream.
-        // Let GStreamer honour the interlace flags carried by the stream.
-        // Forcing a deinterlacer on incorrectly flagged/progressive frames can
-        // itself create combing, flicker and unstable output.
-        deinterlace.set_property_from_str("mode", "auto");
-        deinterlace.set_property_from_str("method", "linear");
-        let deinterlace_frame_count = self.deinterlace_frame_count.clone();
-        deinterlace.static_pad("src")
-            .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
-            .add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
-                deinterlace_frame_count.fetch_add(1, Ordering::Relaxed);
-                gst::PadProbeReturn::Ok
-            });
-        // Drop stale progressive frames only after deinterlacing has consumed
-        // ordered fields. This bounds display latency without corrupting the
-        // deinterlacer's temporal input.
-        let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
-        video_output_queue.set_property("max-size-time", 0u64);
-        video_output_queue.set_property("max-size-bytes", 0u32);
-        video_output_queue.set_property("max-size-buffers", 2u32);
-        video_output_queue.set_property_from_str("leaky", "downstream");
-        // The appsink's NV12 caps drive negotiation directly; no extra capsfilter is needed.
-        let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
-        let video_sink = gst_app::AppSink::builder().name("video_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            // Live SAT>IP timestamps can be discontinuous or unusable after
-            // MPEG-TS demux/deinterlace. Clock-scheduling each appsink sample
-            // was throttling a 50-fps deinterlacer to <1 fps in real playback.
-            // RTP arrival is already paced by the broadcast; publish frames as
-            // they emerge and let the bounded newest-frame handoff discard stale
-            // UI frames. Audio remains clocked by its sink.
-            .max_buffers(1).drop(true).sync(false).build();
-        let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
-        // Keep a short independent audio cushion; long stale audio queues are
-        // worse than a recoverable underrun in a live stream.
-        audio_queue.set_property("max-size-time", 2_000_000_000u64);
-        audio_queue.set_property("max-size-bytes", 0u32);
-        audio_queue.set_property("max-size-buffers", 0u32);
-        // Keep audio data instead of silently dropping it when the audio
-        // sink is briefly delayed. The bounded queue absorbs short stalls.
-        audio_queue.set_property_from_str("leaky", "no");
-        let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
-        // Isolate the audio decoder from conversion/resampling and the real-time
-        // sink clock. This queue supplies the small scheduling cushion required
-        // by the audio sink without adding a large fixed delay to live playback.
-        let audio_output_queue = gst::ElementFactory::make("queue").name("audio_output_queue").build()?;
-        audio_output_queue.set_property("max-size-time", 100_000_000u64);
-        audio_output_queue.set_property("max-size-bytes", 256 * 1024u32);
-        audio_output_queue.set_property("max-size-buffers", 0u32);
-        audio_output_queue.set_property_from_str("leaky", "no");
-        let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
-        let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
-        let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
-        let audio_sink = make_audio_sink("audio_sink")?;
-        let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
-        // Teletext is auxiliary: a slow page decoder must not block live A/V.
-        teletext_queue.set_property("max-size-buffers", 8u32);
-        teletext_queue.set_property("max-size-bytes", 256 * 1024u32);
-        teletext_queue.set_property("max-size-time", 0u64);
-        teletext_queue.set_property_from_str("leaky", "downstream");
-        let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
-        let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            .max_buffers(1).drop(true).sync(false).build();
-        teletext_decoder.set_property("page", 100i32);
-        teletext_decoder.set_property("subpage", -1i32);
-
         appsrc.set_property("is-live", true);
-        // RTP is timestamped in running-time; raw MPEG-TS is a byte stream
-        // whose PCR/PTS values are recovered by tsdemux.
         appsrc.set_property("format", if rtp_source { gst::Format::Time } else { gst::Format::Bytes });
-        // Timestamp live RTP datagrams on arrival so rtpjitterbuffer can
-        // measure network jitter. File-backed MPEG-TS carries its own PCR/PTS;
-        // adding read-speed timestamps would create a second media clock.
         appsrc.set_property("do-timestamp", rtp_source);
-        // This application pushes buffers directly and does not use appsrc's
-        // need-data/enough-data/seek-data signals. Disable their per-buffer
-        // emission overhead on the high-rate SAT>IP receive path.
         appsrc.set_property("emit-signals", false);
-        // The live RTP receiver must never block on a slow decoder: it needs
-        // to keep draining the UDP socket, so retain its bounded downstream-drop
-        // overload policy. File-backed MPEG-TS playback is different: dropping
-        // appsrc buffers permanently loses recorded frames. Apply back-pressure
-        // to its reader thread instead, allowing it to pause until GStreamer
-        // catches up without losing any transport-stream data.
         appsrc.set_property("block", !rtp_source);
         appsrc.set_property("max-bytes", 2 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 2_048u64);
+        appsrc.set_property("max-buffers", 0u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", if rtp_source { "downstream" } else { "none" });
         let source_caps = if rtp_source {
@@ -595,238 +434,229 @@ impl Player {
         };
         appsrc.set_property("caps", &source_caps);
 
-        let mut live_selector_pad: Option<gst::Pad> = None;
-        let mut timeshift_selector_pad: Option<gst::Pad> = None;
+        let jitter = if rtp_source {
+            let element = gst::ElementFactory::make("rtpjitterbuffer")
+                .name("rtp_jitterbuffer").build()?;
+            element.set_property("latency", network_buffer_ms);
+            Some(element)
+        } else { None };
+        let depay = if rtp_source {
+            Some(gst::ElementFactory::make("rtpmp2tdepay")
+                .name("rtp_mpegts_depay").build()?)
+        } else { None };
+        let timeshift_source = if rtp_source {
+            let source = gst::ElementFactory::make("appsrc").name("timeshift_source").build()?;
+            source.set_property("is-live", true);
+            source.set_property("format", gst::Format::Bytes);
+            source.set_property("do-timestamp", false);
+            source.set_property("emit-signals", false);
+            source.set_property("block", true);
+            source.set_property("max-bytes", 1024 * 1024u64);
+            source.set_property("caps", &gst::Caps::builder("video/mpegts")
+                .field("systemstream", true).field("packetsize", 188i32).build());
+            Some(source)
+        } else { None };
+        let selector = if rtp_source {
+            let element = gst::ElementFactory::make("input-selector")
+                .name("live_timeshift_selector").build()?;
+            element.set_property("sync-streams", false);
+            element.set_property("cache-buffers", false);
+            Some(element)
+        } else { None };
+
+        let source_queue = gst::ElementFactory::make("queue").name("source_queue").build()?;
+        let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
+        let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
+        video_queue.set_property("max-size-buffers", 4u32);
+        video_queue.set_property("max-size-bytes", 0u32);
+        video_queue.set_property("max-size-time", 0u64);
+        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
+        deinterlace.set_property_from_str("mode", "auto");
+        deinterlace.set_property_from_str("method", "linear");
+        let deinterlace_count = self.deinterlace_frame_count.clone();
+        deinterlace.static_pad("src")
+            .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
+            .add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                deinterlace_count.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
+        let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
+        let video_sink = gst_app::AppSink::builder().name("video_sink")
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+            .max_buffers(1).drop(true).sync(false).build();
+
+        let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
+        let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
+        let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
+        let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
+        let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
+        let audio_sink = make_audio_sink("audio_sink")?;
+
+        let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
+        teletext_queue.set_property("max-size-buffers", 8u32);
+        let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
+        let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
+            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+            .max_buffers(1).drop(true).sync(false).build();
+        teletext_decoder.set_property("page", 100i32);
+        teletext_decoder.set_property("subpage", -1i32);
+
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
         pipeline.add(&appsrc)?;
-        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift_source)) =
-            (&rtp_jitterbuffer, &rtp_depay, &input_selector, &timeshift_appsrc) {
-            pipeline.add_many(&[jitter, depay, selector, timeshift_source])?;
-        } else if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift)) =
+            (&jitter, &depay, &selector, &timeshift_source) {
+            pipeline.add_many(&[jitter, depay, selector, timeshift])?;
+        } else if let (Some(jitter), Some(depay)) = (&jitter, &depay) {
             pipeline.add_many(&[jitter, depay])?;
         }
         pipeline.add_many(&[
-            &prebuffer_queue, &demux, &video_queue, &video_decode,
-            &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_sink_element, &audio_queue, &audio_decode,
-            &audio_output_queue, &audio_convert, &audio_resample, &volume, &audio_sink,
+            &source_queue, &demux, &video_queue, &video_decode, &deinterlace,
+            &video_convert, &video_sink_element, &audio_queue, &audio_decode,
+            &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
-        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift_source)) =
-            (&rtp_jitterbuffer, &rtp_depay, &input_selector, &timeshift_appsrc) {
+        let mut live_selector_pad = None;
+        let mut timeshift_selector_pad = None;
+        if let (Some(jitter), Some(depay), Some(selector), Some(timeshift)) =
+            (&jitter, &depay, &selector, &timeshift_source) {
             appsrc.link(jitter)?;
             jitter.link(depay)?;
             let live_pad = selector.request_pad_simple("sink_%u")
                 .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate live input".into()))?;
-            let timeshift_pad = selector.request_pad_simple("sink_%u")
+            let disk_pad = selector.request_pad_simple("sink_%u")
                 .ok_or_else(|| PlaybackError::Pipeline("input-selector could not allocate timeshift input".into()))?;
-            // Inactive selector inputs must accept and discard buffers. This
-            // keeps the UDP/RTP branch draining even while timeshift is selected.
             live_pad.set_property("always-ok", true);
-            timeshift_pad.set_property("always-ok", true);
+            disk_pad.set_property("always-ok", true);
             depay.static_pad("src")
                 .ok_or_else(|| PlaybackError::Pipeline("RTP depayloader has no source pad".into()))?
                 .link(&live_pad)
-                .map_err(|error| PlaybackError::Pipeline(format!("could not link live RTP selector input: {error:?}")))?;
-            timeshift_source.static_pad("src")
+                .map_err(|error| PlaybackError::Pipeline(format!("could not link live input: {error:?}")))?;
+            timeshift.static_pad("src")
                 .ok_or_else(|| PlaybackError::Pipeline("timeshift appsrc has no source pad".into()))?
-                .link(&timeshift_pad)
-                .map_err(|error| PlaybackError::Pipeline(format!("could not link timeshift selector input: {error:?}")))?;
+                .link(&disk_pad)
+                .map_err(|error| PlaybackError::Pipeline(format!("could not link timeshift input: {error:?}")))?;
             selector.set_property("active-pad", &live_pad);
+            selector.link(&source_queue)?;
             live_selector_pad = Some(live_pad);
-            timeshift_selector_pad = Some(timeshift_pad);
-            selector.link(&prebuffer_queue)?;
-        } else if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
+            timeshift_selector_pad = Some(disk_pad);
+        } else if let (Some(jitter), Some(depay)) = (&jitter, &depay) {
             appsrc.link(jitter)?;
             jitter.link(depay)?;
-            depay.link(&prebuffer_queue)?;
+            depay.link(&source_queue)?;
         } else {
-            appsrc.link(&prebuffer_queue)?;
+            appsrc.link(&source_queue)?;
         }
-        prebuffer_queue.link(&demux)?;
+        source_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
-        video_decode_queue.link(&deinterlace)?;
-        deinterlace.link(&video_output_queue)?;
-        video_output_queue.link(&video_convert)?;
+        video_decode.link(&deinterlace)?;
+        deinterlace.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
-        audio_output_queue.link(&audio_convert)?;
+        audio_decode.link(&audio_convert)?;
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
         volume.link(&audio_sink)?;
         teletext_queue.link(&teletext_decoder)?;
+        teletext_decoder.link(&teletext_sink_element)?;
 
-        let video_queue_sink = video_queue.static_pad("sink")
+        let video_target = video_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
-        let audio_queue_sink = audio_queue.static_pad("sink")
+        let audio_target = audio_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
-        let teletext_queue_sink = teletext_queue.static_pad("sink")
+        let teletext_target = teletext_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
-        let pad_diagnostics = self.diagnostics.clone();
         let pad_pipeline = pipeline.clone();
+        let pad_log = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             let media = caps.structure(0).map_or("", |structure| structure.name().as_str());
             let target = if media.starts_with("video/") {
-                Some(("video", &video_queue_sink))
+                Some(("video", &video_target))
             } else if media.starts_with("audio/") {
-                Some(("audio", &audio_queue_sink))
+                Some(("audio", &audio_target))
             } else if media.starts_with("application/x-teletext") {
-                Some(("teletext", &teletext_queue_sink))
-            } else {
-                None
-            };
+                Some(("teletext", &teletext_target))
+            } else { None };
             if let Some((kind, target)) = target {
                 let result = if !target.is_linked() {
                     format!("{:?}", src_pad.link(target))
                 } else {
-                    // DVB services can expose several audio tracks and, on
-                    // some multiplexes, alternate video tracks. Leaving an
-                    // extra tsdemux pad unlinked returns NOT_LINKED upstream
-                    // and can stop the whole demuxer, starving the chosen
-                    // video stream. Consume unselected tracks explicitly.
                     match gst::ElementFactory::make("fakesink").build() {
                         Ok(discard) => {
                             discard.set_property("sync", false);
                             discard.set_property("async", false);
-                            match pad_pipeline.add(&discard) {
-                                Ok(()) => {
-                                    let sink_pad = discard.static_pad("sink");
-                                    let linked = sink_pad.as_ref()
-                                        .map(|sink_pad| src_pad.link(sink_pad));
-                                    let state = discard.sync_state_with_parent();
-                                    format!("additional {kind} stream discarded: {linked:?}; sink state: {state:?}")
-                                }
-                                Err(error) => format!("could not add discard sink for additional {kind} stream: {error}"),
-                            }
+                            let added = pad_pipeline.add(&discard);
+                            let linked = if added.is_ok() {
+                                discard.static_pad("sink").map(|sink| src_pad.link(&sink))
+                            } else { None };
+                            let state = discard.sync_state_with_parent();
+                            format!("extra {kind} track discarded: {linked:?}; {state:?}")
                         }
-                        Err(error) => format!("could not create discard sink for additional {kind} stream: {error}"),
+                        Err(error) => format!("could not discard extra {kind} track: {error}"),
                     }
                 };
-                if let Ok(mut entries) = pad_diagnostics.lock() {
+                if let Ok(mut entries) = pad_log.lock() {
                     entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result}", src_pad.name()));
                 }
-            } else if let Ok(mut entries) = pad_diagnostics.lock() {
-                entries.push(format!("MPEG-TS unhandled pad {} ({caps})", src_pad.name()));
             }
         });
 
-        // Record the decoder GStreamer actually autoplugs. This makes it
-        // possible to verify hardware acceleration from the in-app activity log
-        // rather than assuming that an installed plugin is being used.
-        let decoder_diagnostics = self.diagnostics.clone();
-        let video_decode_bin = video_decode.clone()
-            .downcast::<gst::Bin>()
-            .expect("decodebin factory must create a GstBin");
-        video_decode_bin.connect_element_added(move |_decode, element| {
-            if let Some(factory) = element.factory() {
-                let klass = factory.metadata("klass").unwrap_or("");
-                if klass.contains("Decoder") {
-                    let kind = if klass.contains("Hardware") { "hardware" } else { "software" };
-                    if let Ok(mut entries) = decoder_diagnostics.lock() {
-                        entries.push(format!(
-                            "Video decoder selected: {} ({kind}; {klass})",
-                            factory.name()
-                        ));
-                    }
-                }
-            }
-        });
-
-        // decodebin can silently leave a compressed video pad unlinked when no
-        // decoder/parser is available or negotiation fails. Record its full
-        // lifecycle so zero decoded FPS can be distinguished from downstream
-        // rendering starvation. These callbacks only append infrequent events.
-        let decode_lifecycle_diagnostics = self.diagnostics.clone();
-        video_decode.connect_no_more_pads(move |decode| {
-            let children = decode
-                .downcast_ref::<gst::Bin>()
-                .map(|bin| bin.iterate_elements().into_iter().filter_map(Result::ok)
-                    .map(|element| {
-                        let factory = element.factory().map(|factory| factory.name().to_string())
-                            .unwrap_or_else(|| element.type_().name().to_string());
-                        format!("{} ({factory})", element.name())
-                    }).collect::<Vec<_>>().join(", "))
-                .unwrap_or_else(|| "not a GstBin".into());
-            if let Ok(mut entries) = decode_lifecycle_diagnostics.lock() {
-                entries.push(format!("Video decodebin no-more-pads; internal elements: {children}"));
-            }
-        });
-
-        let video_target = video_decode_queue.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
-        let video_pad_diagnostics = self.diagnostics.clone();
-        let decoder_frame_count = self.decoder_frame_count.clone();
+        let video_pad = video_decode.static_pad("src");
+        let decoder_count = self.decoder_frame_count.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
-                let decoded_count = decoder_frame_count.clone();
+            if caps.structure(0).is_some_and(|s| s.name().starts_with("video/x-raw")) {
+                let count = decoder_count.clone();
                 src_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
-                    decoded_count.fetch_add(1, Ordering::Relaxed);
+                    count.fetch_add(1, Ordering::Relaxed);
                     gst::PadProbeReturn::Ok
                 });
-                let result = if !video_target.is_linked() {
-                    format!("{:?}", src_pad.link(&video_target))
-                } else {
-                    "video output already linked".to_owned()
-                };
-                if let Ok(mut entries) = video_pad_diagnostics.lock() {
-                    entries.push(format!("Decoded video pad {} ({caps}) -> newest-frame queue: {result}", src_pad.name()));
+                if let Some(target) = video_pad.as_ref() {
+                    let _ = src_pad.link(target);
                 }
             }
         });
-
-        let audio_target = audio_output_queue.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("decoded audio queue has no sink pad".into()))?;
-        let audio_diagnostics = self.diagnostics.clone();
+        let audio_pad = audio_decode.static_pad("sink");
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/")) {
-                let result = if !audio_target.is_linked() {
-                    format!("{:?}", src_pad.link(&audio_target))
-                } else {
-                    "already linked".to_owned()
-                };
-                if let Ok(mut entries) = audio_diagnostics.lock() {
-                    entries.push(format!("Decoded audio pad {} ({caps}): {result}", src_pad.name()));
-                }
+            if caps.structure(0).is_some_and(|s| s.name().starts_with("audio/x-raw")) {
+                if let Some(target) = audio_pad.as_ref() { let _ = src_pad.link(target); }
             }
         });
 
-        teletext_decoder.link(&teletext_sink_element)?;
         let audio_sink_pad = audio_sink.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio sink has no input pad".into()))?;
-        let audio_buffer_count = self.audio_buffer_count.clone();
-        let audio_byte_count = self.audio_byte_count.clone();
-        let audio_last_buffer_ns = self.audio_last_buffer_ns.clone();
+        let audio_count = self.audio_buffer_count.clone();
+        let audio_bytes = self.audio_byte_count.clone();
+        let audio_last = self.audio_last_buffer_ns.clone();
         audio_sink_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
             if let Some(buffer) = info.buffer() {
-                audio_buffer_count.fetch_add(1, Ordering::Relaxed);
-                audio_byte_count.fetch_add(buffer.size() as u64, Ordering::Relaxed);
-                audio_last_buffer_ns.store(monotonic_ns(), Ordering::Relaxed);
+                audio_count.fetch_add(1, Ordering::Relaxed);
+                audio_bytes.fetch_add(buffer.size() as u64, Ordering::Relaxed);
+                audio_last.store(monotonic_ns(), Ordering::Relaxed);
             }
             gst::PadProbeReturn::Ok
         });
         configure_video_sink(&video_sink, self.latest_frame.clone(), self.video_frame_sequence.clone(), self.video_last_sample_ns.clone(), VideoPixelFormat::Rgba, self.stream_id);
         configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), VideoPixelFormat::Rgba, self.stream_id);
-        // Observe audio at the sink boundary: pad linking alone does not prove
-        // that decoded audio is being delivered. The probe only updates atomics
-        // and never parses, copies, logs or waits on the media data.
+
         pipeline.set_state(gst::State::Playing)?;
         let appsrc = appsrc.downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
-        self.ts_jitterbuffer = rtp_jitterbuffer;
-        self.ts_input_selector = input_selector;
+        self.ts_jitterbuffer = jitter;
+        self.ts_input_selector = selector;
         self.ts_live_selector_pad = live_selector_pad;
         self.ts_timeshift_selector_pad = timeshift_selector_pad;
-        self.ts_prebuffer_queue = Some(prebuffer_queue);
+        self.ts_prebuffer_queue = Some(source_queue);
         self.ts_video_queue = Some(video_queue);
         self.ts_audio_queue = Some(audio_queue);
         self.ts_video_sink = Some(video_sink);
-        let timeshift_appsrc = timeshift_appsrc
+        let timeshift_appsrc = timeshift_source
             .map(|source| source.downcast::<gst_app::AppSrc>()
                 .map_err(|_| PlaybackError::Pipeline("timeshift_source is not an appsrc".into())))
             .transpose()?;
