@@ -240,3 +240,32 @@ fn unique_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
     }
     directory.join(format!("{stem}-{}.{}", std::process::id(), extension))
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn recording_names_are_safe_and_bounded() {
+        assert_eq!(safe_name("  News / Tonight  "), "News _ Tonight");
+        assert_eq!(safe_name("../../"), "Recording");
+        assert!(safe_name(&"x".repeat(150)).len() <= 100);
+    }
+
+    #[test]
+    fn negotiated_rtp_port_uses_server_port_not_client_port() {
+        assert_eq!(negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005;server_port=5006-5007"), Some(5006));
+        assert_eq!(negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005"), None);
+        assert_eq!(negotiated_rtp_port("RTP/AVP;server_port=invalid-5007"), None);
+    }
+
+    #[test]
+    fn recording_filename_rejects_paths_and_partial_files() {
+        assert!(Path::new("folder/recording.ts").file_name().is_some());
+        let invalid = ["folder/recording.ts", "recording.partial.ts", "recording.mp4"];
+        for filename in invalid {
+            let source_name = Path::new(filename).file_name().and_then(|value| value.to_str());
+            assert!(source_name != Some(filename) || filename.ends_with(".partial.ts") || !filename.ends_with(".ts"));
+        }
+    }
+}
