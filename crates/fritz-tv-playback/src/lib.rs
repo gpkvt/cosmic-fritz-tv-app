@@ -126,6 +126,14 @@ pub struct PlaybackStats {
     pub audio_bytes: u64,
     /// Age of the most recent audio buffer entering the audio sink.
     pub audio_last_buffer_age_ms: Option<u64>,
+    /// Audio buffers accepted by the clock-synchronized sink for rendering.
+    pub audio_sink_rendered: Option<u64>,
+    pub audio_sink_dropped: Option<u64>,
+    /// Effective gain and mute state at the live audio volume element.
+    pub audio_volume: Option<f64>,
+    pub audio_muted: Option<bool>,
+    pub audio_sink_sync: Option<bool>,
+    pub audio_sink_caps: Option<String>,
 }
 
 struct OutputRateState {
@@ -933,6 +941,11 @@ impl Player {
         let video_last_ns = self.video_last_sample_ns.load(Ordering::Relaxed);
         let audio_last_ns = self.audio_last_buffer_ns.load(Ordering::Relaxed);
         let age_ms = |last_ns: u64| (last_ns > 0).then(|| now_ns.saturating_sub(last_ns) / 1_000_000);
+        let audio_sink = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("audio_sink"));
+        let audio_volume = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("audio_volume"));
+        let audio_sink_stats = audio_sink.as_ref().map(|sink| sink.property::<gst::Structure>("stats"));
+        let audio_sink_pad = audio_sink.as_ref().and_then(|sink| sink.static_pad("sink"));
+        let audio_sink_caps = audio_sink_pad.as_ref().and_then(|pad| pad.current_caps()).map(|caps| caps.to_string());
         Some(PlaybackStats {
             jitter_latency_ms,
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
@@ -993,6 +1006,12 @@ impl Player {
             audio_observed_buffers_per_sec,
             audio_bytes: self.audio_byte_count.load(Ordering::Relaxed),
             audio_last_buffer_age_ms: age_ms(audio_last_ns),
+            audio_sink_rendered: audio_sink_stats.as_ref().and_then(|stats| stats.get::<u64>("rendered").ok()),
+            audio_sink_dropped: audio_sink_stats.as_ref().and_then(|stats| stats.get::<u64>("dropped").ok()),
+            audio_volume: audio_volume.as_ref().map(|volume| volume.property::<f64>("volume")),
+            audio_muted: audio_volume.as_ref().map(|volume| volume.property::<bool>("mute")),
+            audio_sink_sync: audio_sink.as_ref().map(|sink| sink.property::<bool>("sync")),
+            audio_sink_caps,
         })
     }
 
