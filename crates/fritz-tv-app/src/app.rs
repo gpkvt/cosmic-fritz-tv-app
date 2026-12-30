@@ -2817,7 +2817,7 @@ impl cosmic::Application for TvApp {
                     {
                         if let Some(stats) = player.playback_stats() {
                             self.log_entries.push(format!(
-                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms",
+                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers); teletext queue={}/{} buffers",
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                                 stats.decoder_output_fps.unwrap_or(0.0),
                                 stats.deinterlace_output_fps.unwrap_or(0.0),
@@ -2840,6 +2840,10 @@ impl cosmic::Application for TvApp {
                                 stats.h264_parser_output_buffers,
                                 stats.video_decoder_input_buffers,
                                 stats.audio_queue_ns / 1_000_000,
+                                stats.audio_queue_buffers,
+                                stats.audio_queue_capacity_buffers,
+                                stats.teletext_queue_buffers,
+                                stats.teletext_queue_capacity_buffers,
                             ));
                         }
                         self.last_playback_stats_log_at = Some(Instant::now());
