@@ -560,8 +560,9 @@ impl Player {
         attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", decoder_diagnostics.clone());
         attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", decoder_diagnostics.clone());
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
-        // YADIF preserves fine edges and text better on interlaced broadcast video.
-        // Only process interlaced input; progressive services pass through unchanged.
+        // YADIF is the default high-detail method for live broadcast video.
+        // The selected mode controls whether progressive or ambiguously flagged
+        // services are also processed; field order remains broadcaster-configurable.
         deinterlace.set_property_from_str("mode", &self.deinterlace_mode);
         deinterlace.set_property_from_str("method", &self.deinterlace_method);
         deinterlace.set_property_from_str("tff", &self.deinterlace_field_order);
