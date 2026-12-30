@@ -1889,7 +1889,7 @@ impl cosmic::Application for TvApp {
                         host, port, params, input, stop_receiver, channel_names, eit_queue,
                         progress, bitrate, satip_log, tuner_pools, signal_quality,
                         rtp_activity, watch_ready, generation_counter, 1, None, None,
-                        cursor, network_buffer_ms,
+                        cursor, network_buffer_ms, true,
                     ).await;
                     if let Err(error) = result {
                         if let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
@@ -1902,7 +1902,7 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Keeping {} in PiP; switching to {}…",
                     channel.name,
                     self.tv_channels.get(index).map(|entry| entry.name.as_str()).unwrap_or("selected channel"));
-                return self.update(Message::SelectChannel(index));
+                return self.update(Message::ReconnectChannel(Page::Tv, index));
             }
             Message::StopPip => {
                 if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
@@ -2047,7 +2047,7 @@ impl cosmic::Application for TvApp {
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, None, timeshift_cursor, network_buffer_ms).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, None, timeshift_cursor, network_buffer_ms, false).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -5556,6 +5556,7 @@ async fn run_satip_stream(
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
     network_buffer_ms: u32,
+    require_idle_tuner: bool,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -5575,7 +5576,16 @@ async fn run_satip_stream(
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
     let lease = tokio::select! {
-        result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
+        result = async {
+            if require_idle_tuner {
+                pool.try_tune(&params).await
+                    .map_err(|error| format!("SAT>IP PiP tuner reservation failed: {error}"))?
+                    .ok_or_else(|| "No spare SAT>IP tuner is available for PiP.".to_owned())
+            } else {
+                pool.tune(&params).await
+                    .map_err(|error| format!("SAT>IP tune failed: {error}"))
+            }
+        } => result?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut entries) = satip_log.lock() {
