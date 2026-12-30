@@ -733,6 +733,26 @@ impl Player {
             }
         });
 
+        // decodebin can silently leave a compressed video pad unlinked when no
+        // decoder/parser is available or negotiation fails. Record its full
+        // lifecycle so zero decoded FPS can be distinguished from downstream
+        // rendering starvation. These callbacks only append infrequent events.
+        let decode_lifecycle_diagnostics = self.diagnostics.clone();
+        video_decode.connect_no_more_pads(move |decode| {
+            let children = decode
+                .downcast_ref::<gst::Bin>()
+                .map(|bin| bin.iterate_elements().into_iter().filter_map(Result::ok)
+                    .map(|element| {
+                        let factory = element.factory().map(|factory| factory.name().to_string())
+                            .unwrap_or_else(|| element.type_().name().to_string());
+                        format!("{} ({factory})", element.name())
+                    }).collect::<Vec<_>>().join(", "))
+                .unwrap_or_else(|| "not a GstBin".into());
+            if let Ok(mut entries) = decode_lifecycle_diagnostics.lock() {
+                entries.push(format!("Video decodebin no-more-pads; internal elements: {children}"));
+            }
+        });
+
         let video_target = video_decode_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
         let video_pad_diagnostics = self.diagnostics.clone();
