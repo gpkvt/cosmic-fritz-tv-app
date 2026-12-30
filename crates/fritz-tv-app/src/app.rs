@@ -3355,7 +3355,17 @@ impl TvApp {
                     };
                     let satip_channel = Url::parse(pip_url).ok()
                         .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
-                    if pip_active || (self.pip_channel.is_none() && satip_channel && self.selected_channel != Some(index)) {
+                    let current_is_satip = self.selected_channel
+                        .and_then(|current| self.tv_channels.get(current))
+                        .is_some_and(|current| {
+                            let current_url = if self.prefer_hd {
+                                current.hd_url.as_deref().unwrap_or(&current.url)
+                            } else {
+                                current.sd_url.as_deref().unwrap_or(&current.url)
+                            };
+                            Url::parse(current_url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
+                        });
+                    if pip_active || (self.pip_channel.is_none() && satip_channel && current_is_satip && self.selected_channel != Some(index)) {
                         list = list.push(widget::row::with_capacity(2)
                             .push(channel_card)
                             .push(widget::button::text(if pip_active { "✓" } else { "+" })
