@@ -125,6 +125,7 @@ pub enum Message {
     DeinterlaceModeChanged(String),
     DeinterlaceMethodChanged(String),
     DeinterlaceFieldOrderChanged(String),
+    VideoEdgeCropChanged(u8),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
@@ -197,6 +198,7 @@ pub struct TvApp {
     deinterlace_mode: String,
     deinterlace_method: String,
     deinterlace_field_order: String,
+    video_edge_crop_px: u8,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -396,6 +398,7 @@ impl cosmic::Application for TvApp {
             deinterlace_mode: load_deinterlace_mode(),
             deinterlace_method: load_deinterlace_method(),
             deinterlace_field_order: load_deinterlace_field_order(),
+            video_edge_crop_px: load_video_edge_crop_px(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -507,7 +510,7 @@ impl cosmic::Application for TvApp {
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
             let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, true)
+                video_shader_view(frame, true, self.video_edge_crop_px)
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
@@ -558,7 +561,7 @@ impl cosmic::Application for TvApp {
                 fullscreen = fullscreen.push(overlay);
             }
             if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, true);
+            let pip_content = video_shader_view(frame, true, self.video_edge_crop_px);
             let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
                 .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
             let pip_panel: Element<'_, Message> = widget::container(
@@ -1085,7 +1088,7 @@ impl cosmic::Application for TvApp {
                 && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
             {
                 let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true)
+                    video_shader_view(frame, true, self.video_edge_crop_px)
                 } else {
                     widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
@@ -1548,6 +1551,15 @@ impl cosmic::Application for TvApp {
                     match save_deinterlace_field_order(&value) {
                         Ok(()) => self.status = "Field order saved; it will apply on the next channel tune.".into(),
                         Err(error) => self.status = format!("Could not save field order: {error}"),
+                    }
+                }
+            }
+            Message::VideoEdgeCropChanged(value) => {
+                if [0, 2, 4, 6, 8].contains(&value) {
+                    self.video_edge_crop_px = value;
+                    match save_video_edge_crop_px(value) {
+                        Ok(()) => self.status = format!("Video edge crop set to {value} pixels per edge."),
+                        Err(error) => self.status = format!("Could not save video edge crop: {error}"),
                     }
                 }
             }
@@ -4177,7 +4189,7 @@ impl TvApp {
             if let Some(tiles) = &self.teletext_image {
                 video_image_view(tiles)
             } else if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, false)
+                video_shader_view(frame, false, self.video_edge_crop_px)
             } else {
                 widget::container(cosmic::iced::widget::Space::new())
                     .width(Length::Fill).height(Length::Fill).into()
@@ -4186,7 +4198,7 @@ impl TvApp {
             // The main live-TV picture must start at the top edge of its
             // viewport, directly beneath the navigation tabs. The shader
             // keeps any aspect-ratio letterboxing below the image.
-            video_shader_view(frame, true)
+            video_shader_view(frame, true, self.video_edge_crop_px)
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
@@ -4240,7 +4252,7 @@ impl TvApp {
             preview_stack = preview_stack.push(overlay);
         }
         if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, false);
+            let pip_content = video_shader_view(frame, false, self.video_edge_crop_px);
             let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
                 .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
             let pip_panel: Element<'_, Message> = widget::container(
@@ -4577,6 +4589,21 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("SAT>IP RTP jitter delay. This is how long GStreamer can wait for reordered or delayed network packets before declaring them late. A larger value tolerates more Wi-Fi jitter but adds channel-start and live latency; a smaller value responds faster but is less forgiving of packet delay. Recommended starting points: 500 ms wired, 900 ms Wi-Fi. It does not change picture resolution or bitrate. Changes apply on the next channel tune."))
             .push(widget::divider::horizontal::default())
+            .push(widget::text::title3("Picture edge crop"))
+            .push(widget::row::with_capacity(5)
+                .push(widget::button::text(if self.video_edge_crop_px == 0 { "✓ Off" } else { "Off" })
+                    .on_press(Message::VideoEdgeCropChanged(0)))
+                .push(widget::button::text(if self.video_edge_crop_px == 2 { "✓ 2 px" } else { "2 px" })
+                    .on_press(Message::VideoEdgeCropChanged(2)))
+                .push(widget::button::text(if self.video_edge_crop_px == 4 { "✓ 4 px" } else { "4 px" })
+                    .on_press(Message::VideoEdgeCropChanged(4)))
+                .push(widget::button::text(if self.video_edge_crop_px == 6 { "✓ 6 px" } else { "6 px" })
+                    .on_press(Message::VideoEdgeCropChanged(6)))
+                .push(widget::button::text(if self.video_edge_crop_px == 8 { "✓ 8 px" } else { "8 px" })
+                    .on_press(Message::VideoEdgeCropChanged(8)))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::text::caption("Crops a narrow strip from the top and bottom edges of the displayed picture to hide broadcast-line noise or unstable edge pixels. This is a display-only crop: the decoded stream, audio, recordings and source resolution are unchanged. Start with 2 or 4 pixels; increase only if flicker remains. Off preserves every source row. The crop is applied immediately."))
+            .push(widget::divider::horizontal::default())
             .push(widget::text::title3("Deinterlacing"))
             .push(widget::text::caption("Broadcast TV often sends interlaced pictures: alternating fields contain different moments in time. Deinterlacing reconstructs a progressive frame for the display. The choice affects fine horizontal detail, moving edges, combing and CPU use; it does not upscale the source or invent lost resolution."))
             .push(widget::text::body("Processing mode"))
@@ -4798,6 +4825,7 @@ fn settings_section<'a>(
 struct VideoProgram {
     frame: VideoFrame,
     top_aligned: bool,
+    edge_crop_px: u8,
 }
 
 impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
@@ -4810,7 +4838,7 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
         _cursor: cosmic::iced::mouse::Cursor,
         _bounds: cosmic::iced::Rectangle,
     ) -> Self::Primitive {
-        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned }
+        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned, edge_crop_px: self.edge_crop_px }
     }
 }
 
@@ -4818,6 +4846,7 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
 struct VideoPrimitive {
     frame: VideoFrame,
     top_aligned: bool,
+    edge_crop_px: u8,
 }
 
 struct VideoGpuFrame {
@@ -4848,6 +4877,10 @@ struct VideoUniforms {
     image_aspect: f32,
     top_aligned: f32,
     target_srgb: f32,
+    crop_y_fraction: f32,
+    padding0: f32,
+    padding1: f32,
+    padding2: f32,
 };
 @group(0) @binding(0) var video_texture: texture_2d<f32>;
 @group(0) @binding(1) var video_sampler: sampler;
@@ -4895,6 +4928,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             uv.y = (uv.y - 0.5) / content_height + 0.5;
         }
     }
+    uv.y = video_uniforms.crop_y_fraction + uv.y * (1.0 - 2.0 * video_uniforms.crop_y_fraction);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
@@ -5027,7 +5061,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             });
             let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("COSMIC FRITZ TV per-stream video uniforms"),
-                size: 16,
+                size: 32,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -5064,14 +5098,18 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
+        let crop_px = self.edge_crop_px.min((height.saturating_sub(2) / 2) as u8) as f32;
+        let crop_fraction = crop_px / height.max(1) as f32;
+        let visible_height = (height as f32 - 2.0 * crop_px).max(1.0);
         let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
-            / self.frame.par_d.max(1) as f32) / height as f32;
+            / self.frame.par_d.max(1) as f32) / visible_height;
         let values = [
             screen_aspect, image_aspect,
             if self.top_aligned { 1.0 } else { 0.0 },
             if pipeline.target_srgb { 1.0 } else { 0.0 },
+            crop_fraction, 0.0, 0.0, 0.0,
         ];
-        let mut uniform = [0u8; 16];
+        let mut uniform = [0u8; 32];
         for (index, value) in values.into_iter().enumerate() {
             uniform[index * 4..index * 4 + 4].copy_from_slice(&value.to_ne_bytes());
         }
@@ -5091,12 +5129,12 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
     }
 }
 
-fn video_shader_view(frame: &VideoFrame, top_aligned: bool) -> Element<'_, Message> {
+fn video_shader_view(frame: &VideoFrame, top_aligned: bool, edge_crop_px: u8) -> Element<'_, Message> {
     // The shader fills the viewport and preserves display aspect ratio. In
     // fullscreen, unused vertical space stays below the picture instead of
     // centring the image; windowed preview remains centred.
     let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
-        VideoProgram { frame: frame.clone(), top_aligned },
+        VideoProgram { frame: frame.clone(), top_aligned, edge_crop_px },
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -6221,6 +6259,21 @@ fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("network-buffer-ms"), milliseconds.to_string())
         .map_err(|error| error.to_string())
+}
+
+fn load_video_edge_crop_px() -> u8 {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("video-edge-crop-px")).ok())
+        .and_then(|value| value.trim().parse::<u8>().ok())
+        .filter(|value| [0, 2, 4, 6, 8].contains(value))
+        .unwrap_or(4)
+}
+
+fn save_video_edge_crop_px(pixels: u8) -> Result<(), String> {
+    if ![0, 2, 4, 6, 8].contains(&pixels) { return Err("Unsupported video edge crop.".into()); }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("video-edge-crop-px"), pixels.to_string()).map_err(|error| error.to_string())
 }
 
 fn load_deinterlace_mode() -> String {
