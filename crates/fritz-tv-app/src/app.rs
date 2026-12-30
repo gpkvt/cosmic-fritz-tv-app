@@ -1152,8 +1152,13 @@ impl cosmic::Application for TvApp {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
             let active_player = self.player.as_ref();
-            let video_visible = self.page == Page::Tv || self.recording_playback_active;
-            let frame_interval = if !self.playback_active || !video_visible {
+            // The live picture remains visible above every non-TV workspace
+            // while a TV channel is playing. Keep its frame handoff on the
+            // decoded cadence there too; a one-second timer made those
+            // workspaces display only occasional still frames.
+            let video_visible = self.playback_active
+                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active);
+            let frame_interval = if !video_visible {
                 Duration::from_secs(1)
             } else { active_player
                 .and_then(Player::latest_frame)
