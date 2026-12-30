@@ -159,6 +159,26 @@ pub struct Player {
 }
 
 /// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
+/// Input topology for a SAT>IP channel session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SatIpInputMode {
+    /// Live RTP datagrams pass through appsrc and GStreamer's jitterbuffer.
+    LiveRtp,
+    /// The disk-backed timeshift reader supplies raw MPEG-TS packets to appsrc.
+    TimeshiftMpegTs,
+}
+
+/// Select a compatible input graph only when both the store and its capture
+/// writer are available. This keeps the UI/store state from enabling a reader
+/// that cannot receive captured transport data.
+pub fn select_satip_input_mode(store_available: bool, writer_started: bool) -> SatIpInputMode {
+    if store_available && writer_started {
+        SatIpInputMode::TimeshiftMpegTs
+    } else {
+        SatIpInputMode::LiveRtp
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TsInputMode {
     Rtp,
@@ -887,3 +907,36 @@ fn configure_video_sink(
 }
 
 
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn timeshift_pipeline_requires_both_store_and_capture_writer() {
+        assert_eq!(
+            select_satip_input_mode(true, true),
+            SatIpInputMode::TimeshiftMpegTs
+        );
+        assert_eq!(
+            select_satip_input_mode(true, false),
+            SatIpInputMode::LiveRtp
+        );
+        assert_eq!(
+            select_satip_input_mode(false, true),
+            SatIpInputMode::LiveRtp
+        );
+        assert_eq!(
+            select_satip_input_mode(false, false),
+            SatIpInputMode::LiveRtp
+        );
+    }
+
+    #[test]
+    fn live_and_timeshift_modes_are_distinct_pipeline_contracts() {
+        assert_ne!(
+            select_satip_input_mode(false, false),
+            select_satip_input_mode(true, true)
+        );
+    }
+}
