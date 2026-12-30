@@ -176,6 +176,7 @@ pub struct Player {
     stream_id: u64,
     deinterlace_mode: String,
     deinterlace_method: String,
+    deinterlace_field_order: String,
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
@@ -322,6 +323,7 @@ impl Player {
             stream_id,
             deinterlace_mode: "interlaced".into(),
             deinterlace_method: "yadif".into(),
+            deinterlace_field_order: "auto".into(),
             playbin,
             ts_pipeline: None,
             ts_appsrc: None,
@@ -399,6 +401,16 @@ impl Player {
         }
         if ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&method) {
             self.deinterlace_method = method.to_owned();
+        }
+        if ["auto", "tff", "bff"].contains(&self.deinterlace_field_order.as_str()) {
+            // Retain the configured field order when the caller updates mode/method.
+        }
+    }
+
+    /// Set field order to auto-detect, top-field-first, or bottom-field-first.
+    pub fn set_deinterlace_field_order(&mut self, field_order: &str) {
+        if ["auto", "tff", "bff"].contains(&field_order) {
+            self.deinterlace_field_order = field_order.to_owned();
         }
     }
 
@@ -555,6 +567,7 @@ impl Player {
         // Only process interlaced input; progressive services pass through unchanged.
         deinterlace.set_property_from_str("mode", &self.deinterlace_mode);
         deinterlace.set_property_from_str("method", &self.deinterlace_method);
+        deinterlace.set_property_from_str("tff", &self.deinterlace_field_order);
         let deinterlace_count = self.deinterlace_frame_count.clone();
         deinterlace.static_pad("src")
             .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
