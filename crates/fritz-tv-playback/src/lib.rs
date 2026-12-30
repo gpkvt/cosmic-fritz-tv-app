@@ -399,7 +399,7 @@ impl Player {
             // The jitterbuffer is the single live RTP reorder point. Keep its
             // latency explicitly bounded by the user's network setting and drop
             // packets that have become too old for live presentation.
-            jitter.set_property("latency", network_buffer_ms.clamp(200, 5_000));
+            jitter.set_property("latency", network_buffer_ms.clamp(200, 900));
             jitter.set_property("do-lost", true);
             jitter.set_property("drop-on-latency", true);
             jitter.set_property("faststart-min-packets", 2u32);
@@ -452,7 +452,7 @@ impl Player {
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // RTP reordering is handled upstream. Keep only a small PCR/PTS
         // scheduling allowance here; do not add another large live delay.
-        demux.set_property("latency", 500i32);
+        demux.set_property("latency", 100i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         // Bound encoded backlog below one second. Do not make this queue leaky:
         // dropping compressed reference frames can break decoding until an IDR.
