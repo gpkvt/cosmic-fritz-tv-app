@@ -429,6 +429,19 @@ impl Player {
         video_queue.set_property("max-size-bytes", 0u32);
         video_queue.set_property("max-size-time", 0u64);
         let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        let decoder_log = self.diagnostics.clone();
+        video_decode.connect_element_added(move |_bin, element| {
+            let Some(factory) = element.factory() else { return; };
+            let klass = factory.metadata("klass").unwrap_or_default();
+            if klass.contains("Decoder") {
+                if let Ok(mut entries) = decoder_log.lock() {
+                    entries.push(format!(
+                        "Video decoder selected: {} ({klass})",
+                        factory.name()
+                    ));
+                }
+            }
+        });
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
@@ -575,6 +588,7 @@ impl Player {
         let video_pad = deinterlace.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no sink pad".into()))?;
         let decoder_count = self.decoder_frame_count.clone();
+        let decoder_pad_log = self.diagnostics.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|s| s.name().starts_with("video/x-raw")) {
@@ -583,7 +597,17 @@ impl Player {
                     count.fetch_add(1, Ordering::Relaxed);
                     gst::PadProbeReturn::Ok
                 });
-                if !video_pad.is_linked() { let _ = src_pad.link(&video_pad); }
+                let link_result = if !video_pad.is_linked() {
+                    format!("{:?}", src_pad.link(&video_pad))
+                } else {
+                    "video target was already linked".to_string()
+                };
+                if let Ok(mut entries) = decoder_pad_log.lock() {
+                    entries.push(format!(
+                        "Video decoder output {} ({caps}); link: {link_result}",
+                        src_pad.name()
+                    ));
+                }
             }
         });
         let audio_pad = audio_output_queue.static_pad("sink")
@@ -821,9 +845,10 @@ impl Player {
             &[gst::MessageType::Warning],
         ) {
             if let gst::MessageView::Warning(warning) = message.view() {
+                let source = message.src().map(|src| src.path_string()).unwrap_or_else(|| "unknown element".into());
                 let text = match warning.debug() {
-                    Some(debug) if !debug.is_empty() => format!("GStreamer warning: {} ({debug})", warning.error()),
-                    _ => format!("GStreamer warning: {}", warning.error()),
+                    Some(debug) if !debug.is_empty() => format!("GStreamer warning from {source}: {} ({debug})", warning.error()),
+                    _ => format!("GStreamer warning from {source}: {}", warning.error()),
                 };
                 if let Ok(mut entries) = self.diagnostics.lock() {
                     entries.push(text);
@@ -832,9 +857,10 @@ impl Player {
         }
         let message = bus.timed_pop_filtered(gst::ClockTime::ZERO, &[gst::MessageType::Error])?;
         let gst::MessageView::Error(error) = message.view() else { return None; };
+        let source = message.src().map(|src| src.path_string()).unwrap_or_else(|| "unknown element".into());
         Some(match error.debug() {
-            Some(debug) if !debug.is_empty() => format!("GStreamer error: {} ({debug})", error.error()),
-            _ => format!("GStreamer error: {}", error.error()),
+            Some(debug) if !debug.is_empty() => format!("GStreamer error from {source}: {} ({debug})", error.error()),
+            _ => format!("GStreamer error from {source}: {}", error.error()),
         })
     }
 }
