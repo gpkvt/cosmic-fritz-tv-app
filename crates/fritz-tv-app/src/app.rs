@@ -1892,6 +1892,8 @@ impl cosmic::Application for TvApp {
                     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
                     let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
                     if exists {
+                        store.clear_pending_series_occurrences(&draft.channel_id, &draft.identity_title)
+                            .map_err(|error| error.to_string())?;
                         store.update_recording_rule(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
                     } else {
                         store.add_recording_rule_with_options(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
@@ -1914,6 +1916,7 @@ impl cosmic::Application for TvApp {
             Message::RemoveSeriesRecording(channel_id, title) => {
                 let result = app_data_dir().and_then(|dir| {
                     let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    store.clear_pending_series_occurrences(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.remove_recording_rule(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.load_recording_rules().map_err(|error| error.to_string())
                 });
@@ -2010,13 +2013,12 @@ impl cosmic::Application for TvApp {
                             let mut added = 0usize;
                             let mut unsupported = 0usize;
                             for programme in self.programmes.iter().filter(|programme| programme.end > now) {
-                                let matches_rule = rules.iter().any(|rule|
+                                let Some(matching_rule) = rules.iter().find(|rule|
                                     recording_title_matches(&rule.search_title, &programme.title)
                                         && rule.weekday.is_none_or(|day| local_weekday(programme.start) == day)
                                         && normalize_epg_channel_name(&rule.channel_id)
                                             == normalize_epg_channel_name(&programme.channel_id)
-                                );
-                                if !matches_rule { continue; }
+                                ) else { continue; };
                                 let Some(channel) = self.tv_channels.iter().find(|channel|
                                     programme_matches_channel(programme, channel)
                                 ) else { continue; };
@@ -2045,7 +2047,9 @@ impl cosmic::Application for TvApp {
                                     recording_path: None,
                                     error: None,
                                 };
-                                match store.schedule_recording_if_absent(&job) {
+                                match store.schedule_series_recording_if_absent(
+                                    &job, &matching_rule.channel_id, &matching_rule.title,
+                                ) {
                                     Ok(true) => added += 1,
                                     Ok(false) => {},
                                     Err(error) => {
