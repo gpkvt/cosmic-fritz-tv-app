@@ -3390,13 +3390,8 @@ impl TvApp {
                     .height(Length::Fixed(76.0))
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.42)
-                        ))
-                        .border(cosmic::iced::Border {
-                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.20),
-                            width: 1.0,
-                            radius: 8.0.into(),
-                        }));
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.30)
+                        )));
                 rows = rows.push(widget::container(
                     widget::row::with_capacity(2)
                         .push(channel_cell)
@@ -3406,13 +3401,8 @@ impl TvApp {
                 ).padding([4, 6]).width(Length::Fill)
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.16)
-                        ))
-                        .border(cosmic::iced::Border {
-                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.12),
-                            width: 1.0,
-                            radius: 10.0.into(),
-                        })));
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.22)
+                        )))));
             }
         }
 
