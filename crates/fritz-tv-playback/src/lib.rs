@@ -51,9 +51,13 @@ pub enum PlaybackError {
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
 fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
-    gst::ElementFactory::make("pulsesink")
+    // Prefer the native PipeWire backend on COSMIC desktops. Keep PulseAudio
+    // compatibility and GStreamer's generic sink as fallbacks so systems
+    // without the PipeWire GStreamer plugin continue to work.
+    gst::ElementFactory::make("pipewiresink")
         .name(name)
         .build()
+        .or_else(|_| gst::ElementFactory::make("pulsesink").name(name).build())
         .or_else(|_| gst::ElementFactory::make("autoaudiosink").name(name).build())
         .map_err(PlaybackError::from)
 }
