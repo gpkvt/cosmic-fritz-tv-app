@@ -394,10 +394,10 @@ impl Player {
     /// Configure live DVB deinterlacing. Invalid values are ignored so a bad
     /// preference can never prevent the playback pipeline from starting.
     pub fn set_deinterlacing(&mut self, mode: &str, method: &str) {
-        if ["auto", "interlaced", "disabled"].contains(&mode) {
+        if ["auto", "interlaced", "disabled", "auto-strict"].contains(&mode) {
             self.deinterlace_mode = mode.to_owned();
         }
-        if ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&method) {
+        if ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&method) {
             self.deinterlace_method = method.to_owned();
         }
     }
