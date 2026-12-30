@@ -4048,17 +4048,31 @@ impl TvApp {
                         let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
                         (!description.is_empty(), description.len(), !subtitle.is_empty(), subtitle.len())
                     });
+                let clock = |timestamp: i64| {
+                    chrono::DateTime::from_timestamp(timestamp, 0)
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                        .unwrap_or_else(|| "--:--".into())
+                };
                 let programme_line = current_programme.map(|programme| {
-                    let clock = |timestamp: i64| {
-                        chrono::DateTime::from_timestamp(timestamp, 0)
-                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                            .unwrap_or_else(|| "--:--".into())
-                    };
                     format!("Now: {} · {}–{}", programme.title, clock(programme.start), clock(programme.end))
                 }).unwrap_or_else(|| "Now: Programme information unavailable".into());
-                let tooltip_content = widget::column::with_capacity(3)
+                let next_programme_line = self.programme_candidates(channel).into_iter()
+                    .filter_map(|programme_index| self.programmes.get(programme_index))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start > now)
+                    .min_by_key(|programme| programme.start)
+                    .map(|programme| format!(
+                        "Next: {} · {}–{}",
+                        programme.title,
+                        clock(programme.start),
+                        clock(programme.end)
+                    ));
+                let mut tooltip_content = widget::column::with_capacity(4)
                     .push(widget::text::caption(channel.name.clone()))
-                    .push(widget::text::body(programme_line))
+                    .push(widget::text::body(programme_line));
+                if let Some(next_programme_line) = next_programme_line {
+                    tooltip_content = tooltip_content.push(widget::text::body(next_programme_line));
+                }
+                let tooltip_content = tooltip_content
                     .push(widget::text::caption("Right-click and hold to toggle favourite"))
                     .spacing(3);
                 let draggable_logo: Element<'_, Message> = widget::tooltip(
