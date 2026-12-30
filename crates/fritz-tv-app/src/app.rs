@@ -4535,7 +4535,7 @@ impl TvApp {
                 .push(widget::button::text(if self.deinterlace_mode == "disabled" { "✓ Off" } else { "Off" })
                     .on_press(Message::DeinterlaceModeChanged("disabled".into())))
                 .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("Automatic uses GStreamer's best-effort detection of interlaced stream flags and is the recommended starting point. Strict automatic only processes streams explicitly marked interlaced. Force deinterlace processes every frame, even if the broadcaster marks it progressive; use this when a channel is incorrectly flagged and shows combing, but it can soften genuinely progressive video. Off passes fields through untouched; it may look crisp on progressive channels but interlaced channels can show comb-like edges and uneven motion."))
+            .push(widget::text::caption("Automatic uses GStreamer's best-effort detection of interlaced stream flags and is a good choice for mixed progressive/interlaced playlists. Strict automatic only processes streams explicitly marked interlaced. Force deinterlace processes every frame, even if the broadcaster marks it progressive; this is the current live-TV default because it avoids missing interlaced content with unreliable flags, but it can soften genuinely progressive video. Off passes fields through untouched; it may look crisp on progressive channels but interlaced channels can show comb-like edges and uneven motion."))
             .push(widget::text::body("Deinterlacing algorithm"))
             .push(widget::row::with_capacity(3)
                 .push(widget::button::text(if self.deinterlace_method == "yadif" { "✓ YADIF" } else { "YADIF" })
