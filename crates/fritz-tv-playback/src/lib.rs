@@ -573,18 +573,61 @@ impl Player {
                                     .name("video_decoder").build()
                                     .map_err(|error| error.to_string())?;
                                 pad_pipeline.add(&decoder).map_err(|error| error.to_string())?;
-                                video_queue_for_decoder.link(&decoder)
-                                    .map_err(|error| format!("queue-to-decoder link failed: {error:?}"))?;
+
+                                // tsdemux exposes H.264 as a byte-stream elementary
+                                // stream. Parse it before avdec_h264 so access-unit
+                                // boundaries and codec configuration are explicit.
+                                // MPEG-2 can be fed directly to its decoder.
+                                let parser = if factory == "avdec_h264" {
+                                    let parser = gst::ElementFactory::make("h264parse")
+                                        .name("video_parser").build()
+                                        .map_err(|error| format!("could not create h264parse: {error}"))?;
+                                    pad_pipeline.add(&parser).map_err(|error| error.to_string())?;
+                                    let parser_sink = parser.static_pad("sink")
+                                        .ok_or_else(|| "H.264 parser has no sink pad".to_string())?;
+                                    let parser_src = parser.static_pad("src")
+                                        .ok_or_else(|| "H.264 parser has no source pad".to_string())?;
+                                    attach_first_buffer_diagnostic(
+                                        &parser_sink, "Compressed H.264 entering parser", pad_log.clone()
+                                    );
+                                    attach_first_buffer_diagnostic(
+                                        &parser_src, "Parsed H.264 leaving parser", pad_log.clone()
+                                    );
+                                    Some(parser)
+                                } else {
+                                    None
+                                };
+
+                                if let Some(parser) = &parser {
+                                    video_queue_for_decoder.link(parser)
+                                        .map_err(|error| format!("queue-to-H.264-parser link failed: {error:?}"))?;
+                                    parser.link(&decoder)
+                                        .map_err(|error| format!("H.264-parser-to-decoder link failed: {error:?}"))?;
+                                } else {
+                                    video_queue_for_decoder.link(&decoder)
+                                        .map_err(|error| format!("queue-to-decoder link failed: {error:?}"))?;
+                                }
                                 decoder.link(&deinterlace_for_decoder)
                                     .map_err(|error| format!("decoder-to-deinterlacer link failed: {error:?}"))?;
+                                let decoder_sink = decoder.static_pad("sink")
+                                    .ok_or_else(|| "decoder has no sink pad".to_string())?;
                                 let decoder_src = decoder.static_pad("src")
                                     .ok_or_else(|| "decoder has no source pad".to_string())?;
+                                attach_first_buffer_diagnostic(
+                                    &decoder_sink, "Compressed video entering decoder", pad_log.clone()
+                                );
+                                attach_first_buffer_diagnostic(
+                                    &decoder_src, "Decoded video leaving decoder", pad_log.clone()
+                                );
                                 let count = decoder_count.clone();
                                 decoder_src.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
                                     count.fetch_add(1, Ordering::Relaxed);
                                     gst::PadProbeReturn::Ok
                                 });
                                 decoder.sync_state_with_parent().map_err(|error| error.to_string())?;
+                                if let Some(parser) = &parser {
+                                    parser.sync_state_with_parent().map_err(|error| error.to_string())?;
+                                }
                                 src_pad.link(target)
                                     .map_err(|error| format!("demux-to-video-queue link failed: {error:?}"))?;
                                 Ok(())
