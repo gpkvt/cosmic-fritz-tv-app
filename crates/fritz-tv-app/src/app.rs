@@ -2566,7 +2566,7 @@ impl cosmic::Application for TvApp {
             Message::SetEpgScanDuringLive(enabled) => {
                 self.epg_scan_during_live = enabled;
                 self.epg_scan_during_live_shared.store(enabled, Ordering::Release);
-                if let Err(error = save_bool_preference("epg-scan-during-live", enabled) {
+                if let Err(error) = save_bool_preference("epg-scan-during-live", enabled) {
                     self.status = format!("Could not save background EPG preference: {error}");
                 } else {
                     self.status = if enabled {
