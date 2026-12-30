@@ -4500,7 +4500,7 @@ impl TvApp {
                 .into()
         };
 
-        let playback = widget::column::with_capacity(2)
+        let playback = widget::column::with_capacity(24)
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
                 .push(widget::text::body("Enable timeshift (continuously retains live TV for rewind/pause)"))
