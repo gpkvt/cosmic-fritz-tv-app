@@ -116,6 +116,9 @@ pub struct PlaybackStats {
     /// Age of the most recently delivered decoded video frame.
     pub video_last_buffer_age_ms: Option<u64>,
     /// Cumulative audio buffers observed at the audio sink input.
+    pub audio_decode_input_buffers: u64,
+    pub audio_output_buffers: u64,
+    pub audio_convert_output_buffers: u64,
     pub audio_buffers: u64,
     /// Smoothed observed audio buffer delivery rate at the audio sink input.
     pub audio_observed_buffers_per_sec: Option<f64>,
@@ -310,6 +313,9 @@ impl Player {
             decoder_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             deinterlace_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             video_last_sample_ns,
+            audio_decode_input_count,
+            audio_output_count,
+            audio_convert_count,
             audio_buffer_count,
             audio_byte_count,
             audio_last_buffer_ns,
@@ -959,6 +965,9 @@ impl Player {
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
             audio_queue_buffers: audio_queue.property::<u32>("current-level-buffers") as u64,
             audio_queue_capacity_buffers: audio_queue.property::<u32>("max-size-buffers") as u64,
+            audio_decode_input_buffers: self.audio_decode_input_count.load(Ordering::Relaxed),
+            audio_output_buffers: self.audio_output_count.load(Ordering::Relaxed),
+            audio_convert_output_buffers: self.audio_convert_count.load(Ordering::Relaxed),
             teletext_queue_buffers: self.ts_pipeline.as_ref()
                 .and_then(|pipeline| pipeline.by_name("teletext_queue"))
                 .map(|queue| queue.property::<u32>("current-level-buffers") as u64)
