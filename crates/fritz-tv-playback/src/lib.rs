@@ -733,7 +733,7 @@ impl Player {
                 let result = if !target.is_linked() && kind == "video" {
                     let structure = caps.structure(0);
                     // Prefer VA-API for H.264 when the plugin is installed.
-                    // Keep the software decoder as a construction-time fallback;
+                    // Fall back to software H.264 when the VA plugin is absent;
                     // MPEG-2 remains software-decoded when vampeg2dec is unavailable.
                     let decoder_factory = if media == "video/x-h264" {
                         Some(if gst::ElementFactory::find("vah264dec").is_some() {
