@@ -1,6 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
+use gstreamer::prelude::*;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
@@ -3962,8 +3963,10 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
     ) {
         let width = self.frame.width;
         let height = self.frame.height;
-        if width == 0 || height == 0
-            || self.frame.pixels.len() != width as usize * height as usize * 4
+        let row_bytes = width as usize * 4;
+        if width == 0 || height == 0 || self.frame.stride < row_bytes
+            || self.frame.offset.checked_add(self.frame.stride.saturating_mul(height as usize))
+                .is_none_or(|end| end > self.frame.buffer.size())
         {
             return;
         }
@@ -4013,25 +4016,39 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         // uploading the same multi-megabyte RGBA buffer on every redraw.
         if pipeline.last_uploaded_sequence != Some(self.frame.sequence) {
             if let Some(texture) = &pipeline.texture {
-                queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                self.frame.pixels.as_slice(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                );
+                // Map the retained GStreamer buffer only while preparing the
+                // GPU upload. The streaming callback no longer allocates or
+                // copies a full RGBA frame before publishing it to the UI.
+                if let Ok(mapped) = self.frame.buffer.map_readable() {
+                    let required = self.frame.stride.saturating_mul(height as usize);
+                    if let Some(pixels) = mapped.as_slice()
+                        .get(self.frame.offset..self.frame.offset.saturating_add(required))
+                    {
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            pixels,
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(self.frame.stride as u32),
+                                rows_per_image: Some(height),
+                            },
+                            wgpu::Extent3d {
+                                width,
+                                height,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                    } else {
+                        return;
+                    }
+                } else {
+                    return;
+                }
             }
             pipeline.last_uploaded_sequence = Some(self.frame.sequence);
         }
@@ -4255,8 +4272,9 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
     let source_height = frame.height as usize;
     if source_width == 0
         || source_height == 0
-        || frame.pixels.len()
-            != source_width.saturating_mul(source_height).saturating_mul(4)
+        || frame.stride < source_width.saturating_mul(4)
+            || frame.offset.checked_add(frame.stride.saturating_mul(source_height))
+                .is_none_or(|end| end > frame.buffer.size())
     {
         return None;
     }
@@ -4276,20 +4294,25 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
     let width = ((display_width as f64 * scale).floor() as usize).max(1);
     let height = ((source_height as f64 * scale).floor() as usize).max(1);
 
-    // Avoid constructing an owned RgbaImage when no scaling is required.
-    // The old path cloned every decoded frame into RgbaImage and then cloned
-    // the same pixels again for Handle::from_rgba: two full-frame copies
-    // before the GPU upload, even for ordinary 720p frames.
+    // Teletext image conversion is an infrequent snapshot path. Map the
+    // retained GStreamer buffer here rather than copying every live frame on
+    // the streaming thread.
+    let mapped = frame.buffer.map_readable().ok()?;
+    let mut packed = Vec::with_capacity(source_width.saturating_mul(source_height).saturating_mul(4));
+    let bytes = mapped.as_slice();
+    for row in 0..source_height {
+        let start = frame.offset.checked_add(row.checked_mul(frame.stride)?)?;
+        let end = start.checked_add(source_width.checked_mul(4)?)?;
+        packed.extend_from_slice(bytes.get(start..end)?);
+    }
     let pixels = if width == source_width && height == source_height {
-        frame.pixels.as_ref().clone()
+        packed
     } else {
-        let Some(source) = image::RgbaImage::from_raw(
+        let source = image::RgbaImage::from_raw(
             source_width as u32,
             source_height as u32,
-            frame.pixels.as_ref().clone(),
-        ) else {
-            return None;
-        };
+            packed,
+        )?;
         image::imageops::resize(
             &source,
             width as u32,
