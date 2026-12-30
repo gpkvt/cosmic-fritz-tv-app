@@ -668,4 +668,19 @@ mod tests {
         assert!(matches!(store.append(&[1, 2]), Err(TimeshiftError::InvalidConfig(_))));
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn cursor_starts_at_live_edge_and_reads_new_capture_without_restarting() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
+        store.append(&vec![1; 188 * 2]).unwrap();
+        let mut cursor = TimeshiftCursor::at_live_edge(store.clone()).unwrap();
+        assert_eq!(cursor.offset(), 188 * 2);
+        assert!(cursor.read_next(188).unwrap().is_none());
+
+        store.append(&vec![2; 188]).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
+        assert_eq!(cursor.offset(), 188 * 3);
+        let _ = fs::remove_dir_all(dir);
+    }
 }
