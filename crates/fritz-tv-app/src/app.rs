@@ -501,6 +501,33 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
+            if let Some(frame) = &self.pip_frame {
+                let pip_content = video_shader_view(frame, true);
+                let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
+                    .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
+                let pip_panel: Element<'_, Message> = widget::container(
+                    widget::column::with_capacity(2)
+                        .push(widget::row::with_capacity(2)
+                            .push(widget::text::caption(pip_label).width(Length::Fill))
+                            .push(widget::button::text("×").on_press(Message::StopPip))
+                            .align_y(Alignment::Center))
+                        .push(widget::container(pip_content)
+                            .width(Length::Fixed(320.0))
+                            .height(Length::Fixed(180.0)))
+                        .spacing(4)
+                ).padding(6).style(|_| widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.52)
+                    ))).into();
+                let pip_overlay: Element<'_, Message> = widget::container(pip_panel)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::End)
+                    .align_y(Alignment::End)
+                    .padding(24)
+                    .into();
+                fullscreen = fullscreen.push(pip_overlay);
+            }
             if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
