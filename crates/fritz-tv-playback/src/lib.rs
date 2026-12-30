@@ -124,6 +124,10 @@ pub struct PlaybackStats {
     pub jitter_duplicates: u64,
     pub jitter_avg_ns: u64,
     pub video_dropped: u64,
+    /// Frames emitted by the decoder before deinterlacing.
+    pub decoder_output_fps: Option<f64>,
+    /// Frames emitted after deinterlacing and before color conversion.
+    pub deinterlace_output_fps: Option<f64>,
     /// Number of decoded frames actually delivered to the application's frame sink.
     pub video_rendered: u64,
     pub video_width: u32,
@@ -184,6 +188,10 @@ pub struct Player {
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     video_frame_sequence: Arc<AtomicU64>,
+    decoder_frame_count: Arc<AtomicU64>,
+    deinterlace_frame_count: Arc<AtomicU64>,
+    decoder_rate_state: Mutex<OutputRateState>,
+    deinterlace_rate_state: Mutex<OutputRateState>,
     video_last_sample_ns: Arc<AtomicU64>,
     audio_buffer_count: Arc<AtomicU64>,
     audio_byte_count: Arc<AtomicU64>,
@@ -266,6 +274,8 @@ impl Player {
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
         let video_frame_sequence = Arc::new(AtomicU64::new(0));
+        let decoder_frame_count = Arc::new(AtomicU64::new(0));
+        let deinterlace_frame_count = Arc::new(AtomicU64::new(0));
         let video_last_sample_ns = Arc::new(AtomicU64::new(0));
         let audio_buffer_count = Arc::new(AtomicU64::new(0));
         let audio_byte_count = Arc::new(AtomicU64::new(0));
@@ -295,6 +305,10 @@ impl Player {
             latest_frame,
             latest_teletext_frame,
             video_frame_sequence,
+            decoder_frame_count,
+            deinterlace_frame_count,
+            decoder_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
+            deinterlace_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             video_last_sample_ns,
             audio_buffer_count,
             audio_byte_count,
@@ -482,6 +496,13 @@ impl Player {
         // itself create combing, flicker and unstable output.
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
+        let deinterlace_frame_count = self.deinterlace_frame_count.clone();
+        deinterlace.static_pad("src")
+            .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
+            .add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                deinterlace_frame_count.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
         // Drop stale progressive frames only after deinterlacing has consumed
         // ordered fields. This bounds display latency without corrupting the
         // deinterlacer's temporal input.
@@ -715,9 +736,15 @@ impl Player {
         let video_target = video_decode_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
         let video_pad_diagnostics = self.diagnostics.clone();
+        let decoder_frame_count = self.decoder_frame_count.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
+                let decoded_count = decoder_frame_count.clone();
+                src_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                    decoded_count.fetch_add(1, Ordering::Relaxed);
+                    gst::PadProbeReturn::Ok
+                });
                 let result = if !video_target.is_linked() {
                     format!("{:?}", src_pad.link(&video_target))
                 } else {
@@ -887,8 +914,13 @@ impl Player {
         // new-sample callback for every decoded frame delivered to the app.
         let frame = self.latest_frame.lock().ok().and_then(|slot| slot.clone());
         let video_rendered = self.video_frame_sequence.load(Ordering::Relaxed);
+        let now = Instant::now();
         let video_observed_fps = self.video_rate_state.lock().ok()
-            .and_then(|mut state| state.update(video_rendered, Instant::now()));
+            .and_then(|mut state| state.update(video_rendered, now));
+        let decoder_output_fps = self.decoder_rate_state.lock().ok()
+            .and_then(|mut state| state.update(self.decoder_frame_count.load(Ordering::Relaxed), now));
+        let deinterlace_output_fps = self.deinterlace_rate_state.lock().ok()
+            .and_then(|mut state| state.update(self.deinterlace_frame_count.load(Ordering::Relaxed), now));
         let audio_buffers = self.audio_buffer_count.load(Ordering::Relaxed);
         let audio_observed_buffers_per_sec = self.audio_rate_state.lock().ok()
             .and_then(|mut state| state.update(audio_buffers, Instant::now()));
@@ -921,6 +953,8 @@ impl Player {
             jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
             jitter_avg_ns: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0),
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
+            decoder_output_fps,
+            deinterlace_output_fps,
             video_rendered,
             video_width,
             video_height,
