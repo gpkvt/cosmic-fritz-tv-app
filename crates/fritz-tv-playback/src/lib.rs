@@ -567,9 +567,9 @@ impl Player {
         source_queue.link(&demux)?;
         let demux_sink = demux.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("tsdemux has no sink pad".into()))?;
-        attach_buffer_counter(&demux_sink, demux_input_count.clone());
-        attach_buffer_counter(&video_queue_sink, video_queue_input_count.clone());
-        attach_buffer_counter(&video_queue_src, video_queue_output_count.clone());
+        attach_buffer_counter(&demux_sink, self.demux_input_count.clone());
+        attach_buffer_counter(&video_queue_sink, self.video_queue_input_count.clone());
+        attach_buffer_counter(&video_queue_src, self.video_queue_output_count.clone());
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
