@@ -78,6 +78,15 @@ pub struct PlaybackStats {
     pub video_queue_capacity_buffers: u64,
     pub video_queue_bytes: u64,
     pub video_queue_capacity_bytes: u64,
+    pub source_queue_buffers: u64,
+    pub source_queue_capacity_buffers: u64,
+    pub source_queue_bytes: u64,
+    pub source_queue_capacity_bytes: u64,
+    pub source_queue_ns: u64,
+    pub source_queue_capacity_ns: u64,
+    pub demux_input_buffers: u64,
+    pub video_queue_input_buffers: u64,
+    pub video_queue_output_buffers: u64,
     pub h264_parser_input_buffers: u64,
     pub h264_parser_output_buffers: u64,
     pub video_decoder_input_buffers: u64,
@@ -157,6 +166,9 @@ pub struct Player {
     h264_parser_input_count: Arc<AtomicU64>,
     h264_parser_output_count: Arc<AtomicU64>,
     video_decoder_input_count: Arc<AtomicU64>,
+    demux_input_count: Arc<AtomicU64>,
+    video_queue_input_count: Arc<AtomicU64>,
+    video_queue_output_count: Arc<AtomicU64>,
     decoder_rate_state: Mutex<OutputRateState>,
     deinterlace_rate_state: Mutex<OutputRateState>,
     video_last_sample_ns: Arc<AtomicU64>,
@@ -246,6 +258,9 @@ impl Player {
         let h264_parser_input_count = Arc::new(AtomicU64::new(0));
         let h264_parser_output_count = Arc::new(AtomicU64::new(0));
         let video_decoder_input_count = Arc::new(AtomicU64::new(0));
+        let demux_input_count = Arc::new(AtomicU64::new(0));
+        let video_queue_input_count = Arc::new(AtomicU64::new(0));
+        let video_queue_output_count = Arc::new(AtomicU64::new(0));
         let video_last_sample_ns = Arc::new(AtomicU64::new(0));
         let audio_buffer_count = Arc::new(AtomicU64::new(0));
         let audio_byte_count = Arc::new(AtomicU64::new(0));
@@ -279,6 +294,9 @@ impl Player {
             h264_parser_input_count,
             h264_parser_output_count,
             video_decoder_input_count,
+            demux_input_count,
+            video_queue_input_count,
+            video_queue_output_count,
             decoder_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             deinterlace_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             video_last_sample_ns,
@@ -356,6 +374,9 @@ impl Player {
         self.h264_parser_input_count.store(0, Ordering::Relaxed);
         self.h264_parser_output_count.store(0, Ordering::Relaxed);
         self.video_decoder_input_count.store(0, Ordering::Relaxed);
+        self.demux_input_count.store(0, Ordering::Relaxed);
+        self.video_queue_input_count.store(0, Ordering::Relaxed);
+        self.video_queue_output_count.store(0, Ordering::Relaxed);
         self.decoder_frame_count.store(0, Ordering::Relaxed);
         self.deinterlace_frame_count.store(0, Ordering::Relaxed);
         self.video_last_sample_ns.store(0, Ordering::Relaxed);
@@ -544,6 +565,11 @@ impl Player {
             appsrc.link(&source_queue)?;
         }
         source_queue.link(&demux)?;
+        let demux_sink = demux.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("tsdemux has no sink pad".into()))?;
+        attach_buffer_counter(&demux_sink, demux_input_count.clone());
+        attach_buffer_counter(&video_queue_sink, video_queue_input_count.clone());
+        attach_buffer_counter(&video_queue_src, video_queue_output_count.clone());
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
@@ -567,6 +593,9 @@ impl Player {
         let parser_input_count = self.h264_parser_input_count.clone();
         let parser_output_count = self.h264_parser_output_count.clone();
         let decoder_input_count = self.video_decoder_input_count.clone();
+        let demux_input_count = self.demux_input_count.clone();
+        let video_queue_input_count = self.video_queue_input_count.clone();
+        let video_queue_output_count = self.video_queue_output_count.clone();
         let pad_log = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -871,6 +900,15 @@ impl Player {
             video_queue_capacity_buffers: video_queue.property::<u32>("max-size-buffers") as u64,
             video_queue_bytes: video_queue.property::<u32>("current-level-bytes") as u64,
             video_queue_capacity_bytes: video_queue.property::<u32>("max-size-bytes") as u64,
+            source_queue_buffers: prebuffer_queue.property::<u32>("current-level-buffers") as u64,
+            source_queue_capacity_buffers: prebuffer_queue.property::<u32>("max-size-buffers") as u64,
+            source_queue_bytes: prebuffer_queue.property::<u32>("current-level-bytes") as u64,
+            source_queue_capacity_bytes: prebuffer_queue.property::<u32>("max-size-bytes") as u64,
+            source_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
+            source_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
+            demux_input_buffers: self.demux_input_count.load(Ordering::Relaxed),
+            video_queue_input_buffers: self.video_queue_input_count.load(Ordering::Relaxed),
+            video_queue_output_buffers: self.video_queue_output_count.load(Ordering::Relaxed),
             h264_parser_input_buffers: self.h264_parser_input_count.load(Ordering::Relaxed),
             h264_parser_output_buffers: self.h264_parser_output_count.load(Ordering::Relaxed),
             video_decoder_input_buffers: self.video_decoder_input_count.load(Ordering::Relaxed),
