@@ -79,11 +79,16 @@ fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
 fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
-    gst::ElementFactory::make("pulsesink")
+    let sink = gst::ElementFactory::make("pulsesink")
         .name(name)
         .build()
-        .or_else(|_| gst::ElementFactory::make("autoaudiosink").name(name).build())
-        .map_err(PlaybackError::from)
+        .or_else(|_| gst::ElementFactory::make("autoaudiosink").name(name).build())?;
+    // A live TV pipeline must not wait for the audio branch to preroll before
+    // presenting video. Some services deliver their first decodable audio
+    // later than video; an asynchronously prerolling audio sink can hold the
+    // whole pipeline in PAUSED and leave appsink with only its preroll frame.
+    sink.set_property("async", false);
+    Ok(sink)
 }
 
 
