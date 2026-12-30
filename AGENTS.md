@@ -143,6 +143,7 @@ Preserve HD/SD channel grouping, current filtered-list navigation semantics and 
 - The Program Guide must occupy 100% of the available screen height; never constrain it to a partial-height panel.
 - When the guide is open during live TV, keep playback running and display the EPG as a translucent glass overlay over the existing video frame.
 - Hide guide search by default and make it explicitly invokable; the guide must remain usable with a TV remote and no nearby keyboard.
+- For Recordings, Settings and Log, place live video beside the workspace on sufficiently wide windows; stack video above content on narrower windows. Reuse the active playback frame/session.
 - Keep controls keyboard-accessible and provide readable status in addition to icons or color.
 - Avoid redundant status rows, unnecessary redraw work and expensive per-frame UI computations.
 - Respect the existing theme and user preferences.
