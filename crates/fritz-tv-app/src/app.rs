@@ -211,6 +211,7 @@ pub struct TvApp {
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
     epg_scan_during_live: bool,
+    epg_scan_during_live_shared: Arc<AtomicBool>,
     playback_active: bool,
     playback_paused: bool,
     prefer_hd: bool,
@@ -409,6 +410,7 @@ impl cosmic::Application for TvApp {
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
             epg_scan_during_live: load_bool_preference("epg-scan-during-live", false),
+            epg_scan_during_live_shared: Arc::new(AtomicBool::new(load_bool_preference("epg-scan-during-live", false))),
             playback_active: false,
             playback_paused: false,
             prefer_hd: true,
@@ -2563,7 +2565,8 @@ impl cosmic::Application for TvApp {
             }
             Message::SetEpgScanDuringLive(enabled) => {
                 self.epg_scan_during_live = enabled;
-                if let Err(error) = save_bool_preference("epg-scan-during-live", enabled) {
+                self.epg_scan_during_live_shared.store(enabled, Ordering::Release);
+                if let Err(error = save_bool_preference("epg-scan-during-live", enabled) {
                     self.status = format!("Could not save background EPG preference: {error}");
                 } else {
                     self.status = if enabled {
@@ -2572,7 +2575,6 @@ impl cosmic::Application for TvApp {
                         "Background EPG scanning during live playback disabled.".into()
                     };
                 }
-                self.start_background_epg_scan();
             }
             Message::SetTeletextEnabled(enabled) => {
                 self.teletext_enabled = enabled;
@@ -3270,7 +3272,7 @@ impl TvApp {
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
         let live_playback_ready = self.satip_tuner_ready.clone();
-        let allow_during_live = self.epg_scan_during_live;
+        let allow_during_live = self.epg_scan_during_live_shared.clone();
         self.epg_scan_task = Some(tokio::spawn(async move {
             run_background_epg_scan(channels, channel_names, pools, queue, live_playback_ready, allow_during_live).await;
         }));
@@ -4727,7 +4729,7 @@ impl TvApp {
             .spacing(10);
 
         let guide = widget::column::with_capacity(3)
-            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
+            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT can also be collected in the background by scanning each unique SAT>IP multiplex. The scanner releases its tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.epg_scan_during_live).on_toggle(Message::SetEpgScanDuringLive))
@@ -6426,7 +6428,7 @@ async fn run_background_epg_scan(
     pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     live_playback_ready: Arc<AtomicBool>,
-    allow_during_live: bool,
+    allow_during_live: Arc<AtomicBool>,
 ) {
     let mut transponders: Vec<(SocketAddr, DvbCParams)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -6464,7 +6466,7 @@ async fn run_background_epg_scan(
                 Ok(pool) => pool,
                 Err(_) => continue,
             };
-            if live_active && (!allow_during_live || pool.capacity() < 3) {
+            if live_active && (!allow_during_live.load(Ordering::Acquire) || pool.capacity() < 3) {
                 tuner_busy = true;
                 continue;
             }
@@ -6488,7 +6490,7 @@ async fn run_background_epg_scan(
 
             while tokio::time::Instant::now() < deadline
                 && (!live_playback_ready.load(Ordering::Acquire)
-                    || (allow_during_live && pool.capacity() >= 3))
+                    || (allow_during_live.load(Ordering::Acquire) && pool.capacity() >= 3))
             {
                 match tokio::time::timeout(
                     Duration::from_secs(2),
