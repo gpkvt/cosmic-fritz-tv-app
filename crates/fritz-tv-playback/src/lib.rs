@@ -92,6 +92,10 @@ pub struct PlaybackStats {
     pub video_decoder_input_buffers: u64,
     pub audio_queue_ns: u64,
     pub audio_queue_capacity_ns: u64,
+    pub audio_queue_buffers: u64,
+    pub audio_queue_capacity_buffers: u64,
+    pub teletext_queue_buffers: u64,
+    pub teletext_queue_capacity_buffers: u64,
     pub jitter_lost: u64,
     pub jitter_late: u64,
     pub jitter_duplicates: u64,
@@ -509,7 +513,13 @@ impl Player {
         audio_sink.set_property("sync", true);
 
         let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
+        // Teletext is auxiliary metadata, not part of A/V continuity. Never
+        // allow a stalled teletext decoder to back-pressure the live demuxer.
+        // Keep only a small recent window and discard the oldest queued data.
         teletext_queue.set_property("max-size-buffers", 8u32);
+        teletext_queue.set_property("max-size-bytes", 0u32);
+        teletext_queue.set_property("max-size-time", 0u64);
+        teletext_queue.set_property_from_str("leaky", "downstream");
         let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
         let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
@@ -914,6 +924,16 @@ impl Player {
             video_decoder_input_buffers: self.video_decoder_input_count.load(Ordering::Relaxed),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
+            audio_queue_buffers: audio_queue.property::<u32>("current-level-buffers") as u64,
+            audio_queue_capacity_buffers: audio_queue.property::<u32>("max-size-buffers") as u64,
+            teletext_queue_buffers: self.ts_pipeline.as_ref()
+                .and_then(|pipeline| pipeline.by_name("teletext_queue"))
+                .map(|queue| queue.property::<u32>("current-level-buffers") as u64)
+                .unwrap_or(0),
+            teletext_queue_capacity_buffers: self.ts_pipeline.as_ref()
+                .and_then(|pipeline| pipeline.by_name("teletext_queue"))
+                .map(|queue| queue.property::<u32>("max-size-buffers") as u64)
+                .unwrap_or(0),
             jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
             jitter_late: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-late").ok()).unwrap_or(0),
             jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
