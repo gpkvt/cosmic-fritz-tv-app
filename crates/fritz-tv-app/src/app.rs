@@ -139,6 +139,7 @@ pub enum Message {
     FritzBoxDiscoveryTick,
     ImportEpg,
     GuideSearchChanged(String),
+    ToggleGuideSearch,
     GuideTimeChanged(i64),
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
@@ -206,6 +207,7 @@ pub struct TvApp {
     last_series_schedule_scan: Option<Instant>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
+    guide_search_visible: bool,
     guide_time_offset_hours: i64,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
@@ -406,6 +408,7 @@ impl cosmic::Application for TvApp {
             last_series_schedule_scan: None,
             programme_index: HashMap::new(),
             guide_search: String::new(),
+            guide_search_visible: false,
             guide_time_offset_hours: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
@@ -1058,7 +1061,52 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill).into())
         } else { None };
 
-        let content: Element<'_, Message> = if self.page == Page::Tv && !self.recording_playback_active {
+        let content: Element<'_, Message> = if self.page == Page::Guide {
+            // The guide is a full-height glass layer over the already-running
+            // TV frame. Reuse the current renderer output: opening EPG must not
+            // create, pause, retune or otherwise disturb the playback pipeline.
+            let video: Element<'_, Message> = if self.playback_active
+                && self.selected_channel_page == Some(Page::Tv)
+            {
+                if let Some(frame) = &self.video_frame {
+                    video_shader_view(frame, true, self.video_edge_crop_px)
+                } else {
+                    widget::container(cosmic::iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                }
+            } else {
+                widget::container(cosmic::iced::widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            };
+            let guide_panel = widget::container(self.guide_page())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(12)
+                .style(|_| widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.055, 0.070, 0.085, 0.76)
+                    ))
+                    .border(cosmic::iced::Border {
+                        color: cosmic::iced::Color::from_rgba(0.82, 0.88, 0.94, 0.24),
+                        width: 1.0,
+                        radius: 18.0.into(),
+                    }));
+            let guide_layer = cosmic::iced::widget::Stack::new()
+                .push(video)
+                .push(guide_panel)
+                .width(Length::Fill)
+                .height(Length::Fill);
+            widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(guide_layer)
+                .spacing(0)
+                .height(Length::Fill)
+                .into()
+        } else if self.page == Page::Tv && !self.recording_playback_active {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
             let main = match self.page {
@@ -1810,6 +1858,9 @@ impl cosmic::Application for TvApp {
             Message::GuideSearchChanged(query) => {
                 self.guide_search = query;
                 self.guide_time_offset_hours = 0;
+            }
+            Message::ToggleGuideSearch => {
+                self.guide_search_visible = !self.guide_search_visible;
             }
             Message::GuideTimeChanged(offset) => {
                 self.guide_time_offset_hours = offset;
@@ -4515,23 +4566,30 @@ impl TvApp {
                 .padding([4, 2]));
         }
 
-        let mut content = widget::column::with_capacity(6)
+        let mut content = widget::column::with_capacity(7)
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption(format!(
                 "{shown} channel(s) · {} to {} · XMLTV and DVB EIT",
                 range_label(window_start), range_label(window_end)
             )))
-            .push(widget::text_input("Search channels or programmes…", &self.guide_search)
-                .on_input(Message::GuideSearchChanged).width(Length::Fill))
             .push(widget::row::with_capacity(4)
                 .push(widget::button::text("Earlier").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_sub(window_hours))))
                 .push(widget::button::text("Now").on_press(Message::GuideTimeChanged(0)))
                 .push(widget::button::text("Later").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_add(window_hours))))
+                .push(widget::button::text(if self.guide_search_visible { "Hide search" } else { "Search" })
+                    .on_press(Message::ToggleGuideSearch))
                 .spacing(8))
             .push(time_axis)
             .push(widget::scrollable(rows).height(Length::Fill))
             .spacing(8)
             .height(Length::Fill);
+        if self.guide_search_visible {
+            content = content.push(
+                widget::text_input("Search channels or programmes…", &self.guide_search)
+                    .on_input(Message::GuideSearchChanged)
+                    .width(Length::Fill)
+            );
+        }
         if shown == 0 {
             content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
         }
