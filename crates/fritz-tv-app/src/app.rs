@@ -2465,10 +2465,10 @@ impl cosmic::Application for TvApp {
                 }
                 if let Some(player) = &self.pip_player {
                     if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
+                        self.pip_last_frame_update = Some(Instant::now());
                         if let Some(frame) = player.latest_frame() {
                             if self.pip_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence) {
                                 self.pip_frame = Some(frame);
-                                self.pip_last_frame_update = Some(Instant::now());
                             }
                         }
                     }
