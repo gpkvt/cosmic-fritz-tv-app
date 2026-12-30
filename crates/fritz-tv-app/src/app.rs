@@ -3909,6 +3909,7 @@ impl TvApp {
                 widget::column::with_capacity(5)
                     .push(widget::text::title3("Series recording rule"))
                     .push(widget::text::caption(format!("Channel: {}", draft.channel_id)))
+                    .push(widget::text::caption("Every day is the default; choose a weekday to record only on that day. This setting can be changed later."))
                     .push(widget::text_input("Search title (remove episode-specific wording if needed)", &draft.search_title)
                         .on_input(Message::SeriesRuleSearchTitleChanged).width(Length::Fill))
                     .push(cosmic::iced::widget::pick_list(
