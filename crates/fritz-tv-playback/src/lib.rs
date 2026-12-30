@@ -771,7 +771,7 @@ impl Player {
                 let stats = self.playback_stats();
                 entries.push(format!(
                     "Pipeline diagnostic (5 s interval): state={state:?}; input accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded video={}; decoded video={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
-                    c.rtp_pushed.load(Ordering::Relaxed),
+                    c.input_pushed.load(Ordering::Relaxed),
                     c.appsrc_output.load(Ordering::Relaxed),
                     c.jitter_output.load(Ordering::Relaxed),
                     c.depay_output.load(Ordering::Relaxed),
