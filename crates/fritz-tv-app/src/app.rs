@@ -3143,8 +3143,9 @@ impl TvApp {
         if channels.is_empty() { return; }
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
+        let live_playback_ready = self.satip_tuner_ready.clone();
         self.epg_scan_task = Some(tokio::spawn(async move {
-            run_background_epg_scan(channels, channel_names, pools, queue).await;
+            run_background_epg_scan(channels, channel_names, pools, queue, live_playback_ready).await;
         }));
     }
 
@@ -6225,6 +6226,7 @@ async fn run_background_epg_scan(
     channel_names: HashMap<String, String>,
     pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
+    live_playback_ready: Arc<AtomicBool>,
 ) {
     let mut transponders: Vec<(SocketAddr, DvbCParams)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -6254,6 +6256,14 @@ async fn run_background_epg_scan(
     loop {
         let mut tuner_busy = false;
         for (server, params) in &transponders {
+            // EPG acquisition is background work. Never start another SAT>IP
+            // session while live playback owns a tuner: some SAT>IP servers
+            // share frontend/PID-filter state between sessions, which can
+            // silently replace the live service's PID selection.
+            if live_playback_ready.load(Ordering::Acquire) {
+                tuner_busy = true;
+                break;
+            }
             let pool = match crate::satip_pool::shared_tuner_pool(&pools, *server).await {
                 Ok(pool) => pool,
                 Err(_) => continue,
@@ -6276,7 +6286,9 @@ async fn run_background_epg_scan(
             let mut buffer = vec![0u8; 65536];
             let mut last_keepalive = Instant::now();
 
-            while tokio::time::Instant::now() < deadline {
+            while tokio::time::Instant::now() < deadline
+                && !live_playback_ready.load(Ordering::Acquire)
+            {
                 match tokio::time::timeout(
                     Duration::from_secs(2),
                     lease.session().receive_rtp(&mut buffer),
