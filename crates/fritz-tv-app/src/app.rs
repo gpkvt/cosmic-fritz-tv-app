@@ -1020,7 +1020,15 @@ impl cosmic::Application for TvApp {
                     }))
                 .into())
         } else { None };
-        let status: Option<Element<'_, Message>> = if self.status_bar_visible {
+        // The info overlay no longer duplicates programme progress. If the
+        // user normally hides the status bar, show it only while live TV info
+        // is on screen so playback/buffer state remains available in context.
+        let info_overlay_visible = self.programme_info_visible
+            && self.page == Page::Tv
+            && self.selected_channel_page == Some(Page::Tv)
+            && self.video_frame.is_some()
+            && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+        let status: Option<Element<'_, Message>> = if self.status_bar_visible || info_overlay_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
                 else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Rebuffering" }
@@ -3368,10 +3376,6 @@ impl TvApp {
         let current_title = current.map(|p| p.title.as_str()).unwrap_or("Programme information unavailable");
         let current_time = current.map(|p| format!("{} – {}", clock(p.start), clock(p.end)))
             .unwrap_or_else(|| "Import an XMLTV guide or wait for DVB EIT data".into());
-        let progress = current.map(|p| {
-            let duration = (p.end - p.start).max(1) as f64;
-            ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
-        }).unwrap_or(0.0);
         // Preserve the complete EPG synopsis when the channel-change
         // information overlay is shown. Keep subtitle and description separate
         // so neither field silently replaces the other.
@@ -3472,7 +3476,6 @@ impl TvApp {
                 .push(widget::text::caption(current_time))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .align_y(Alignment::Center))
-            .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
             .spacing(8)
             .width(Length::Fill);
 
