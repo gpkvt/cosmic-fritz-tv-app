@@ -2746,18 +2746,21 @@ impl cosmic::Application for TvApp {
                     // Give the larger transport and decoder queues time to absorb
                     // transient load before deciding that the video path is stuck.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    // A live RTP stream can still be unusable when tsdemux or
-                    // the selected codec has stalled. Since the receiver now
-                    // never blocks on appsrc, RTP activity is independently
-                    // observable even during downstream backpressure. Wait 45s
-                    // before recovery to tolerate temporary decoder/UI pauses.
-                    let stale = video_age >= Duration::from_secs(45);
-                    // RTP silence identifies a transport failure; recent RTP
-                    // instead identifies a decoder/demux stall. Both can leave the
-                    // user without a picture, so the latter gets delayed recovery
-                    // rather than being mistaken for a healthy stream.
+                    // Distinguish a transport that never starts delivering media
+                    // from a decoder that stops after a healthy stream is running.
+                    // Header-only RTP keepalives do not count as media activity.
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
+                    // A silent/unlocked tuner should not leave the user waiting for
+                    // the full decoder-stall timeout. Give initial tuning a short
+                    // grace period, then reconnect. Keep the longer allowance when
+                    // media is arriving so transient decoder/UI stalls do not retune.
+                    let recovery_delay = if rtp_stalled {
+                        Duration::from_secs(8)
+                    } else {
+                        Duration::from_secs(45)
+                    };
+                    let stale = video_age >= recovery_delay;
                     // Keep a long cooldown so a channel with a persistent
                     // broadcaster/codec problem is not retuned in a tight loop.
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
