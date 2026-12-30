@@ -80,6 +80,7 @@ pub enum Message {
     ChannelLogosDownloaded(Result<(Vec<ChannelData>, usize, usize), String>),
     ChannelLogoProgressTick,
     FrameTick,
+    VideoFrameTick,
     TeletextImagePrepared(u64, Option<VideoImageHandle>),
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
@@ -1087,22 +1088,24 @@ impl cosmic::Application for TvApp {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(50))
                 .map(|_| Message::FrameTick));
         }
-        if self.playback_active || self.recording_active {
-            // Recording completion must be observed even after live playback is stopped.
-            // Video remains on its decoded frame cadence only while it is actually playing.
-            let active_player = self.player.as_ref();
-            let video_visible = self.page == Page::Tv;
-            let frame_interval = if !self.playback_active || !video_visible {
-                Duration::from_secs(1)
-            } else { active_player
+        if self.playback_active && !self.playback_paused {
+            // Video presentation follows the decoder cadence on every workspace
+            // that displays the same live frame. Keep this tick lightweight:
+            // no diagnostics, database work, or recovery polling here.
+            let frame_interval = self.player.as_ref()
                 .and_then(Player::latest_frame)
                 .filter(|frame| frame.fps_n > 0 && frame.fps_d > 0)
                 .map(|frame| Duration::from_nanos(
                     (1_000_000_000u64.saturating_mul(frame.fps_d as u64) / frame.fps_n as u64)
                         .clamp(10_000_000, 100_000_000)
                 ))
-                .unwrap_or(Duration::from_millis(40)) };
-            subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::FrameTick));
+                .unwrap_or(Duration::from_millis(40));
+            subscriptions.push(cosmic::iced::time::every(frame_interval).map(|_| Message::VideoFrameTick));
+        }
+        if self.playback_active || self.recording_active {
+            // Housekeeping stays bounded and independent of video presentation.
+            subscriptions.push(cosmic::iced::time::every(Duration::from_secs(1))
+                .map(|_| Message::FrameTick));
         }
         Subscription::batch(subscriptions)
     }
@@ -2289,6 +2292,25 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &self.player { player.set_teletext_subpage(-1); }
                 self.status = "Showing all available Teletext subpages.".into();
             }
+            Message::VideoFrameTick => {
+                // Publish only the newest decoded frame. This path runs at
+                // presentation cadence even when the TV workspace is hidden.
+                if self.playback_active && !self.playback_paused {
+                    if let Some(frame) = self.player.as_ref().and_then(Player::latest_frame) {
+                        let is_new = self.video_frame.as_ref()
+                            .map(|current| current.sequence) != Some(frame.sequence);
+                        if is_new {
+                            let first_frame = self.video_frame.is_none();
+                            self.video_frame = Some(frame);
+                            self.last_video_frame_at = Some(Instant::now());
+                            if first_frame {
+                                self.status = "Live video received and decoded.".into();
+                                self.record_status();
+                            }
+                        }
+                    }
+                }
+            }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
                 if let Some((_, url, started)) = self.favorite_right_press.clone() {
@@ -2457,15 +2479,6 @@ impl cosmic::Application for TvApp {
                             "{}  GStreamer playback error: {error}",
                             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                         ));
-                    } else if let Some(frame) = player.latest_frame() {
-                        let is_new = self.video_frame.as_ref()
-                            .map(|current| current.sequence) != Some(frame.sequence);
-                        if is_new {
-                            let first_frame = self.video_frame.is_none();
-                            self.video_frame = Some(frame);
-                            self.last_video_frame_at = Some(Instant::now());
-                            if first_frame { self.status = "Live video received and decoded.".into(); }
-                        }
                     }
                     if let Some(frame) = player.latest_teletext_frame() {
                         let is_new = self.teletext_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence);
