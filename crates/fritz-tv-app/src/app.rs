@@ -130,6 +130,7 @@ pub enum Message {
     FritzBoxDiscoveryTick,
     ImportEpg,
     GuideSearchChanged(String),
+    ToggleGuideSearch,
     GuideTimeChanged(i64),
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
@@ -178,6 +179,7 @@ pub struct TvApp {
     recording_rules: Vec<RecordingRule>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
+    guide_search_visible: bool,
     guide_time_offset_hours: i64,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
@@ -341,6 +343,7 @@ impl cosmic::Application for TvApp {
             recording_rules: load_recording_rules(),
             programme_index: HashMap::new(),
             guide_search: String::new(),
+            guide_search_visible: false,
             guide_time_offset_hours: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
@@ -1555,6 +1558,13 @@ impl cosmic::Application for TvApp {
             Message::GuideSearchChanged(query) => {
                 self.guide_search = query;
                 self.guide_time_offset_hours = 0;
+            }
+            Message::ToggleGuideSearch => {
+                self.guide_search_visible = !self.guide_search_visible;
+                if !self.guide_search_visible {
+                    self.guide_search.clear();
+                    self.guide_time_offset_hours = 0;
+                }
             }
             Message::GuideTimeChanged(offset) => {
                 self.guide_time_offset_hours = offset;
@@ -2929,13 +2939,14 @@ impl TvApp {
                 entries = entries.push(widget::text::body(entry));
             }
         }
-        widget::column::with_capacity(3)
+        widget::column::with_capacity(4)
             .push(widget::row::with_capacity(3)
                 .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(widget::button::text("Copy log").on_press(Message::CopyLog))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
                 .align_y(Alignment::Center))
+            .push(widget::text::caption("Recent application and playback activity"))
             .push(widget::scrollable(entries).height(Length::Fill))
             .spacing(12)
             .height(Length::Fill)
@@ -3417,23 +3428,28 @@ impl TvApp {
                 .padding([4, 2]));
         }
 
-        let mut content = widget::column::with_capacity(6)
+        let mut content = widget::column::with_capacity(7)
             .push(widget::text::title1("Programme guide"))
             .push(widget::text::caption(format!(
                 "{shown} channel(s) · {} to {} · XMLTV and DVB EIT",
                 range_label(window_start), range_label(window_end)
             )))
-            .push(widget::text_input("Search channels or programmes…", &self.guide_search)
-                .on_input(Message::GuideSearchChanged).width(Length::Fill))
-            .push(widget::row::with_capacity(4)
+            .push(widget::row::with_capacity(5)
                 .push(widget::button::text("Earlier").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_sub(window_hours))))
                 .push(widget::button::text("Now").on_press(Message::GuideTimeChanged(0)))
                 .push(widget::button::text("Later").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_add(window_hours))))
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
+                .push(widget::button::text(if self.guide_search_visible { "Hide search" } else { "Search" })
+                    .on_press(Message::ToggleGuideSearch))
                 .spacing(8))
             .push(time_axis)
             .push(widget::scrollable(rows).height(Length::Fill))
             .spacing(8)
             .height(Length::Fill);
+        if self.guide_search_visible {
+            content = content.push(widget::text_input("Search channels or programmes…", &self.guide_search)
+                .on_input(Message::GuideSearchChanged).width(Length::Fill));
+        }
         if shown == 0 {
             content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
         }
@@ -3609,6 +3625,7 @@ impl TvApp {
 
         widget::scrollable(widget::column::with_capacity(2)
             .push(widget::text::title1("Settings"))
+            .push(widget::text::caption("Interface, playback, recordings, channels and programme guide"))
             .push(sections.spacing(14))
             .spacing(16))
             .height(Length::Fill)
@@ -3637,13 +3654,8 @@ fn settings_section<'a>(
     .padding([14, 16])
     .style(|_| widget::container::Style::default()
         .background(cosmic::iced::Background::Color(
-            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.46)
-        ))
-        .border(cosmic::iced::Border {
-            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.28),
-            width: 1.0,
-            radius: 12.0.into(),
-        }))
+            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)
+        )))
     .into()
 }
 
