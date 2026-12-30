@@ -3467,6 +3467,15 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .spacing(10);
 
+        let timeshift_location: Element<'_, Message> = if self.timeshift_ram {
+            widget::text::caption("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
+        } else {
+            widget::text_input("/path/to/timeshift", &self.timeshift_directory)
+                .on_input(Message::TimeshiftDirectoryChanged)
+                .width(Length::Fill)
+                .into()
+        };
+
         let playback = widget::column::with_capacity(2)
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
@@ -3488,9 +3497,7 @@ impl TvApp {
                 .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
-                .push(widget::text_input("/path/to/timeshift", &self.timeshift_directory)
-                    .on_input(Message::TimeshiftDirectoryChanged)
-                    .width(Length::Fill))
+                .push(timeshift_location)
                 .push(widget::text_input("2", &self.timeshift_capacity_gib)
                     .on_input(Message::TimeshiftCapacityChanged)
                     .width(Length::Fixed(80.0)))
