@@ -536,8 +536,10 @@ impl Player {
         attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", decoder_diagnostics.clone());
         attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", decoder_diagnostics.clone());
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
-        deinterlace.set_property_from_str("mode", "auto");
-        deinterlace.set_property_from_str("method", "linear");
+        // YADIF preserves fine edges and text better on interlaced broadcast video.
+        // Only process interlaced input; progressive services pass through unchanged.
+        deinterlace.set_property_from_str("mode", "interlaced");
+        deinterlace.set_property_from_str("method", "yadif");
         let deinterlace_count = self.deinterlace_frame_count.clone();
         deinterlace.static_pad("src")
             .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
