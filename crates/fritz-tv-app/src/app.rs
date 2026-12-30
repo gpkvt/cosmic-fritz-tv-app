@@ -991,7 +991,8 @@ impl cosmic::Application for TvApp {
                     let preview = widget::container(live_video)
                         .width(Length::Fill)
                         .height(Length::Fixed(280.0));
-                    if size.width >= 1050.0 {
+                    let side_by_side_min = if self.page == Page::Guide { 1220.0 } else { 1050.0 };
+                    if size.width >= side_by_side_min {
                         widget::row::with_capacity(2)
                             .push(widget::container(preview)
                                 .width(Length::FillPortion(5))
