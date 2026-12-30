@@ -436,8 +436,18 @@ impl Player {
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
         let video_queue_src = video_queue.static_pad("src")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no source pad".into()))?;
-        attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", self.diagnostics.clone());
-        attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", self.diagnostics.clone());
+        let video_decode_sink = video_decode.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video decodebin has no sink pad".into()))?;
+        let decoder_diagnostics = self.diagnostics.clone();
+        attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", decoder_diagnostics.clone());
+        attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", decoder_diagnostics.clone());
+        attach_first_buffer_diagnostic(&video_decode_sink, "Compressed video entering decodebin", decoder_diagnostics.clone());
+        let no_more_pads_log = decoder_diagnostics.clone();
+        video_decode.connect_no_more_pads(move |_decode| {
+            if let Ok(mut entries) = no_more_pads_log.lock() {
+                entries.push("Video decodebin: no-more-pads emitted (autoplugging finished)".into());
+            }
+        });
         let decoder_log = self.diagnostics.clone();
         video_decode_bin.connect_element_added(move |_bin, element| {
             let Some(factory) = element.factory() else { return; };
