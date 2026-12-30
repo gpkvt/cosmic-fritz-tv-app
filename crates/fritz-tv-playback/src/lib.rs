@@ -74,6 +74,13 @@ pub struct PlaybackStats {
     pub input_buffer_capacity_buffers: u64,
     pub video_queue_ns: u64,
     pub video_queue_capacity_ns: u64,
+    pub video_queue_buffers: u64,
+    pub video_queue_capacity_buffers: u64,
+    pub video_queue_bytes: u64,
+    pub video_queue_capacity_bytes: u64,
+    pub h264_parser_input_buffers: u64,
+    pub h264_parser_output_buffers: u64,
+    pub video_decoder_input_buffers: u64,
     pub audio_queue_ns: u64,
     pub audio_queue_capacity_ns: u64,
     pub jitter_lost: u64,
@@ -147,6 +154,9 @@ pub struct Player {
     video_frame_sequence: Arc<AtomicU64>,
     decoder_frame_count: Arc<AtomicU64>,
     deinterlace_frame_count: Arc<AtomicU64>,
+    h264_parser_input_count: Arc<AtomicU64>,
+    h264_parser_output_count: Arc<AtomicU64>,
+    video_decoder_input_count: Arc<AtomicU64>,
     decoder_rate_state: Mutex<OutputRateState>,
     deinterlace_rate_state: Mutex<OutputRateState>,
     video_last_sample_ns: Arc<AtomicU64>,
@@ -233,6 +243,9 @@ impl Player {
         let video_frame_sequence = Arc::new(AtomicU64::new(0));
         let decoder_frame_count = Arc::new(AtomicU64::new(0));
         let deinterlace_frame_count = Arc::new(AtomicU64::new(0));
+        let h264_parser_input_count = Arc::new(AtomicU64::new(0));
+        let h264_parser_output_count = Arc::new(AtomicU64::new(0));
+        let video_decoder_input_count = Arc::new(AtomicU64::new(0));
         let video_last_sample_ns = Arc::new(AtomicU64::new(0));
         let audio_buffer_count = Arc::new(AtomicU64::new(0));
         let audio_byte_count = Arc::new(AtomicU64::new(0));
@@ -263,6 +276,9 @@ impl Player {
             video_frame_sequence,
             decoder_frame_count,
             deinterlace_frame_count,
+            h264_parser_input_count,
+            h264_parser_output_count,
+            video_decoder_input_count,
             decoder_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             deinterlace_rate_state: Mutex::new(OutputRateState { last_sample_at: Instant::now(), last_frame_count: 0, smoothed_rate: 0.0 }),
             video_last_sample_ns,
@@ -337,6 +353,11 @@ impl Player {
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         self.video_frame_sequence.store(0, Ordering::Relaxed);
+        self.h264_parser_input_count.store(0, Ordering::Relaxed);
+        self.h264_parser_output_count.store(0, Ordering::Relaxed);
+        self.video_decoder_input_count.store(0, Ordering::Relaxed);
+        self.decoder_frame_count.store(0, Ordering::Relaxed);
+        self.deinterlace_frame_count.store(0, Ordering::Relaxed);
         self.video_last_sample_ns.store(0, Ordering::Relaxed);
         self.audio_buffer_count.store(0, Ordering::Relaxed);
         self.audio_byte_count.store(0, Ordering::Relaxed);
@@ -543,6 +564,9 @@ impl Player {
         let video_queue_for_decoder = video_queue.clone();
         let deinterlace_for_decoder = deinterlace.clone();
         let decoder_count = self.decoder_frame_count.clone();
+        let parser_input_count = self.h264_parser_input_count.clone();
+        let parser_output_count = self.h264_parser_output_count.clone();
+        let decoder_input_count = self.video_decoder_input_count.clone();
         let pad_log = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -593,6 +617,8 @@ impl Player {
                                     attach_first_buffer_diagnostic(
                                         &parser_src, "Parsed H.264 leaving parser", pad_log.clone()
                                     );
+                                    attach_buffer_counter(&parser_sink, parser_input_count.clone());
+                                    attach_buffer_counter(&parser_src, parser_output_count.clone());
                                     Some(parser)
                                 } else {
                                     None
@@ -616,6 +642,7 @@ impl Player {
                                 attach_first_buffer_diagnostic(
                                     &decoder_sink, "Compressed video entering decoder", pad_log.clone()
                                 );
+                                attach_buffer_counter(&decoder_sink, decoder_input_count.clone());
                                 attach_first_buffer_diagnostic(
                                     &decoder_src, "Decoded video leaving decoder", pad_log.clone()
                                 );
@@ -840,6 +867,13 @@ impl Player {
             input_buffer_capacity_buffers: appsrc.property::<u64>("max-buffers"),
             video_queue_ns: video_queue.property::<u64>("current-level-time"),
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
+            video_queue_buffers: video_queue.property::<u32>("current-level-buffers") as u64,
+            video_queue_capacity_buffers: video_queue.property::<u32>("max-size-buffers") as u64,
+            video_queue_bytes: video_queue.property::<u32>("current-level-bytes") as u64,
+            video_queue_capacity_bytes: video_queue.property::<u32>("max-size-bytes") as u64,
+            h264_parser_input_buffers: self.h264_parser_input_count.load(Ordering::Relaxed),
+            h264_parser_output_buffers: self.h264_parser_output_count.load(Ordering::Relaxed),
+            video_decoder_input_buffers: self.video_decoder_input_count.load(Ordering::Relaxed),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
             jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
@@ -943,6 +977,13 @@ fn attach_first_buffer_diagnostic(pad: &gst::Pad, label: &'static str, diagnosti
                 entries.push(format!("{label}: caps={caps}; {details}"));
             }
         }
+        gst::PadProbeReturn::Ok
+    });
+}
+
+fn attach_buffer_counter(pad: &gst::Pad, counter: Arc<AtomicU64>) {
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+        counter.fetch_add(1, Ordering::Relaxed);
         gst::PadProbeReturn::Ok
     });
 }
