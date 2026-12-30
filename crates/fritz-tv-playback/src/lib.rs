@@ -5,6 +5,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
+use std::time::Instant;
 use gstreamer as gst;
 use gst::prelude::*;
 use gstreamer_app as gst_app;
@@ -86,6 +87,26 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
 }
 
 
+#[derive(Default)]
+struct PipelineCounters {
+    rtp_pushed: AtomicU64,
+    appsrc_output: AtomicU64,
+    jitter_output: AtomicU64,
+    depay_output: AtomicU64,
+    demux_video: AtomicU64,
+    encoded_video: AtomicU64,
+    decoded_video: AtomicU64,
+    deinterlace_output: AtomicU64,
+    appsink_input: AtomicU64,
+}
+
+fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
+    let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        gst::PadProbeReturn::Ok
+    });
+}
+
 /// Snapshot of live SAT>IP pipeline queue levels and sink/transport counters.
 #[derive(Debug, Clone, Default)]
 pub struct PlaybackStats {
@@ -110,6 +131,15 @@ pub struct PlaybackStats {
     pub video_dropped: u64,
     pub video_rendered: u64,
     pub video_average_fps: Option<f64>,
+    pub rtp_pushed: u64,
+    pub appsrc_output: u64,
+    pub jitter_output: u64,
+    pub depay_output: u64,
+    pub demux_video: u64,
+    pub encoded_video: u64,
+    pub decoded_video: u64,
+    pub deinterlace_output: u64,
+    pub appsink_input: u64,
 }
 
 pub struct Player {
@@ -124,6 +154,8 @@ pub struct Player {
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     diagnostics: Arc<Mutex<Vec<String>>>,
+    pipeline_counters: Arc<PipelineCounters>,
+    last_pipeline_report: Mutex<Option<Instant>>,
 }
 
 /// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
@@ -137,6 +169,7 @@ enum TsInputMode {
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
     mode: TsInputMode,
+    counters: Arc<PipelineCounters>,
 }
 
 impl TsInput {
@@ -150,7 +183,7 @@ impl TsInput {
         }
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
-            .map(|_| ())
+            .map(|_| { self.counters.rtp_pushed.fetch_add(1, Ordering::Relaxed); })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
@@ -168,7 +201,7 @@ impl TsInput {
         }
         let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
         self.appsrc.push_buffer(buffer)
-            .map(|_| ())
+            .map(|_| { self.counters.rtp_pushed.fetch_add(1, Ordering::Relaxed); })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 }
@@ -181,6 +214,7 @@ impl Player {
         let latest_teletext_frame = Arc::new(Mutex::new(None));
         let sequence = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
+        let pipeline_counters = Arc::new(PipelineCounters::default());
         prefer_hardware_video_decoders(&diagnostics);
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
@@ -201,6 +235,8 @@ impl Player {
             latest_frame,
             latest_teletext_frame,
             diagnostics,
+            pipeline_counters,
+            last_pipeline_report: Mutex::new(None),
         })
     }
 
@@ -252,6 +288,9 @@ impl Player {
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
+        let pipeline_counters = Arc::new(PipelineCounters::default());
+        self.pipeline_counters = pipeline_counters.clone();
+        if let Ok(mut last) = self.last_pipeline_report.lock() { *last = None; }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
         prefer_hardware_video_decoders(&self.diagnostics);
@@ -435,6 +474,13 @@ impl Player {
             appsrc.link(&prebuffer_queue)?;
         }
         prebuffer_queue.link(&demux)?;
+        if let Some(pad) = appsrc.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.appsrc_output.clone()); }
+        if let Some(jitter) = &rtp_jitterbuffer {
+            if let Some(pad) = jitter.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.jitter_output.clone()); }
+        }
+        if let Some(depay) = &rtp_depay {
+            if let Some(pad) = depay.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.depay_output.clone()); }
+        }
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
         deinterlace.link(&video_output_queue)?;
@@ -455,6 +501,7 @@ impl Player {
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
         let pad_diagnostics = self.diagnostics.clone();
         let pad_pipeline = pipeline.clone();
+        let demux_video_counter = pipeline_counters.demux_video.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             let media = caps.structure(0).map_or("", |structure| structure.name().as_str());
@@ -468,6 +515,7 @@ impl Player {
                 None
             };
             if let Some((kind, target)) = target {
+                if kind == "video" { count_pad_buffers(src_pad, demux_video_counter.clone()); }
                 let result = if !target.is_linked() {
                     format!("{:?}", src_pad.link(target))
                 } else {
@@ -524,12 +572,19 @@ impl Player {
             }
         });
 
+        if let Some(pad) = video_queue.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.encoded_video.clone()); }
+        if let Some(pad) = video_decode_queue.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.decoded_video.clone()); }
+        if let Some(pad) = deinterlace.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone()); }
+        if let Some(pad) = video_sink_element.static_pad("sink") { count_pad_buffers(&pad, pipeline_counters.appsink_input.clone()); }
+
         let video_target = video_decode_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
         let video_pad_diagnostics = self.diagnostics.clone();
+        let decoded_video_counter = pipeline_counters.decoded_video.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
+                count_pad_buffers(src_pad, decoded_video_counter.clone());
                 let result = if !video_target.is_linked() {
                     format!("{:?}", src_pad.link(&video_target))
                 } else {
@@ -574,6 +629,7 @@ impl Player {
         Ok(TsInput {
             appsrc,
             mode: if rtp_source { TsInputMode::Rtp } else { TsInputMode::MpegTs },
+            counters: pipeline_counters,
         })
     }
 
@@ -669,6 +725,15 @@ impl Player {
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
             video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
+            rtp_pushed: self.pipeline_counters.rtp_pushed.load(Ordering::Relaxed),
+            appsrc_output: self.pipeline_counters.appsrc_output.load(Ordering::Relaxed),
+            jitter_output: self.pipeline_counters.jitter_output.load(Ordering::Relaxed),
+            depay_output: self.pipeline_counters.depay_output.load(Ordering::Relaxed),
+            demux_video: self.pipeline_counters.demux_video.load(Ordering::Relaxed),
+            encoded_video: self.pipeline_counters.encoded_video.load(Ordering::Relaxed),
+            decoded_video: self.pipeline_counters.decoded_video.load(Ordering::Relaxed),
+            deinterlace_output: self.pipeline_counters.deinterlace_output.load(Ordering::Relaxed),
+            appsink_input: self.pipeline_counters.appsink_input.load(Ordering::Relaxed),
         })
     }
 
@@ -693,7 +758,48 @@ impl Player {
     }
 
     pub fn take_diagnostics(&self) -> Vec<String> {
-        self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default()
+        let mut entries = self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default();
+        let report_due = self.last_pipeline_report.lock().map(|mut last| {
+            if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
+                *last = Some(Instant::now());
+                true
+            } else { false }
+        }).unwrap_or(false);
+        if report_due {
+            if let Some(pipeline) = &self.ts_pipeline {
+                let c = &self.pipeline_counters;
+                let state = pipeline.current_state();
+                let stats = self.playback_stats();
+                entries.push(format!(
+                    "Pipeline diagnostic (5 s interval): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded video={}; decoded video={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    c.rtp_pushed.load(Ordering::Relaxed),
+                    c.appsrc_output.load(Ordering::Relaxed),
+                    c.jitter_output.load(Ordering::Relaxed),
+                    c.depay_output.load(Ordering::Relaxed),
+                    c.demux_video.load(Ordering::Relaxed),
+                    c.encoded_video.load(Ordering::Relaxed),
+                    c.decoded_video.load(Ordering::Relaxed),
+                    c.deinterlace_output.load(Ordering::Relaxed),
+                    c.appsink_input.load(Ordering::Relaxed),
+                    stats.as_ref().map(|s| s.input_buffer_buffers),
+                    stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
+                    stats.as_ref().map_or(0, |s| s.video_queue_ns),
+                ));
+                for name in ["ts_source", "rtp_jitterbuffer", "rtp_mpegts_depay", "ts_demux", "video_decode", "video_deinterlace", "video_sink"] {
+                    if let Some(element) = pipeline.by_name(name) {
+                        for pad_name in ["sink", "src"] {
+                            if let Some(pad) = element.static_pad(pad_name) {
+                                let caps = pad.current_caps().map(|caps| caps.to_string()).unwrap_or_else(|| "<not negotiated>".into());
+                                if pad_name == "sink" || !caps.is_empty() {
+                                    entries.push(format!("Pipeline caps {name}.{pad_name}: {caps}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        entries
     }
 
     pub fn poll_error(&self) -> Option<String> {
