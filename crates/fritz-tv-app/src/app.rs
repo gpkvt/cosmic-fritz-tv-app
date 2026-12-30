@@ -4183,7 +4183,10 @@ impl TvApp {
                     .width(Length::Fill).height(Length::Fill).into()
             }
         } else if let Some(frame) = &self.video_frame {
-            video_shader_view(frame, false)
+            // The main live-TV picture must start at the top edge of its
+            // viewport, directly beneath the navigation tabs. The shader
+            // keeps any aspect-ratio letterboxing below the image.
+            video_shader_view(frame, true)
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
