@@ -510,6 +510,14 @@ impl Player {
         // sink is briefly delayed. The bounded queue absorbs short stalls.
         audio_queue.set_property_from_str("leaky", "no");
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
+        // Isolate the audio decoder from conversion/resampling and the real-time
+        // sink clock. This queue supplies the small scheduling cushion required
+        // by the audio sink without adding a large fixed delay to live playback.
+        let audio_output_queue = gst::ElementFactory::make("queue").name("audio_output_queue").build()?;
+        audio_output_queue.set_property("max-size-time", 100_000_000u64);
+        audio_output_queue.set_property("max-size-bytes", 256 * 1024u32);
+        audio_output_queue.set_property("max-size-buffers", 0u32);
+        audio_output_queue.set_property_from_str("leaky", "no");
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
         let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
@@ -579,7 +587,7 @@ impl Player {
         pipeline.add_many(&[
             &prebuffer_queue, &demux, &video_queue, &video_decode,
             &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_sink_element, &audio_queue, &audio_decode,
-            &audio_convert, &audio_resample, &volume, &audio_sink,
+            &audio_output_queue, &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
         ])?;
 
@@ -621,6 +629,7 @@ impl Player {
         video_output_queue.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
+        audio_output_queue.link(&audio_convert)?;
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
         volume.link(&audio_sink)?;
@@ -720,8 +729,8 @@ impl Player {
             }
         });
 
-        let audio_target = audio_convert.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("audio converter has no sink pad".into()))?;
+        let audio_target = audio_output_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("decoded audio queue has no sink pad".into()))?;
         let audio_diagnostics = self.diagnostics.clone();
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
