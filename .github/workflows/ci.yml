@@ -1,8 +1,10 @@
 name: CI
 
 on:
-  # Temporarily manual only while the application architecture is being expanded.
-  # Re-enable push and pull_request after the next integration milestone.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
