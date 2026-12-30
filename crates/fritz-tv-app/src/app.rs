@@ -3755,21 +3755,32 @@ impl TvApp {
     }
 
     fn log_page(&self) -> Element<'_, Message> {
-        let mut entries = widget::column::with_capacity(self.log_entries.len().max(1)).spacing(8);
+        // Keep the UI work bounded when opening the log during live playback.
+        // The complete history remains available through Copy log.
+        const VISIBLE_LOG_ENTRIES: usize = 100;
+        let visible_count = self.log_entries.len().min(VISIBLE_LOG_ENTRIES);
+        let mut entries = widget::column::with_capacity(visible_count.max(1)).spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
         } else {
-            for entry in &self.log_entries {
+            for entry in self.log_entries.iter().rev().take(VISIBLE_LOG_ENTRIES).rev() {
                 entries = entries.push(widget::text::body(entry));
             }
         }
-        widget::column::with_capacity(3)
+        let mut content = widget::column::with_capacity(4)
             .push(widget::row::with_capacity(3)
                 .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(widget::button::text("Copy log").on_press(Message::CopyLog))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
-                .align_y(Alignment::Center))
+                .align_y(Alignment::Center));
+        if self.log_entries.len() > VISIBLE_LOG_ENTRIES {
+            content = content.push(widget::text::caption(format!(
+                "Showing the latest {visible_count} of {} entries. Copy log includes the complete retained history.",
+                self.log_entries.len()
+            )));
+        }
+        content
             .push(widget::scrollable(entries).height(Length::Fill))
             .spacing(12)
             .height(Length::Fill)
