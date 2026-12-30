@@ -2,21 +2,12 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{PlaybackStats, Player, RecordingCursor, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
-use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
-use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::{IpAddr, SocketAddr}, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
+use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
+use fritz_tv_store::{RecordingRule, Store};
+use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
-use chrono::Datelike;
 use tokio::sync::oneshot;
 use url::Url;
-
-fn glass_background(alpha: f32) -> cosmic::iced::Background {
-    // Keep glass surfaces simple and neutral. A flat translucent fill is
-    // easier to read over moving video than decorative gradients.
-    cosmic::iced::Background::Color(
-        cosmic::iced::Color::from_rgba(0.12, 0.15, 0.19, alpha.clamp(0.0, 1.0))
-    )
-}
 
 fn contrasting_text_color(background: cosmic::iced::Color) -> cosmic::iced::Color {
     // Compare WCAG relative luminance so progress text stays legible against
@@ -50,14 +41,6 @@ struct ChannelEntry {
     tvg_id: Option<String>,
     hd_url: Option<String>,
     sd_url: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct SeriesRuleDraft {
-    channel_id: String,
-    identity_title: String,
-    search_title: String,
-    weekday: String,
 }
 
 #[derive(Debug, Clone)]
@@ -96,7 +79,6 @@ pub enum Message {
     TogglePlaybackPause,
     TimeshiftSeekBackward,
     TimeshiftSeekForward,
-    TimeshiftGoStart,
     TimeshiftGoLive,
     ToggleChannelQuality,
     ChannelStep(i32),
@@ -105,10 +87,6 @@ pub enum Message {
     StopPlayback,
     StartRecording,
     StopRecording,
-    PlayRecording(String),
-    StopRecordingPlayback,
-    SeekRecording(i64),
-    RecordingGoLive,
     EditRecording(String),
     RecordingEditTitleChanged(String),
     SaveRecordingTitle,
@@ -123,9 +101,11 @@ pub enum Message {
     ApplyTeletextSubpage,
     TeletextPreviousPage,
     TeletextNextPage,
+    TeletextHome,
+    TeletextPreviousSubpage,
+    TeletextNextSubpage,
     TeletextAllSubpages,
     SetTeletextEnabled(bool),
-    SetEpgScanDuringLive(bool),
     DiscoverFritzBox,
     FritzBoxAddressChanged(String),
     FritzBoxUsernameChanged(String),
@@ -136,14 +116,10 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     NetworkBufferChanged(String),
-    DeinterlaceModeChanged(String),
-    DeinterlaceMethodChanged(String),
-    DeinterlaceFieldOrderChanged(String),
-    VideoEdgeCropChanged(u8),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
-    SetTimeshiftInMemory(bool),
+    SetTimeshiftRam(bool),
     ApplyTimeshiftSettings,
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
@@ -161,17 +137,7 @@ pub enum Message {
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
-    ScheduleRecording(usize, i64),
-    CancelScheduledRecording(String),
-    DeleteRecording(String),
-    ShowRecordingInFiles(String),
-    RecordingSchedulerTick,
     AddSeriesRecording(usize),
-    EditSeriesRecording(String, String),
-    SeriesRuleSearchTitleChanged(String),
-    SeriesRuleWeekdayChanged(String),
-    SaveSeriesRule,
-    CancelSeriesRule,
     RemoveSeriesRecording(String, String),
     ReminderTick,
     CopyStatus,
@@ -192,22 +158,20 @@ pub struct TvApp {
     drag_source: Option<(Page, usize)>,
     drag_target: Option<(Page, usize)>,
     favorite_right_press: Option<(Page, String, Instant)>,
-    favorite_feedback: Option<(String, bool, Instant)>,
     pip_channel: Option<usize>,
     pip_frame: Option<VideoFrame>,
+    pip_last_frame_update: Option<Instant>,
     pip_player: Option<Player>,
     pip_task: Option<tokio::task::JoinHandle<()>>,
     pip_stop: Option<oneshot::Sender<()>>,
     pip_error: Option<Arc<Mutex<Option<String>>>>,
-
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
-    timeshift_playback_active: Arc<AtomicBool>,
     timeshift_directory: String,
     timeshift_capacity_gib: String,
     timeshift_enabled: bool,
-    timeshift_in_memory: bool,
+    timeshift_ram: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -216,27 +180,18 @@ pub struct TvApp {
     teletext_visible: bool,
     teletext_enabled: bool,
     network_buffer_ms: String,
-    deinterlace_mode: String,
-    deinterlace_method: String,
-    deinterlace_field_order: String,
-    video_edge_crop_px: u8,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
     muted: bool,
     programmes: Vec<Programme>,
-    scheduled_recordings: Vec<ScheduledRecording>,
     recording_rules: Vec<RecordingRule>,
-    series_rule_draft: Option<SeriesRuleDraft>,
-    last_series_schedule_scan: Option<Instant>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
     guide_search_visible: bool,
     guide_time_offset_hours: i64,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
-    epg_scan_during_live: bool,
-    epg_scan_during_live_shared: Arc<AtomicBool>,
     playback_active: bool,
     playback_paused: bool,
     prefer_hd: bool,
@@ -245,7 +200,6 @@ pub struct TvApp {
     fullscreen_infobar_until: Option<Instant>,
     programme_info_visible: bool,
     programme_info_until: Option<Instant>,
-    programme_info_sidecar: Arc<AtomicBool>,
     last_current_programme_id: Option<String>,
     volume_indicator_until: Option<Instant>,
     satip_task: Option<tokio::task::JoinHandle<()>>,
@@ -254,17 +208,6 @@ pub struct TvApp {
     recording_stop: Option<oneshot::Sender<()>>,
     recording_active: bool,
     recording_status: Arc<Mutex<String>>,
-    recording_current_path: Arc<Mutex<Option<PathBuf>>>,
-    recording_growing: Arc<AtomicBool>,
-    recording_playback_active: bool,
-    recording_playback_filename: Option<String>,
-    recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
-    recording_reader_stop: Option<Arc<AtomicBool>>,
-    recording_reader_paused: Arc<AtomicBool>,
-    recording_reader_task: Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
-    recording_playback_input: Option<TsInput>,
-    recording_playback_bitrate: u64,
-    recording_playback_growing: Arc<AtomicBool>,
     recording_editing: Option<String>,
     recording_edit_title: String,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
@@ -279,7 +222,6 @@ pub struct TvApp {
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
-    last_playback_stats_log_at: Option<Instant>,
     last_recovery_attempt: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
@@ -366,23 +308,15 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
-        let timeshift_directory = load_timeshift_directory();
-        let timeshift_capacity_gib = load_timeshift_capacity_gib();
         let timeshift_enabled = load_timeshift_enabled();
-        let timeshift_in_memory = load_timeshift_in_memory();
-        let timeshift_store = if timeshift_enabled {
-            open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib, timeshift_in_memory).ok()
-        } else { None };
+        let timeshift_ram = load_timeshift_ram();
+        let timeshift_directory = if timeshift_ram { "/dev/shm/cosmic-fritz-tv-timeshift".to_owned() } else { load_timeshift_directory() };
+        let timeshift_capacity_gib = load_timeshift_capacity_gib();
+        let timeshift_store = if timeshift_enabled { open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok() } else { None };
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
         let page_tab_model = build_page_tab_model(log_tab_visible);
-        let scheduled_recordings = app_data_dir().ok().and_then(|dir| {
-            std::fs::create_dir_all(&dir).ok()?;
-            let store = Store::open(dir.join("tv.sqlite3")).ok()?;
-            let _ = store.recover_interrupted_recordings();
-            store.load_scheduled_recordings().ok()
-        }).unwrap_or_default();
         let mut app = Self {
             core,
             page: Page::Tv,
@@ -395,22 +329,20 @@ impl cosmic::Application for TvApp {
             drag_source: None,
             drag_target: None,
             favorite_right_press: None,
-            favorite_feedback: None,
             pip_channel: None,
             pip_frame: None,
+            pip_last_frame_update: None,
             pip_player: None,
             pip_task: None,
             pip_stop: None,
             pip_error: None,
-
             player,
             timeshift_store,
             timeshift_cursor: Arc::new(Mutex::new(None)),
-            timeshift_playback_active: Arc::new(AtomicBool::new(false)),
             timeshift_directory,
             timeshift_capacity_gib,
             timeshift_enabled,
-            timeshift_in_memory,
+            timeshift_ram,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -419,27 +351,18 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             network_buffer_ms: load_network_buffer_ms(),
-            deinterlace_mode: load_deinterlace_mode(),
-            deinterlace_method: load_deinterlace_method(),
-            deinterlace_field_order: load_deinterlace_field_order(),
-            video_edge_crop_px: load_video_edge_crop_px(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
             muted: false,
             programmes: Vec::new(),
-            scheduled_recordings,
             recording_rules: load_recording_rules(),
-            series_rule_draft: None,
-            last_series_schedule_scan: None,
             programme_index: HashMap::new(),
             guide_search: String::new(),
             guide_search_visible: false,
             guide_time_offset_hours: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
-            epg_scan_during_live: load_bool_preference("epg-scan-during-live", true),
-            epg_scan_during_live_shared: Arc::new(AtomicBool::new(load_bool_preference("epg-scan-during-live", true))),
             playback_active: false,
             playback_paused: false,
             prefer_hd: true,
@@ -448,7 +371,6 @@ impl cosmic::Application for TvApp {
             fullscreen_infobar_until: None,
             programme_info_visible: true,
             programme_info_until: None,
-            programme_info_sidecar: Arc::new(AtomicBool::new(false)),
             last_current_programme_id: None,
             volume_indicator_until: None,
             satip_task: None,
@@ -457,17 +379,6 @@ impl cosmic::Application for TvApp {
             recording_stop: None,
             recording_active: false,
             recording_status: Arc::new(Mutex::new("No active recording".into())),
-            recording_current_path: Arc::new(Mutex::new(None)),
-            recording_growing: Arc::new(AtomicBool::new(false)),
-            recording_playback_active: false,
-            recording_playback_filename: None,
-            recording_playback_cursor: Arc::new(Mutex::new(None)),
-            recording_reader_stop: None,
-            recording_reader_paused: Arc::new(AtomicBool::new(false)),
-            recording_reader_task: None,
-            recording_playback_input: None,
-            recording_playback_bitrate: 8_000_000,
-            recording_playback_growing: Arc::new(AtomicBool::new(false)),
             recording_editing: None,
             recording_edit_title: String::new(),
             epg_scan_task: None,
@@ -482,7 +393,6 @@ impl cosmic::Application for TvApp {
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
-            last_playback_stats_log_at: None,
             last_recovery_attempt: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
@@ -537,17 +447,13 @@ impl cosmic::Application for TvApp {
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
             let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, true, self.video_edge_crop_px)
+                video_shader_view(frame, true)
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
-                    .style(|_| widget::container::Style::default()
-                        .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                        )))
                     .into()
             };
             let mut fullscreen = cosmic::iced::widget::Stack::new()
@@ -561,11 +467,10 @@ impl cosmic::Application for TvApp {
             {
                 let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-                let paused = self.playback_paused;
                 let mut indicator = widget::column::with_capacity(3).spacing(8)
                     .align_x(Alignment::Center)
-                    .push(widget::text::title1(if paused { "Ⅱ" } else { BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()] }))
-                    .push(widget::text::title3(if paused { "Paused" } else if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+                    .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
+                    .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
                 if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                     indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
                         .width(Length::Fixed(180.0)).height(Length::Fixed(102.0)));
@@ -577,11 +482,13 @@ impl cosmic::Application for TvApp {
                     .width(Length::Shrink)
                     .style(|_| {
                         widget::container::Style::default()
-                            .background(glass_background(0.66))
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.58)
+                            ))
                             .border(cosmic::iced::Border {
                                 color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
                                 width: 1.0,
-                                radius: 0.0.into(),
+                                radius: 16.0.into(),
                             })
                     });
                 let overlay: Element<'_, Message> = widget::container(logo_panel)
@@ -590,27 +497,7 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, true, self.video_edge_crop_px);
-            let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
-                .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
-            let pip_panel: Element<'_, Message> = widget::container(
-                widget::column::with_capacity(2)
-                    .push(widget::row::with_capacity(2)
-                        .push(widget::text::caption(pip_label).width(Length::Fill))
-                        .push(widget::button::text("×").on_press(Message::StopPip))
-                        .align_y(Alignment::Center))
-                    .push(widget::container(pip_content).width(Length::Fixed(320.0)).height(Length::Fixed(180.0)))
-                    .spacing(4)
-            ).padding(6).style(|_| widget::container::Style::default()
-                .background(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgba(0.10,0.12,0.15,0.48)))
-                .border(cosmic::iced::Border { color: cosmic::iced::Color::from_rgba(1.0,1.0,1.0,0.30), width: 1.0, radius: 0.0.into() })).into();
-            let pip_overlay: Element<'_, Message> = widget::container(pip_panel)
-                .width(Length::Fill).height(Length::Fill)
-                .align_x(Alignment::End).align_y(Alignment::Start).padding(12).into();
-            fullscreen = fullscreen.push(pip_overlay);
-        }
-        if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
+            if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
                 let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
@@ -631,11 +518,10 @@ impl cosmic::Application for TvApp {
             if self.fullscreen_infobar_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                 let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 let now = chrono::Utc::now().timestamp();
-                let playback_time = self.timeshift_playback_timestamp(now);
                 let current_show = selected_channel.and_then(|channel| {
                     self.programme_candidates(channel).into_iter()
                         .filter_map(|index| self.programmes.get(index))
-                        .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(playback_time))
+                        .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
                         .max_by_key(|programme| {
                             let description = programme.description.as_deref().unwrap_or_default().trim();
                             let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
@@ -653,8 +539,8 @@ impl cosmic::Application for TvApp {
                 let mut programme_bar = widget::column::with_capacity(2).spacing(4);
                 if let Some(programme) = current_show {
                     let duration = programme.duration_seconds().max(1);
-                    let elapsed = playback_time.saturating_sub(programme.start).clamp(0, duration);
-                    let remaining = programme.end.saturating_sub(playback_time).max(0);
+                    let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
+                    let remaining = programme.end.saturating_sub(now).max(0);
                     let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                     let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                     let elapsed_label = if progress >= 0.12 {
@@ -695,24 +581,7 @@ impl cosmic::Application for TvApp {
                         .height(Length::Fixed(22.0));
                     let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                         .push(widget::container(
-                            widget::row::with_capacity(2)
-                                .push(widget::container(cosmic::iced::widget::Space::new())
-                                    .width(Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
-                                    .height(Length::Fill)
-                                    .style(move |_| widget::container::Style::default()
-                                        .background(cosmic::iced::Background::Color(accent))))
-                                .push(widget::container(cosmic::iced::widget::Space::new())
-                                    .width(if progress < 1.0 {
-                                        Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
-                                    } else {
-                                        Length::Shrink
-                                    })
-                                    .height(Length::Fill)
-                                    .style(|_| widget::container::Style::default()
-                                        .background(cosmic::iced::Background::Color(
-                                            cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
-                                        ))))
-                                .height(Length::Fill)
+                            cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                         ).width(Length::Fill).height(Length::Fixed(22.0)))
                         .push(widget::container(time_labels)
                             .width(Length::Fill)
@@ -726,7 +595,7 @@ impl cosmic::Application for TvApp {
                             .border(cosmic::iced::Border {
                                 color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
                                 width: 1.0,
-                                radius: 0.0.into(),
+                                radius: 7.0.into(),
                             }));
                     programme_bar = programme_bar
                         .push(widget::text::body(&programme.title))
@@ -748,10 +617,9 @@ impl cosmic::Application for TvApp {
                 let mut left = widget::row::with_capacity(9);
                 if timeshift_active {
                     left = left
-                        .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
-                        .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                        .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart))
-                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive));
+                        .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
+                        .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
+                        .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
                 }
                 left = left
                     .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
@@ -769,7 +637,6 @@ impl cosmic::Application for TvApp {
                     let left = if let Some(status) = self.timeshift_status_text() {
                         left.push(widget::text::caption(status))
                     } else { left };
-                let left = left.align_y(Alignment::Center);
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
@@ -798,11 +665,13 @@ impl cosmic::Application for TvApp {
                 let overlay: Element<'_, Message> = widget::container(playbar)
                     .width(Length::Fill)
                     .style(|_| widget::container::Style::default()
-                        .background(glass_background(0.68))
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.58)
+                        ))
                         .border(cosmic::iced::Border {
                             color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
                             width: 1.0,
-                            radius: 0.0.into(),
+                            radius: 14.0.into(),
                         }))
                     .into();
                 let overlay: Element<'_, Message> = widget::container(overlay)
@@ -866,12 +735,11 @@ impl cosmic::Application for TvApp {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
-            let playback_time = self.timeshift_playback_timestamp(now);
             let selected_channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
             let current_show = selected_channel.and_then(|channel| {
                 self.programme_candidates(channel).into_iter()
                     .filter_map(|index| self.programmes.get(index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(playback_time))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
                     .max_by_key(|programme| {
                         let description = programme.description.as_deref().unwrap_or_default().trim();
                         let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
@@ -894,14 +762,14 @@ impl cosmic::Application for TvApp {
             let next_show = selected_channel.and_then(|channel| {
                 self.programme_candidates(channel).into_iter()
                     .filter_map(|index| self.programmes.get(index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= playback_time)
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                     .min_by_key(|programme| programme.start)
             });
             let mut programme_bar = widget::column::with_capacity(4).spacing(4);
             if let Some(programme) = current_show {
                 let duration = programme.duration_seconds().max(1);
-                let elapsed = playback_time.saturating_sub(programme.start).clamp(0, duration);
-                let remaining = programme.end.saturating_sub(playback_time).max(0);
+                let elapsed = now.saturating_sub(programme.start).clamp(0, duration);
+                let remaining = programme.end.saturating_sub(now).max(0);
                 let progress = (elapsed as f32 / duration as f32).clamp(0.0, 1.0);
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 let elapsed_label = if progress >= 0.12 {
@@ -942,24 +810,7 @@ impl cosmic::Application for TvApp {
                     .height(Length::Fixed(22.0));
                 let progress_with_times = widget::container(cosmic::iced::widget::Stack::new()
                     .push(widget::container(
-                        widget::row::with_capacity(2)
-                                .push(widget::container(cosmic::iced::widget::Space::new())
-                                    .width(Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
-                                    .height(Length::Fill)
-                                    .style(move |_| widget::container::Style::default()
-                                        .background(cosmic::iced::Background::Color(accent))))
-                                .push(widget::container(cosmic::iced::widget::Space::new())
-                                    .width(if progress < 1.0 {
-                                        Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
-                                    } else {
-                                        Length::Shrink
-                                    })
-                                    .height(Length::Fill)
-                                    .style(|_| widget::container::Style::default()
-                                        .background(cosmic::iced::Background::Color(
-                                            cosmic::iced::Color::from_rgba(0.08, 0.10, 0.12, 0.42)
-                                        ))))
-                                .height(Length::Fill)
+                        cosmic::iced::widget::progress_bar(0.0..=1.0, progress)
                     ).width(Length::Fill).height(Length::Fixed(22.0)))
                     .push(widget::container(time_labels)
                         .width(Length::Fill)
@@ -973,7 +824,7 @@ impl cosmic::Application for TvApp {
                         .border(cosmic::iced::Border {
                             color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.18),
                             width: 1.0,
-                            radius: 0.0.into(),
+                            radius: 7.0.into(),
                         }));
                 programme_bar = programme_bar
                     .push(widget::text::body(&programme.title))
@@ -1008,46 +859,46 @@ impl cosmic::Application for TvApp {
             }
             let timeshift_active = self.timeshift_cursor.lock()
                 .map(|cursor| cursor.is_some()).unwrap_or(false);
-            let mut left = widget::row::with_capacity(9);
+            let mut transport = widget::row::with_capacity(6);
             if timeshift_active {
-                left = left
-                    .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
-                    .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                    .push(widget::button::text("⏮").on_press(Message::TimeshiftGoStart))
-                        .push(widget::button::text("●").on_press(Message::TimeshiftGoLive));
+                transport = transport
+                    .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
+                    .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
+                    .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
             }
-            left = left
+            transport = transport
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
                     .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .spacing(8)
+                .align_y(Alignment::Center);
+            let mut secondary = widget::row::with_capacity(8)
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("+").on_press(Message::VolumeUp))
-                .spacing(8);
-                let left = if self.teletext_enabled && !self.teletext_visible {
-                    left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
-                } else { left };
-                let left = if let Some(status) = self.timeshift_status_text() {
-                    left.push(widget::text::caption(status))
-                } else { left };
-            let left = left.align_y(Alignment::Center);
-            let mut right = widget::row::with_capacity(3)
+                .push(widget::button::text("+").on_press(Message::VolumeUp));
+            if self.teletext_enabled && !self.teletext_visible {
+                secondary = secondary.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext));
+            }
+            if let Some(status) = self.timeshift_status_text() {
+                secondary = secondary.push(widget::text::caption(status));
+            }
+            secondary = secondary
                 .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
                     .on_press(Message::ToggleProgrammeInfo));
             if has_quality {
-                right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                secondary = secondary.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                     .on_press(Message::ToggleChannelQuality));
             }
-            right = right
-                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
-            let controls = widget::row::with_capacity(3)
-                .push(left)
-                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                .push(right)
+            secondary = secondary
+                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen))
                 .spacing(8)
                 .align_y(Alignment::Center);
+            let controls = widget::column::with_capacity(2)
+                .push(transport)
+                .push(secondary)
+                .spacing(8);
             let channel_logo: Element<'_, Message> = selected_channel
                 .and_then(|channel| channel.logo.as_ref())
                 .map(|path| {
@@ -1080,16 +931,11 @@ impl cosmic::Application for TvApp {
             Some(widget::container(playbar)
                 .width(Length::Fill)
                 .style(|_| widget::container::Style::default()
-                    .background(glass_background(0.68))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    }))
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.62)
+                    )))
                 .into())
         } else { None };
-        // Respect the visibility preference everywhere, including while the
-        // temporary programme-info overlay is active.
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
@@ -1098,22 +944,20 @@ impl cosmic::Application for TvApp {
                 else { "Live" };
             let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
-            let buffer_detail = self.timeshift_buffer_status_text()
-                .or_else(|| stats.as_ref().map(format_playback_buffer))
-                .unwrap_or_else(|| "Buffer: unavailable".to_owned());
+            let buffer_detail = stats.as_ref().map(format_playback_buffer)
+                .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
-                .unwrap_or_else(|| "Frames: waiting for decoded video".to_owned());
+                .unwrap_or_else(|| "Frames: n/a".to_owned());
             let status_text = self.status.clone();
             let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
             let buffer_state = buffer_state.to_owned();
             let buffer_detail = buffer_detail;
             let frame_detail = frame_detail;
             let frame = self.buffering_animation_frame;
-            let pip_active = self.pip_channel.is_some();
             Some(widget::container(widget::responsive(move |size| {
                 status_row(
                     &status_text, &buffer_state, frame, &bitrate,
-                    &buffer_detail, &frame_detail, size.width, pip_active,
+                    &buffer_detail, &frame_detail, size.width,
                 )
             }))
                 .height(Length::Shrink)
@@ -1121,112 +965,66 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill).into())
         } else { None };
 
-        let content: Element<'_, Message> = if self.page == Page::Guide {
-            // The guide is a full-height glass layer over the already-running
-            // TV frame. Reuse the current renderer output: opening EPG must not
-            // create, pause, retune or otherwise disturb the playback pipeline.
-            let video: Element<'_, Message> = if self.playback_active
-                && self.selected_channel_page == Some(Page::Tv)
-            {
-                if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true, self.video_edge_crop_px)
-                } else {
-                    widget::container(cosmic::iced::widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .style(|_| widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                            )))
-                        .into()
-                }
-            } else {
-                widget::container(cosmic::iced::widget::Space::new())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(|_| widget::container::Style::default()
-                        .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                        )))
-                    .into()
-            };
-            let guide_panel = widget::container(self.guide_page())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(0)
-                .style(|_| widget::container::Style::default()
-                    .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.12, 0.15, 0.19, 0.58)
-                    )));
-            let guide_layer = cosmic::iced::widget::Stack::new()
-                .push(video)
-                .push(guide_panel)
-                .width(Length::Fill)
-                .height(Length::Fill);
-            widget::column::with_capacity(2)
-                .push(toolbar)
-                .push(guide_layer)
-                .spacing(0)
-                .height(Length::Fill)
-                .into()
-        } else if self.page == Page::Tv && !self.recording_playback_active {
+        let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
-            // Content tabs use the same full-height glass overlay as the Guide.
-            // Keep the existing decoded frame behind the UI; never create,
-            // pause, retune or restart a playback session when changing tabs.
-            let main: Element<'_, Message> = match self.page {
-                Page::Tv => self.recordings_page(),
-                Page::Guide => self.guide_page(),
-                Page::Recordings => self.recordings_page(),
-                Page::Settings => self.settings_page(),
-                Page::Log => self.log_page(),
-            };
-            let content = widget::container(main)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(0)
-                .align_y(Alignment::Start)
-                .style(|_| widget::container::Style::default()
-                    .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.12, 0.15, 0.19, 0.58)
-                    )));
-            let has_live_video = self.playback_active
-                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active);
-            let live_video: Element<'_, Message> = if has_live_video {
-                if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true, self.video_edge_crop_px)
-                } else {
-                    widget::container(cosmic::iced::widget::Space::new())
+            // Keep the live preview and the selected workspace side by side
+            // whenever the available width permits. The Guide never overlays
+            // the picture: on narrow windows it moves below the video instead.
+            let workspace = widget::responsive(move |size| {
+                let main: Element<'_, Message> = match self.page {
+                    Page::Tv => unreachable!(),
+                    Page::Guide => self.guide_page(),
+                    Page::Recordings => self.recordings_page(),
+                    Page::Settings => self.settings_page(),
+                    Page::Log => self.log_page(),
+                };
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                        video_shader_view(frame, false)
+                    } else {
+                        widget::container(cosmic::iced::widget::Space::new())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .into()
+                    };
+                    let preview = widget::container(live_video)
                         .width(Length::Fill)
-                        .height(Length::Fill)
-                        .style(|_| widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                            )))
-                        .into()
+                        .height(Length::Fixed(280.0));
+                    if size.width >= 1050.0 {
+                        widget::row::with_capacity(2)
+                            .push(widget::container(preview)
+                                .width(Length::FillPortion(5))
+                                .height(Length::Fill))
+                            .push(widget::container(main)
+                                .width(Length::FillPortion(7))
+                                .height(Length::Fill)
+                                .align_y(Alignment::Start))
+                            .spacing(12)
+                            .height(Length::Fill)
+                            .into()
+                    } else {
+                        widget::column::with_capacity(2)
+                            .push(preview)
+                            .push(widget::container(main)
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .align_y(Alignment::Start))
+                            .spacing(8)
+                            .height(Length::Fill)
+                            .into()
+                    }
+                } else {
+                    main
                 }
-            } else {
-                widget::container(cosmic::iced::widget::Space::new())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(|_| widget::container::Style::default()
-                        .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                        )))
-                    .into()
-            };
-            let workspace = cosmic::iced::widget::Stack::new()
-                .push(live_video)
-                .push(content)
-                .width(Length::Fill)
-                .height(Length::Fill);
-            // Navigation remains above the adaptive workspace in every section.
+            });
             let right = widget::column::with_capacity(2)
                 .push(toolbar)
-                .push(workspace)
+                .push(widget::container(workspace)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Start))
                 .spacing(0)
-                .align_x(Alignment::Start)
                 .height(Length::Fill);
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
@@ -1246,7 +1044,7 @@ impl cosmic::Application for TvApp {
             .align_y(Alignment::Start)
             .into();
         widget::container(content)
-            .padding(0)
+            .padding(10)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Start)
@@ -1256,7 +1054,6 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
-            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::RecordingSchedulerTick),
             cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
@@ -1286,7 +1083,7 @@ impl cosmic::Application for TvApp {
                 .map(|_| Message::ChannelLogoProgressTick));
         }
         // Time long right-clicks even when no stream is playing.
-        if self.favorite_right_press.is_some() || self.favorite_feedback.is_some() {
+        if self.favorite_right_press.is_some() {
             subscriptions.push(cosmic::iced::time::every(Duration::from_millis(50))
                 .map(|_| Message::FrameTick));
         }
@@ -1294,13 +1091,8 @@ impl cosmic::Application for TvApp {
             // Recording completion must be observed even after live playback is stopped.
             // Video remains on its decoded frame cadence only while it is actually playing.
             let active_player = self.player.as_ref();
-            // The live picture remains visible above every non-TV workspace
-            // while a TV channel is playing. Keep its frame handoff on the
-            // decoded cadence there too; a one-second timer made those
-            // workspaces display only occasional still frames.
-            let video_visible = self.playback_active
-                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active);
-            let frame_interval = if !video_visible {
+            let video_visible = self.page == Page::Tv;
+            let frame_interval = if !self.playback_active || !video_visible {
                 Duration::from_secs(1)
             } else { active_player
                 .and_then(Player::latest_frame)
@@ -1345,7 +1137,6 @@ impl cosmic::Application for TvApp {
             }
             Message::EnterFullscreen => {
                 if !self.fullscreen_video {
-                    self.programme_info_sidecar.store(false, Ordering::Release);
                     self.fullscreen_video = true;
                     self.fullscreen_infobar_visible = true;
                     self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
@@ -1383,88 +1174,8 @@ impl cosmic::Application for TvApp {
                     Message::EnterFullscreen
                 });
             }
-            Message::StartPip(index) => {
-                if !self.playback_active || self.selected_channel_page != Some(Page::Tv) {
-                    self.status = "Start the main TV channel before opening PiP.".into();
-                    return Task::none();
-                }
-                if self.selected_channel == Some(index) {
-                    self.status = "PiP needs a different channel from the main picture.".into();
-                    return Task::none();
-                }
-                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
-                self.pip_task.take();
-                self.pip_player.take();
-                self.pip_frame = None;
-                self.pip_channel = None;
-                self.pip_error = None;
-                let Some(mut channel) = self.tv_channels.get(index).cloned() else { return Task::none(); };
-                if self.prefer_hd { if let Some(url) = &channel.hd_url { channel.url = url.clone(); } }
-                else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
-                let parsed = Url::parse(&channel.url).ok();
-                let params = parsed.as_ref().map(DvbCParams::from_satip_url).transpose();
-                match (params, Player::new()) {
-                    (Ok(Some(Some(params))), Ok(mut pip_player)) => {
-                        let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
-                            .filter(|ms| (200..=5_000).contains(ms)).unwrap_or(900);
-                        pip_player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
-                        pip_player.set_deinterlace_field_order(&self.deinterlace_field_order);
-                        match pip_player.start_mpeg_ts(buffer_ms) {
-                            Ok(input) => {
-                                pip_player.set_volume(0.0);
-                                pip_player.set_muted(true);
-                                let host = parsed.as_ref().and_then(Url::host_str).unwrap_or_default().to_owned();
-                                let port = parsed.as_ref().and_then(Url::port).unwrap_or(554);
-                                let (stop_sender, stop_receiver) = oneshot::channel();
-                                let pip_progress = Arc::new(Mutex::new(None));
-                                let pip_bitrate = Arc::new(Mutex::new(None));
-                                let pip_activity = Arc::new(Mutex::new(None));
-                                let pip_quality = Arc::new(Mutex::new(None));
-                                let pip_ready = Arc::new(AtomicBool::new(false));
-                                let pip_generation = Arc::new(AtomicU64::new(1));
-                                let pip_error = Arc::new(Mutex::new(None));
-                                self.pip_error = Some(pip_error.clone());
-                                let names: HashMap<String, String> = self.tv_channels.iter()
-                                    .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone())).collect();
-                                let eit_queue = self.eit_queue.clone();
-                                let satip_log = self.satip_log.clone();
-                                let tuner_pools = self.tuner_pools.clone();
-                                let cursor = Arc::new(Mutex::new(None));
-                                self.pip_task = Some(tokio::spawn(async move {
-                                    let result = run_satip_stream(host, port, params, input, stop_receiver,
-                                        names, eit_queue, pip_progress, pip_bitrate, satip_log, tuner_pools,
-                                        pip_quality, pip_activity, pip_ready, pip_generation, 1, true,
-                                        None, None, cursor, Arc::new(AtomicBool::new(false))).await;
-                                    if let Err(error) = result {
-                                        if let Ok(mut slot) = pip_error.lock() { *slot = Some(error); }
-                                    }
-                                }));
-                                self.pip_stop = Some(stop_sender);
-                                self.pip_player = Some(pip_player);
-                                self.pip_channel = Some(index);
-                                self.status = format!("Opening PiP: {}…", channel.name);
-                            }
-                            Err(error) => self.status = format!("Could not start PiP playback: {error}"),
-                        }
-                    }
-                    (Ok(Some(None)), Ok(_)) => self.status = "PiP supports SAT>IP channels only.".into(),
-                    (Err(error), _) => self.status = format!("Invalid PiP channel: {error}"),
-                    (_, Err(error)) => self.status = format!("Could not create PiP player: {error}"),
-                    _ => self.status = "PiP channel is not a SAT>IP stream.".into(),
-                }
-            }
-            Message::StopPip => {
-                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
-                self.pip_task.take();
-                self.pip_player.take();
-                self.pip_channel = None;
-                self.pip_frame = None;
-                self.pip_error = None;
-                self.status = "PiP closed; main channel continues.".into();
-            }
             Message::TimeshiftSeekBackward => self.seek_timeshift(-30),
             Message::TimeshiftSeekForward => self.seek_timeshift(30),
-            Message::TimeshiftGoStart => self.seek_timeshift_start(),
             Message::TimeshiftGoLive => self.seek_timeshift_live(),
             Message::TogglePlaybackPause => {
                 if self.playback_active {
@@ -1474,18 +1185,10 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback pause failed: {error}");
                         self.playback_paused = !self.playback_paused;
                     } else {
-                        if self.recording_playback_active {
-                            self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
-                        }
                         self.status = if self.playback_paused {
-                            if self.recording_playback_active {
-                                "Recording playback paused; capture continues independently.".into()
-                            } else {
-                                "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
-                            }
+                            "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
                         } else {
-                            if self.recording_playback_active { "Recording playback resumed.".into() }
-                            else { "Timeshift playback resumed.".into() }
+                            "Timeshift playback resumed.".into()
                         };
                     }
                 }
@@ -1635,49 +1338,13 @@ impl cosmic::Application for TvApp {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.network_buffer_ms = value.clone();
                     if let Ok(milliseconds) = value.parse::<u32>() {
-                        if (200..=5_000).contains(&milliseconds) {
+                        if (200..=15_000).contains(&milliseconds) {
                             if let Err(error) = save_network_buffer_ms(milliseconds) {
                                 self.status = format!("Could not save network buffer: {error}");
                             } else {
                                 self.status = format!("RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
-                    }
-                }
-            }
-            Message::DeinterlaceModeChanged(value) => {
-                if ["auto", "interlaced", "disabled", "auto-strict"].contains(&value.as_str()) {
-                    self.deinterlace_mode = value.clone();
-                    match save_deinterlace_mode(&value) {
-                        Ok(()) => self.status = "Deinterlacing mode saved; it will apply on the next channel tune.".into(),
-                        Err(error) => self.status = format!("Could not save deinterlacing mode: {error}"),
-                    }
-                }
-            }
-            Message::DeinterlaceMethodChanged(value) => {
-                if ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&value.as_str()) {
-                    self.deinterlace_method = value.clone();
-                    match save_deinterlace_method(&value) {
-                        Ok(()) => self.status = "Deinterlacing method saved; it will apply on the next channel tune.".into(),
-                        Err(error) => self.status = format!("Could not save deinterlacing method: {error}"),
-                    }
-                }
-            }
-            Message::DeinterlaceFieldOrderChanged(value) => {
-                if ["auto", "tff", "bff"].contains(&value.as_str()) {
-                    self.deinterlace_field_order = value.clone();
-                    match save_deinterlace_field_order(&value) {
-                        Ok(()) => self.status = "Field order saved; it will apply on the next channel tune.".into(),
-                        Err(error) => self.status = format!("Could not save field order: {error}"),
-                    }
-                }
-            }
-            Message::VideoEdgeCropChanged(value) => {
-                if [0, 2, 4, 6, 8].contains(&value) {
-                    self.video_edge_crop_px = value;
-                    match save_video_edge_crop_px(value) {
-                        Ok(()) => self.status = format!("Video edge crop set to {value} pixels per edge."),
-                        Err(error) => self.status = format!("Could not save video edge crop: {error}"),
                     }
                 }
             }
@@ -1689,49 +1356,38 @@ impl cosmic::Application for TvApp {
                     self.timeshift_capacity_gib = value;
                 }
             }
-            Message::SetTimeshiftEnabled(enabled) => {
-                self.timeshift_enabled = enabled;
-            }
-            Message::SetTimeshiftInMemory(enabled) => {
-                self.timeshift_in_memory = enabled;
+            Message::SetTimeshiftEnabled(enabled) => self.timeshift_enabled = enabled,
+            Message::SetTimeshiftRam(ram) => {
+                self.timeshift_ram = ram;
+                self.timeshift_directory = if ram { "/dev/shm/cosmic-fritz-tv-timeshift".into() } else { load_timeshift_directory() };
             }
             Message::ApplyTimeshiftSettings => {
                 let capacity = self.timeshift_capacity_gib.parse::<u32>();
-                let maximum_gib = if self.timeshift_in_memory { 8 } else { 16 };
                 match capacity {
-                    Ok(gib) if (1..=maximum_gib).contains(&gib) => {
-                        let saved = (if self.timeshift_in_memory { Ok(()) } else { save_timeshift_directory(&self.timeshift_directory) })
-                            .and_then(|_| save_timeshift_capacity_gib(gib))
-                            .and_then(|_| save_timeshift_enabled(self.timeshift_enabled))
-                            .and_then(|_| save_timeshift_in_memory(self.timeshift_in_memory));
+                    Ok(gib) if (1..=16).contains(&gib) => {
+                        let saved = save_timeshift_enabled(self.timeshift_enabled)
+                            .and_then(|_| save_timeshift_ram(self.timeshift_ram))
+                            .and_then(|_| if self.timeshift_ram { Ok(()) } else { save_timeshift_directory(&self.timeshift_directory) })
+                            .and_then(|_| save_timeshift_capacity_gib(gib));
                         match saved {
                             Err(error) => self.status = format!("Could not save timeshift storage settings: {error}"),
                             Ok(()) if self.playback_active => {
                                 self.status = format!("Timeshift storage settings saved. They will be applied safely on the next channel tune.");
                             }
                             Ok(()) => {
-                                if self.timeshift_enabled {
-                                    match configure_timeshift_store(
-                                        &mut self.timeshift_store,
-                                        &self.timeshift_directory,
-                                        &self.timeshift_capacity_gib,
-                                        self.timeshift_in_memory,
-                                    ) {
-                                        Ok(()) => self.status = if self.timeshift_in_memory {
-                                            format!("RAM-backed timeshift enabled (up to {gib} GiB in /dev/shm). It starts on the next channel tune.")
-                                        } else {
-                                            format!("Disk timeshift enabled at {} with a {} GiB circular limit. It starts on the next channel tune.", self.timeshift_directory, gib)
-                                        },
+                                if !self.timeshift_enabled {
+                                    self.timeshift_store = None;
+                                    self.status = "Timeshift disabled; live playback will bypass the timeshift writer.".into();
+                                } else {
+                                    match configure_timeshift_store(&mut self.timeshift_store, &self.timeshift_directory, &self.timeshift_capacity_gib) {
+                                        Ok(()) => self.status = format!("Timeshift enabled using {} with a {} GiB circular limit.", if self.timeshift_ram { "RAM" } else { "disk" }, gib),
                                         Err(error) => self.status = format!("Could not apply timeshift storage settings: {error}"),
                                     }
-                                } else {
-                                    self.timeshift_store = None;
-                                    self.status = "Disk timeshift disabled. Live TV will no longer be continuously written to disk after the next channel tune.".into();
                                 }
                             }
                         }
                     }
-                    _ => self.status = format!("Timeshift capacity must be a whole number from 1 to {maximum_gib} GiB for the selected storage mode."),
+                    _ => self.status = "Timeshift capacity must be a whole number from 1 to 16 GiB.".into(),
                 }
             }
             Message::SetStatusBarVisible(visible) => {
@@ -1850,7 +1506,6 @@ impl cosmic::Application for TvApp {
                 match clear_saved_channel_imports() {
                     Ok(()) => {
                         self.satip_tuner_ready.store(false, Ordering::Release);
-                        self.timeshift_playback_active.store(false, Ordering::Release);
                         self.satip_generation.fetch_add(1, Ordering::AcqRel);
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                         if let Some(task) = self.epg_scan_task.take() { task.abort(); }
@@ -1940,6 +1595,10 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleGuideSearch => {
                 self.guide_search_visible = !self.guide_search_visible;
+                if !self.guide_search_visible {
+                    self.guide_search.clear();
+                    self.guide_time_offset_hours = 0;
+                }
             }
             Message::GuideTimeChanged(offset) => {
                 self.guide_time_offset_hours = offset;
@@ -1960,86 +1619,29 @@ impl cosmic::Application for TvApp {
             },
             Message::AddSeriesRecording(index) => {
                 if let Some(programme) = self.programmes.get(index).cloned() {
-                    self.series_rule_draft = Some(SeriesRuleDraft {
-                        channel_id: programme.channel_id,
-                        identity_title: programme.title.clone(),
-                        search_title: programme.title,
-                        // Keep the existing all-days default; the weekday is editable.
-                        weekday: "Every day".into(),
+                    let result = app_data_dir().and_then(|dir| {
+                        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                        let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                        store.add_recording_rule(&programme.channel_id, &programme.title).map_err(|error| error.to_string())?;
+                        store.load_recording_rules().map_err(|error| error.to_string())
                     });
-                    return self.update(Message::SelectPage(Page::Recordings));
-                }
-            }
-            Message::EditSeriesRecording(channel_id, identity_title) => {
-                if let Some(rule) = self.recording_rules.iter().find(|rule|
-                    rule.channel_id == channel_id && rule.title == identity_title
-                ) {
-                    self.series_rule_draft = Some(SeriesRuleDraft {
-                        channel_id: rule.channel_id.clone(),
-                        identity_title: rule.title.clone(),
-                        search_title: rule.search_title.clone(),
-                        weekday: rule.weekday.map(weekday_name).unwrap_or("Every day").to_owned(),
-                    });
-                }
-            }
-            Message::SeriesRuleSearchTitleChanged(value) => {
-                if let Some(draft) = self.series_rule_draft.as_mut() {
-                    draft.search_title = value;
-                }
-            }
-            Message::SeriesRuleWeekdayChanged(value) => {
-                if let Some(draft) = self.series_rule_draft.as_mut() {
-                    draft.weekday = value;
-                }
-            }
-            Message::SaveSeriesRule => {
-                let Some(draft) = self.series_rule_draft.clone() else { return Task::none(); };
-                if draft.search_title.trim().is_empty() {
-                    self.status = "Enter a search title before saving the series rule.".into();
-                    return Task::none();
-                }
-                let weekday = weekday_from_label(&draft.weekday);
-                let exists = self.recording_rules.iter().any(|rule|
-                    rule.channel_id == draft.channel_id && rule.title == draft.identity_title
-                );
-                let result = app_data_dir().and_then(|dir| {
-                    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-                    if exists {
-                        store.clear_pending_series_occurrences(&draft.channel_id, &draft.identity_title)
-                            .map_err(|error| error.to_string())?;
-                        store.update_recording_rule(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
-                    } else {
-                        store.add_recording_rule_with_options(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
-                    }.map_err(|error| error.to_string())?;
-                    store.load_recording_rules().map_err(|error| error.to_string())
-                });
-                match result {
-                    Ok(rules) => {
-                        self.recording_rules = rules;
-                        self.series_rule_draft = None;
-                        self.last_series_schedule_scan = None;
-                        self.status = format!("Series rule saved: “{}” · {}.", draft.search_title.trim(), draft.weekday);
+                    match result {
+                        Ok(rules) => {
+                            self.recording_rules = rules;
+                            self.status = format!("Series rule saved for “{}” on {}. Future EPG matches are listed in Recordings.", programme.title, programme.channel_id);
+                        }
+                        Err(error) => self.status = format!("Could not save series rule: {error}"),
                     }
-                    Err(error) => self.status = format!("Could not save series rule: {error}"),
                 }
-            }
-            Message::CancelSeriesRule => {
-                self.series_rule_draft = None;
             }
             Message::RemoveSeriesRecording(channel_id, title) => {
                 let result = app_data_dir().and_then(|dir| {
                     let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-                    store.clear_pending_series_occurrences(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.remove_recording_rule(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.load_recording_rules().map_err(|error| error.to_string())
                 });
                 match result {
-                    Ok(rules) => {
-                        self.recording_rules = rules;
-                        self.last_series_schedule_scan = None;
-                        self.status = format!("Removed series rule for “{title}”.");
-                    }
+                    Ok(rules) => { self.recording_rules = rules; self.status = format!("Removed series rule for “{title}”."); }
                     Err(error) => self.status = format!("Could not remove series rule: {error}"),
                 }
             }
@@ -2053,147 +1655,6 @@ impl cosmic::Application for TvApp {
                     }) {
                         Ok(()) => self.status = format!("Reminder set for {} (5 minutes before start).", programme.title),
                         Err(error) => self.status = format!("Could not save reminder: {error}"),
-                    }
-                }
-            }
-            Message::ScheduleRecording(index, pre_roll_seconds) => {
-                if pre_roll_seconds != 900 {
-                    self.status = "Scheduled recordings use a 15-minute pre-roll and 30-minute post-roll.".into();
-                } else if let Some(programme) = self.programmes.get(index).cloned() {
-                    let now = chrono::Utc::now().timestamp();
-                    if programme.end <= now {
-                        self.status = "This programme has already ended.".into();
-                    } else if let Some(channel) = self.tv_channels.iter().find(|channel| programme_matches_channel(&programme, channel)) {
-                        let raw_url = if self.prefer_hd {
-                            channel.hd_url.as_deref().unwrap_or(&channel.url)
-                        } else { channel.sd_url.as_deref().unwrap_or(&channel.url) }.to_owned();
-                        let is_supported_satip = Url::parse(&raw_url).ok()
-                            .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten())
-                            .is_some();
-                        if !is_supported_satip {
-                            self.status = "Scheduled recording currently requires a SAT>IP DVB-C channel.".into();
-                            return Task::none();
-                        }
-                        let job = ScheduledRecording {
-                            programme_id: programme.id.clone(), channel_id: programme.channel_id.clone(),
-                            title: programme.title.clone(), raw_url, starts_at: programme.start, ends_at: programme.end,
-                            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
-                            recording_path: None, error: None,
-                        };
-                        let result = app_data_dir().and_then(|dir| {
-                            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                            let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-                            store.schedule_recording(&job).map_err(|error| error.to_string())?;
-                            store.load_scheduled_recordings().map_err(|error| error.to_string())
-                        });
-                        match result {
-                            Ok(jobs) => {
-                                self.scheduled_recordings = jobs;
-                                self.status = format!("Recording scheduled: {} · starts 5 minutes before and ends 10 minutes after the programme. Keep the app running.", programme.title);
-                                let _ = notify_rust::Notification::new().summary("Recording scheduled")
-                                    .body(&format!("{} · 15 minutes early, 30 minutes late", programme.title))
-                                    .appname("COSMIC FRITZ! TV").show();
-                            }
-                            Err(error) => self.status = format!("Could not schedule recording: {error}"),
-                        }
-                    } else {
-                        self.status = format!("No imported TV channel matches EPG channel ‘{}’.", programme.channel_id);
-                    }
-                }
-            }
-            Message::CancelScheduledRecording(programme_id) => {
-                let result = app_data_dir().and_then(|dir| {
-                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-                    let removed = store.cancel_scheduled_recording(&programme_id).map_err(|error| error.to_string())?;
-                    let jobs = store.load_scheduled_recordings().map_err(|error| error.to_string())?;
-                    Ok((removed, jobs))
-                });
-                match result {
-                    Ok((true, jobs)) => { self.scheduled_recordings = jobs; self.status = "Scheduled recording cancelled.".into(); }
-                    Ok((false, jobs)) => { self.scheduled_recordings = jobs; self.status = "This recording has already started and cannot be cancelled from the schedule list.".into(); }
-                    Err(error) => self.status = format!("Could not cancel scheduled recording: {error}"),
-                }
-            }
-            Message::RecordingSchedulerTick => {
-                let now = chrono::Utc::now().timestamp();
-                if let Ok(dir) = app_data_dir() {
-                    let database = dir.join("tv.sqlite3");
-                    if let Ok(store) = Store::open(&database) {
-                        // Materialize series rules at a low cadence. The scheduler
-                        // itself still checks due jobs every second, while EPG
-                        // refreshes can add new future occurrences without
-                        // repeatedly rewriting the same rows.
-                        let scan_series = self.last_series_schedule_scan
-                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60));
-                        if scan_series {
-                            self.last_series_schedule_scan = Some(Instant::now());
-                            let rules = store.load_recording_rules().unwrap_or_default();
-                            let mut added = 0usize;
-                            let mut unsupported = 0usize;
-                            for programme in self.programmes.iter().filter(|programme| programme.end > now) {
-                                let Some(matching_rule) = rules.iter().find(|rule|
-                                    recording_title_matches(&rule.search_title, &programme.title)
-                                        && rule.weekday.is_none_or(|day| local_weekday(programme.start) == day)
-                                        && normalize_epg_channel_name(&rule.channel_id)
-                                            == normalize_epg_channel_name(&programme.channel_id)
-                                ) else { continue; };
-                                let Some(channel) = self.tv_channels.iter().find(|channel|
-                                    programme_matches_channel(programme, channel)
-                                ) else { continue; };
-                                let raw_url = if self.prefer_hd {
-                                    channel.hd_url.as_deref().unwrap_or(&channel.url)
-                                } else {
-                                    channel.sd_url.as_deref().unwrap_or(&channel.url)
-                                }.to_owned();
-                                let supported = Url::parse(&raw_url).ok()
-                                    .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten())
-                                    .is_some();
-                                if !supported {
-                                    unsupported += 1;
-                                    continue;
-                                }
-                                let job = ScheduledRecording {
-                                    programme_id: programme.id.clone(),
-                                    channel_id: programme.channel_id.clone(),
-                                    title: programme.title.clone(),
-                                    raw_url,
-                                    starts_at: programme.start,
-                                    ends_at: programme.end,
-                                    pre_roll_seconds: 900,
-                                    post_roll_seconds: 1800,
-                                    status: "pending".into(),
-                                    recording_path: None,
-                                    error: None,
-                                };
-                                match store.schedule_series_recording_if_absent(
-                                    &job, &matching_rule.channel_id, &matching_rule.title,
-                                ) {
-                                    Ok(true) => added += 1,
-                                    Ok(false) => {},
-                                    Err(error) => {
-                                        self.status = format!("Could not schedule series occurrence: {error}");
-                                        break;
-                                    }
-                                }
-                            }
-                            if added > 0 {
-                                self.status = format!("Series rules scheduled {added} new recording(s) with 15-minute pre-roll and 30-minute post-roll.");
-                                let _ = notify_rust::Notification::new()
-                                    .summary("Series recordings scheduled")
-                                    .body(&format!("{added} future programme occurrence(s) added to the recording schedule."))
-                                    .appname("COSMIC FRITZ! TV").show();
-                            } else if unsupported > 0 {
-                                self.status = format!("{unsupported} series occurrence(s) could not be scheduled because they are not SAT>IP DVB-C channels.");
-                            }
-                        }
-                        if let Err(error) = crate::recording_scheduler::start_due(
-                            database.clone(), self.tuner_pools.clone(), now,
-                        ) {
-                            self.status = format!("Recording scheduler error: {error}");
-                        }
-                        self.scheduled_recordings = store.load_scheduled_recordings().unwrap_or_default();
-                    } else if let Err(error) = Store::open(database) {
-                        self.status = format!("Could not open recording schedule: {error}");
                     }
                 }
             }
@@ -2346,8 +1807,114 @@ impl cosmic::Application for TvApp {
                 Err(error) if error == "Import cancelled" => {}
                 Err(error) => self.status = format!("Playlist import failed: {error}"),
             },
+            Message::StartPip(index) => {
+                if !self.playback_active || self.selected_channel_page != Some(Page::Tv) {
+                    self.status = "Start the main TV channel before opening PiP.".into();
+                    return Task::none();
+                }
+                if self.selected_channel == Some(index) {
+                    self.status = "Choose a different channel to switch to.".into();
+                    return Task::none();
+                }
+                let Some(current_index) = self.selected_channel else {
+                    self.status = "No current channel is available to keep in PiP.".into();
+                    return Task::none();
+                };
+                let Some(mut channel) = self.tv_channels.get(current_index).cloned() else { return Task::none(); };
+                if self.prefer_hd {
+                    if let Some(url) = &channel.hd_url { channel.url = url.clone(); }
+                } else if let Some(url) = &channel.sd_url { channel.url = url.clone(); }
+                let parsed = match Url::parse(&channel.url) {
+                    Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => url,
+                    _ => {
+                        self.status = "PiP supports SAT>IP channels only.".into();
+                        return Task::none();
+                    }
+                };
+                let params = match DvbCParams::from_satip_url(&parsed) {
+                    Ok(Some(params)) => params,
+                    Ok(None) => {
+                        self.status = "The current channel is not a SAT>IP DVB-C stream.".into();
+                        return Task::none();
+                    }
+                    Err(error) => {
+                        self.status = format!("Could not parse PiP channel: {error}");
+                        return Task::none();
+                    }
+                };
+                let mut pip_player = match Player::new() {
+                    Ok(player) => player,
+                    Err(error) => {
+                        self.status = format!("Could not create PiP decoder: {error}");
+                        return Task::none();
+                    }
+                };
+                let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
+                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
+                let input = match pip_player.start_mpeg_ts(network_buffer_ms) {
+                    Ok(input) => input,
+                    Err(error) => {
+                        self.status = format!("Could not start PiP decoder: {error}");
+                        return Task::none();
+                    }
+                };
+                pip_player.set_volume(0.0);
+                pip_player.set_muted(true);
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+
+                let host = parsed.host_str().unwrap_or_default().to_owned();
+                let port = parsed.port().unwrap_or(554);
+                let progress = Arc::new(Mutex::new(None));
+                let bitrate = Arc::new(Mutex::new(None));
+                let signal_quality = Arc::new(Mutex::new(None));
+                let rtp_activity = Arc::new(Mutex::new(None));
+                let watch_ready = Arc::new(AtomicBool::new(false));
+                let generation_counter = Arc::new(AtomicU64::new(1));
+                let error_slot = Arc::new(Mutex::new(None));
+                let channel_names: HashMap<String, String> = self.tv_channels.iter()
+                    .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
+                    .collect();
+                let eit_queue = self.eit_queue.clone();
+                let satip_log = self.satip_log.clone();
+                let tuner_pools = self.tuner_pools.clone();
+                let cursor = Arc::new(Mutex::new(None));
+                let (stop_sender, stop_receiver) = oneshot::channel();
+                let task_error = error_slot.clone();
+                self.pip_task = Some(tokio::spawn(async move {
+                    let result = run_satip_stream(
+                        host, port, params, input, stop_receiver, channel_names, eit_queue,
+                        progress, bitrate, satip_log, tuner_pools, signal_quality,
+                        rtp_activity, watch_ready, generation_counter, 1, None, None,
+                        cursor, network_buffer_ms,
+                    ).await;
+                    if let Err(error) = result {
+                        if let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
+                    }
+                }));
+                self.pip_stop = Some(stop_sender);
+                self.pip_player = Some(pip_player);
+                self.pip_channel = Some(current_index);
+                self.pip_error = Some(error_slot);
+                self.status = format!("Keeping {} in PiP; switching to {}…",
+                    channel.name,
+                    self.tv_channels.get(index).map(|entry| entry.name.as_str()).unwrap_or("selected channel"));
+                return self.update(Message::SelectChannel(index));
+            }
+            Message::StopPip => {
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_channel = None;
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+                self.pip_error = None;
+                self.status = "PiP closed; main channel continues.".into();
+            }
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
-                if self.recording_playback_active { self.stop_recording_playback(); }
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
@@ -2376,7 +1943,6 @@ impl cosmic::Application for TvApp {
                     // lease is released in the background. If all tuner slots are
                     // occupied, TunerPool::tune naturally waits for a slot.
                     self.satip_tuner_ready.store(false, Ordering::Release);
-                    self.timeshift_playback_active.store(false, Ordering::Release);
                     let watch_generation = self.satip_generation.fetch_add(1, Ordering::AcqRel) + 1;
                     if self.satip_task.take().is_some() {
                         if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
@@ -2429,23 +1995,20 @@ impl cosmic::Application for TvApp {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
-                                    .ok().filter(|ms| (200..=5_000).contains(ms)).unwrap_or(900);
+                                    .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
                                 if self.timeshift_enabled {
-                                    if let Err(error) = configure_timeshift_store(
-                                        &mut self.timeshift_store,
-                                        &self.timeshift_directory,
-                                        &self.timeshift_capacity_gib,
-                                        self.timeshift_in_memory,
-                                    ) {
-                                        self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
-                                        self.timeshift_store = None;
-                                    }
-                                } else {
+                                if let Err(error) = configure_timeshift_store(
+                                    &mut self.timeshift_store,
+                                    &self.timeshift_directory,
+                                    &self.timeshift_capacity_gib,
+                                ) {
+                                    self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
                                     self.timeshift_store = None;
                                 }
+                                } else { self.timeshift_store = None; }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = match timeshift_store.as_ref() {
-                                    Some(store) => match TimeshiftWriter::spawn(store.clone(), 512) {
+                                    Some(store) => match TimeshiftWriter::spawn(store.clone(), 2048) {
                                         Ok(writer) => Some(writer),
                                         Err(error) => {
                                             self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
@@ -2454,12 +2017,9 @@ impl cosmic::Application for TvApp {
                                     },
                                     None => None,
                                 };
-                                let active_timeshift_store = if timeshift_writer.is_some() { timeshift_store } else { None };
-                                // Live playback always consumes RTP directly. The
-                                // timeshift writer subscribes independently; disk is
-                                // read only after the user explicitly seeks backwards.
-                                player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
-                                player.set_deinterlace_field_order(&self.deinterlace_field_order);
+                                // Keep live playback on the direct RTP -> jitterbuffer path.
+                                // Timeshift capture is a separate best-effort disk writer;
+                                // live video must never depend on disk read/write progress.
                                 let start_result = player.start_mpeg_ts(network_buffer_ms);
                                 match start_result {
                                     Ok(input) => {
@@ -2486,9 +2046,8 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
-                                        let timeshift_playback_active = self.timeshift_playback_active.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, false, timeshift_writer, active_timeshift_store, timeshift_cursor, timeshift_playback_active).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, None, timeshift_cursor, network_buffer_ms).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }
@@ -2537,18 +2096,13 @@ impl cosmic::Application for TvApp {
                         let (stop, receiver) = oneshot::channel();
                         let pools = self.tuner_pools.clone();
                         let status = self.recording_status.clone();
-                        let active_path = self.recording_current_path.clone();
-                        let growing = self.recording_growing.clone();
-                        growing.store(true, Ordering::Release);
                         if let Ok(mut value) = status.lock() {
                             *value = format!("Starting recording: {title}");
                         }
                         self.recording_stop = Some(stop);
                         self.recording_active = true;
                         self.recording_task = Some(tokio::spawn(async move {
-                            let result = crate::recording::record(raw_url, title, pools, receiver, status.clone(), active_path.clone()).await;
-                            growing.store(false, Ordering::Release);
-                            if let Ok(mut path) = active_path.lock() { *path = None; }
+                            let result = crate::recording::record(raw_url, title, pools, receiver, status.clone()).await;
                             if let Ok(mut value) = status.lock() {
                                 *value = match result {
                                     Ok(path) => format!("Recording saved: {}", path.display()),
@@ -2564,137 +2118,6 @@ impl cosmic::Application for TvApp {
                     self.status = "Select a SAT>IP TV channel before recording.".into();
                 }
             }
-            Message::PlayRecording(filename) => {
-                if self.playback_active && !self.recording_playback_active {
-                    let _ = self.update(Message::StopPlayback);
-                } else if self.recording_playback_active {
-                    self.stop_recording_playback();
-                }
-                let path = match crate::recording::recording_path(&filename) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        self.status = format!("Could not open recording: {error}");
-                        return Task::none();
-                    }
-                };
-                let bitrate = self.recording_bitrate_mbps.trim().parse::<f64>()
-                    .ok().filter(|rate| (0.5..=100.0).contains(rate))
-                    .map(|rate| (rate * 1_000_000.0) as u64).unwrap_or(8_000_000);
-                let cursor = match RecordingCursor::open(&path, bitrate) {
-                    Ok(cursor) => cursor,
-                    Err(error) => {
-                        self.status = format!("Could not read recording: {error}");
-                        return Task::none();
-                    }
-                };
-                if self.player.is_none() {
-                    self.player = Player::new().ok();
-                }
-                let Some(player) = self.player.as_mut() else {
-                    self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play recordings.".into();
-                    return Task::none();
-                };
-                let input = match player.start_timeshift_ts() {
-                    Ok(input) => input,
-                    Err(error) => {
-                        self.status = format!("Could not start recording playback: {error}");
-                        return Task::none();
-                    }
-                };
-                player.set_volume(self.volume);
-                player.set_muted(self.muted);
-                let cursor = Arc::new(Mutex::new(Some(cursor)));
-                let paused = Arc::new(AtomicBool::new(false));
-                let stop = Arc::new(AtomicBool::new(false));
-                let is_active_capture = self.recording_current_path.lock().ok()
-                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
-                        .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
-                    .unwrap_or(false);
-                let growing = if is_active_capture {
-                    self.recording_growing.clone()
-                } else {
-                    Arc::new(AtomicBool::new(false))
-                };
-                let reader = match fritz_tv_playback::recording::spawn_recording_reader(
-                    cursor.clone(), input.clone(), bitrate, growing.clone(), paused.clone(), stop.clone()
-                ) {
-                    Ok(reader) => reader,
-                    Err(error) => {
-                        let _ = player.stop();
-                        self.status = format!("Could not start recording reader: {error}");
-                        return Task::none();
-                    }
-                };
-                self.recording_playback_cursor = cursor;
-                self.recording_playback_input = Some(input);
-                self.recording_playback_bitrate = bitrate;
-                self.recording_playback_growing = growing;
-                self.recording_reader_paused = paused;
-                self.recording_reader_stop = Some(stop);
-                self.recording_reader_task = Some(reader);
-                self.recording_playback_filename = Some(filename.clone());
-                self.recording_playback_active = true;
-                self.playback_active = true;
-                self.playback_paused = false;
-                self.selected_channel = None;
-                self.selected_channel_page = None;
-                self.video_frame = None;
-                self.last_video_frame_at = None;
-                self.teletext_frame = None;
-                self.teletext_visible = false;
-                self.page = Page::Recordings;
-                self.status = format!("Playing recording: {}", filename);
-            }
-            Message::StopRecordingPlayback => {
-                self.stop_recording_playback();
-                self.status = "Recording playback stopped. Any recording capture continues.".into();
-            }
-            Message::SeekRecording(seconds) => self.seek_recording(seconds),
-            Message::RecordingGoLive => self.recording_go_live(),
-            Message::ShowRecordingInFiles(filename) => {
-                match crate::recording::recording_path(&filename) {
-                    Ok(path) => {
-                        if let Some(directory) = path.parent() {
-                            match std::process::Command::new("xdg-open").arg(directory).spawn() {
-                                Ok(_) => self.status = format!("Opened recordings folder for {filename}."),
-                                Err(error) => self.status = format!("Could not open recordings folder: {error}"),
-                            }
-                        } else {
-                            self.status = "Could not locate the recordings folder.".into();
-                        }
-                    }
-                    Err(error) => self.status = format!("Could not locate recording: {error}"),
-                }
-            }
-            Message::DeleteRecording(filename) => {
-                let active = self.recording_current_path.lock().ok()
-                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
-                        .and_then(|name| name.to_str()).map(|name| name == filename))
-                    .unwrap_or(false);
-                if active {
-                    self.status = "The active recording cannot be deleted.".into();
-                } else {
-                    let playing_file = self.recording_playback_filename.as_deref().is_some_and(|playing| {
-                        playing == filename
-                            || playing.strip_suffix(".part").is_some_and(|stem| {
-                                filename == format!("{stem}.ts") || filename == format!("{stem}.partial.ts")
-                            })
-                    });
-                    if playing_file {
-                        self.stop_recording_playback();
-                    }
-                    match crate::recording::delete_recording(&filename) {
-                    Ok(()) => {
-                        if self.recording_editing.as_deref() == Some(filename.as_str()) {
-                            self.recording_editing = None;
-                            self.recording_edit_title.clear();
-                        }
-                        self.status = format!("Deleted recording {filename}.");
-                    }
-                    Err(error) => self.status = format!("Could not delete recording: {error}"),
-                    }
-                }
-            }
             Message::EditRecording(filename) => {
                 self.recording_edit_title = filename.strip_suffix(".ts").unwrap_or(&filename).to_owned();
                 self.recording_editing = Some(filename);
@@ -2706,9 +2129,6 @@ impl cosmic::Application for TvApp {
             }
             Message::SaveRecordingTitle => {
                 if let Some(filename) = self.recording_editing.clone() {
-                    if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
-                        self.stop_recording_playback();
-                    }
                     match crate::recording::rename_recording(&filename, &self.recording_edit_title) {
                         Ok(new_filename) => {
                             self.recording_editing = None;
@@ -2729,8 +2149,13 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
-                self.stop_recording_playback();
-                self.timeshift_playback_active.store(false, Ordering::Release);
+                if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                self.pip_task.take();
+                self.pip_player.take();
+                self.pip_channel = None;
+                self.pip_frame = None;
+                self.pip_last_frame_update = None;
+                self.pip_error = None;
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
@@ -2769,19 +2194,6 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &self.player { player.set_volume(self.volume); }
                 self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
-            }
-            Message::SetEpgScanDuringLive(enabled) => {
-                self.epg_scan_during_live = enabled;
-                self.epg_scan_during_live_shared.store(enabled, Ordering::Release);
-                if let Err(error) = save_bool_preference("epg-scan-during-live", enabled) {
-                    self.status = format!("Could not save background EPG preference: {error}");
-                } else {
-                    self.status = if enabled {
-                        "Background EPG scanning during live playback enabled (requires at least three tuners).".into()
-                    } else {
-                        "Background EPG scanning during live playback disabled.".into()
-                    };
-                }
             }
             Message::SetTeletextEnabled(enabled) => {
                 self.teletext_enabled = enabled;
@@ -2853,6 +2265,25 @@ impl cosmic::Application for TvApp {
                 if let Some(player) = &self.player { player.set_teletext_page(page); }
                 self.status = format!("Teletext page {page:03}.");
             }
+            Message::TeletextHome => {
+                self.teletext_page = "100".into();
+                if let Some(player) = &self.player { player.set_teletext_page(100); }
+                self.status = "Teletext page 100.".into();
+            }
+            Message::TeletextPreviousSubpage => {
+                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(0);
+                let subpage = current.saturating_sub(1).max(0);
+                self.teletext_subpage = format!("{subpage:04}");
+                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
+                self.status = format!("Teletext subpage {subpage:04}.");
+            }
+            Message::TeletextNextSubpage => {
+                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
+                let subpage = current.saturating_add(1).clamp(0, 9999);
+                self.teletext_subpage = format!("{subpage:04}");
+                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
+                self.status = format!("Teletext subpage {subpage:04}.");
+            }
             Message::TeletextAllSubpages => {
                 self.teletext_subpage.clear();
                 if let Some(player) = &self.player { player.set_teletext_subpage(-1); }
@@ -2866,73 +2297,19 @@ impl cosmic::Application for TvApp {
                         self.toggle_favorite_url(&url);
                     }
                 }
-                if self.favorite_feedback.as_ref().is_some_and(|(_, _, shown)|
-                    shown.elapsed() >= Duration::from_millis(1800)) {
-                    self.favorite_feedback = None;
-                }
                 if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
                     self.recording_task.take();
                     self.recording_stop = None;
                     self.recording_active = false;
-                    self.recording_growing.store(false, Ordering::Release);
-                    if let Ok(mut path) = self.recording_current_path.lock() { *path = None; }
                     if let Ok(value) = self.recording_status.lock() {
                         self.status = value.clone();
                     }
                 }
-                if !self.recording_growing.load(Ordering::Acquire)
-                    && self.recording_playback_active
-                    && self.recording_playback_filename.as_deref().is_some_and(|name| name.ends_with(".part"))
-                {
-                    let stem = self.recording_playback_filename.as_deref()
-                        .and_then(|name| name.strip_suffix(".part")).map(str::to_owned);
-                    if let Some(stem) = stem {
-                        let completed_name = format!("{stem}.ts");
-                        let partial_name = format!("{stem}.partial.ts");
-                        if let Some((finished_name, _)) = crate::recording::list_recordings().into_iter()
-                            .find(|(name, _)| name == &completed_name || name == &partial_name)
-                        {
-                            self.recording_playback_filename = Some(finished_name);
-                        }
-                    }
-                }
 
-                if self.recording_playback_active
-                    && self.recording_reader_task.as_ref().is_some_and(|task| task.is_finished())
-                {
-                    if let Some(task) = self.recording_reader_task.take() {
-                        match task.join() {
-                            Ok(Ok(())) => self.status = "Reached the end of the recording. Seek back or jump to the end again.".into(),
-                            Ok(Err(error)) => self.status = format!("Recording playback stopped: {error}"),
-                            Err(_) => self.status = "Recording playback reader thread panicked.".into(),
-                        }
-                    }
-                }
-
-                let pip_failure = self.pip_error.as_ref()
-                    .and_then(|slot| slot.lock().ok()?.take());
-                if let Some(error) = pip_failure {
-                    self.status = format!("PiP unavailable: {error}");
-                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
-                    self.pip_task.take();
-                    self.pip_player.take();
-                    self.pip_channel = None;
-                    self.pip_frame = None;
-                    self.pip_error = None;
-                } else if let Some(player) = self.pip_player.as_ref() {
-                    self.pip_frame = player.latest_frame();
-                    if let Some(error) = player.poll_error() {
-                        self.status = format!("PiP playback error: {error}");
-                    }
-                }
                 if self.playback_active && !self.playback_paused {
-                    // Treat short decoder/UI scheduling gaps as frame jitter, not
-                    // a full rebuffer. The recovery watchdog remains independently
-                    // conservative and does not retune on these brief gaps.
                     let rebuffering = self.video_frame.is_none()
-                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(6));
-                    if rebuffering && self.selected_channel_page == Some(Page::Tv)
-                        && !self.programme_info_sidecar.load(Ordering::Acquire) {
+                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
                         // the user can still open programme details explicitly.
@@ -2948,8 +2325,7 @@ impl cosmic::Application for TvApp {
                     self.fullscreen_infobar_visible = false;
                     self.fullscreen_infobar_until = None;
                 }
-                if !self.programme_info_sidecar.load(Ordering::Acquire)
-                    && self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
+                if self.programme_info_until.is_some_and(|deadline| Instant::now() >= deadline) {
                     self.programme_info_visible = false;
                     self.programme_info_until = None;
                 }
@@ -2997,8 +2373,6 @@ impl cosmic::Application for TvApp {
                 // Recover the channel actually playing on the selected tuner.
                 // The primary channel selection is independent of secondary tabs.
                 let active_channel = self.selected_channel;
-                let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
-                let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                 let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
@@ -3007,30 +2381,27 @@ impl cosmic::Application for TvApp {
                     // Give the larger transport and decoder queues time to absorb
                     // transient load before deciding that the video path is stuck.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    // Distinguish a transport that never starts delivering media
-                    // from a decoder that stops after a healthy stream is running.
-                    // Header-only RTP keepalives do not count as media activity.
+                    // A live RTP stream can still be unusable when tsdemux or
+                    // the selected codec has stalled. Allow a longer recovery
+                    // window so a temporary scheduling pause does not trigger
+                    // a full RTSP retune and another channel-start buffer.
+                    let stale = video_age >= Duration::from_secs(30);
+                    // RTP silence identifies a transport failure; recent RTP
+                    // instead identifies a decoder/demux stall. Both can leave the
+                    // user without a picture, so the latter gets delayed recovery
+                    // rather than being mistaken for a healthy stream.
+                    let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
+                    let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
-                    // A silent/unlocked tuner should not leave the user waiting for
-                    // FRITZ!Box frontend acquisition can take around nine seconds
-                    // on a cold transponder. Do not restart a healthy tune before
-                    // the tuner has had time to lock and begin sending media.
-                    // Once media is arriving, retain the longer decoder-stall grace.
-                    let recovery_delay = if rtp_stalled {
-                        Duration::from_secs(15)
-                    } else {
-                        Duration::from_secs(45)
-                    };
-                    let stale = video_age >= recovery_delay;
                     // Keep a long cooldown so a channel with a persistent
                     // broadcaster/codec problem is not retuned in a tight loop.
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
                     // Recover both transport loss and decoder stalls. RTP activity
                     // proves packets arrive, not that a picture is being decoded.
-                    if stale && cooled_down { Some((index, rtp_stalled, recovery_delay)) } else { None }
+                    if stale && cooled_down { Some((index, rtp_stalled)) } else { None }
                 });
-                if let Some((index, rtp_stalled, recovery_delay)) = recovery_channel {
+                if let Some((index, rtp_stalled)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
@@ -3044,28 +2415,9 @@ impl cosmic::Application for TvApp {
                     } else {
                         "Video decoder stalled; restarting the channel…".into()
                     };
-                    let playback_snapshot = self.player.as_ref().and_then(Player::playback_stats)
-                        .map(|stats| format!(
-                            " queues appsrc={}/{}MiB ({} buffers), prebuffer={}MiB, video={}ms, audio={}ms; output video age={:?}ms, audio buffers={} ({} bytes, age={:?}ms); RTP lost/late/dup={}/{}/{}; decoded frames={}",
-                            stats.input_buffer_bytes / (1024 * 1024),
-                            stats.input_buffer_capacity_bytes / (1024 * 1024),
-                            stats.input_buffer_buffers,
-                            stats.prebuffer_queue_bytes / (1024 * 1024),
-                            stats.video_queue_ns / 1_000_000,
-                            stats.audio_queue_ns / 1_000_000,
-                            stats.video_last_buffer_age_ms,
-                            stats.audio_buffers, stats.audio_bytes, stats.audio_last_buffer_age_ms,
-                            stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates,
-                            stats.video_rendered,
-                        ))
-                        .unwrap_or_else(|| " playback queue snapshot unavailable".into());
-                    let rtp_age_text = last_rtp_age
-                        .map(|age| format!("last RTP {:.1}s ago", age.as_secs_f64()))
-                        .unwrap_or_else(|| "RTP activity not observed".into());
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for {} seconds; {recovery_reason}; {rtp_age_text};{playback_snapshot}; reconnecting channel.",
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-                        recovery_delay.as_secs()
+                        "{}  Watching tuner: no decoded video for 30 seconds; {recovery_reason}; reconnecting channel.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
@@ -3074,59 +2426,26 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
-                if let Some(player) = &self.player {
-                    if self.last_playback_stats_log_at
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
-                    {
-                        if let Some(stats) = player.playback_stats() {
-                            self.log_entries.push(format!(
-                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers), flow demux-in/decoded/convert/sink={}/{}/{}/{}; sink rendered/dropped={:?}/{:?}, gain={:?}, muted={:?}, sync={:?}, factory={:?}, caps={:?}; PCM peak/nonzero/samples={}/{}/{}, PTS/duration={:?}/{:?}; teletext queue={}/{} buffers",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-                                stats.decoder_output_fps.unwrap_or(0.0),
-                                stats.deinterlace_output_fps.unwrap_or(0.0),
-                                stats.video_observed_fps.unwrap_or(0.0),
-                                stats.video_average_fps,
-                                stats.video_rendered,
-                                stats.video_last_buffer_age_ms,
-                                stats.video_dropped,
-                                stats.source_queue_buffers,
-                                stats.source_queue_capacity_buffers,
-                                stats.source_queue_bytes,
-                                stats.source_queue_capacity_bytes,
-                                stats.source_queue_ns / 1_000_000,
-                                stats.demux_input_buffers,
-                                stats.video_queue_input_buffers,
-                                stats.video_queue_output_buffers,
-                                stats.video_queue_buffers,
-                                stats.video_queue_capacity_buffers,
-                                stats.h264_parser_input_buffers,
-                                stats.h264_parser_output_buffers,
-                                stats.video_decoder_input_buffers,
-                                stats.audio_queue_ns / 1_000_000,
-                                stats.audio_queue_buffers,
-                                stats.audio_queue_capacity_buffers,
-                                stats.audio_decode_input_buffers,
-                                stats.audio_output_buffers,
-                                stats.audio_convert_output_buffers,
-                                stats.audio_buffers,
-                                stats.audio_sink_rendered,
-                                stats.audio_sink_dropped,
-                                stats.audio_volume,
-                                stats.audio_muted,
-                                stats.audio_sink_sync,
-                                stats.audio_sink_factory,
-                                stats.audio_sink_caps,
-                                stats.audio_last_peak,
-                                stats.audio_last_nonzero_samples,
-                                stats.audio_last_sample_count,
-                                stats.audio_last_pts_ns,
-                                stats.audio_last_duration_ns,
-                                stats.teletext_queue_buffers,
-                                stats.teletext_queue_capacity_buffers,
-                            ));
+                if let Some(error_slot) = &self.pip_error {
+                    if let Ok(mut slot) = error_slot.lock() {
+                        if let Some(error) = slot.take() {
+                            self.status = format!("PiP playback interrupted: {error}");
+                            self.log_entries.push(format!("{}  PiP playback error: {error}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
-                        self.last_playback_stats_log_at = Some(Instant::now());
                     }
+                }
+                if let Some(player) = &self.pip_player {
+                    if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
+                        if let Some(frame) = player.latest_frame() {
+                            if self.pip_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence) {
+                                self.pip_frame = Some(frame);
+                                self.pip_last_frame_update = Some(Instant::now());
+                            }
+                        }
+                    }
+                }
+                if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
                             "{}  Watching tuner: {}",
@@ -3182,28 +2501,6 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
-    /// Wall-clock programme time corresponding to the current playback cursor.
-    /// When timeshift is active, programme progress must follow the delayed
-    /// cursor rather than the live broadcast clock.
-    fn timeshift_playback_timestamp(&self, now: i64) -> i64 {
-        // Ordinary live playback follows the broadcast wall clock. Do not
-        // infer a delay from the rolling buffer's byte distance: transport
-        // bitrate varies continuously and can make the displayed programme
-        // position jump backwards or stall even while playback is live.
-        if !self.timeshift_playback_active.load(Ordering::Acquire) {
-            return now;
-        }
-
-        // Only use the cursor-derived delay after the viewer has explicitly
-        // moved away from the live edge. This remains an estimate until the
-        // transport stream provides a stable UTC/PCR timeline mapping.
-        let bitrate = self.current_timeshift_bitrate();
-        let behind = self.timeshift_cursor.lock().ok()
-            .and_then(|slot| slot.as_ref().map(|cursor| cursor.behind_live_seconds(bitrate)))
-            .unwrap_or(0);
-        now.saturating_sub(behind.min(i64::MAX as u64) as i64)
-    }
-
     fn current_timeshift_bitrate(&self) -> u64 {
         self.satip_bitrate.lock().ok()
             .and_then(|slot| slot.as_ref().and_then(|value| {
@@ -3225,10 +2522,6 @@ impl TvApp {
         self.timeshift_cursor.lock().ok().and_then(|slot| slot.as_ref().map(|cursor| {
             let buffered = cursor.buffered_seconds(bitrate);
             let behind = cursor.behind_live_seconds(bitrate);
-            // The reader naturally trails the writer by a few packets and
-            // scheduling ticks. Use a tolerance instead of exact byte equality
-            // so the LIVE label does not flicker on every capture write.
-            let at_live_edge = behind <= 1;
             let format = |seconds: u64| {
                 let hours = seconds / 3600;
                 let minutes = (seconds % 3600) / 60;
@@ -3236,140 +2529,8 @@ impl TvApp {
                 if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
                 else { format!("{minutes:02}:{seconds:02}") }
             };
-            if at_live_edge {
-                format!("◷ {}   ●", format(buffered))
-            } else {
-                format!("◷ {}   ◀ {}", format(buffered), format(behind))
-            }
+            format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
         }))
-    }
-
-    /// Status-bar view of the disk-backed rolling buffer. Unlike the transport
-    /// controls, this must work while playback is still at the live edge and
-    /// no rewind cursor has been created yet.
-    fn timeshift_buffer_status_text(&self) -> Option<String> {
-        if !self.timeshift_enabled { return None; }
-        let store = self.timeshift_store.as_ref()?;
-        let window = store.window().ok()?;
-        let bitrate = self.current_timeshift_bitrate().max(1);
-        let buffered = window.live_offset.saturating_sub(window.oldest_offset)
-            .saturating_mul(8) / bitrate;
-        let behind = self.timeshift_cursor.lock().ok()
-            .and_then(|slot| slot.as_ref().map(|cursor| cursor.behind_live_seconds(bitrate)));
-        let format = |seconds: u64| {
-            let hours = seconds / 3600;
-            let minutes = (seconds % 3600) / 60;
-            let seconds = seconds % 60;
-            if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") }
-            else { format!("{minutes:02}:{seconds:02}") }
-        };
-        Some(match behind {
-            Some(seconds) if seconds > 1 =>
-                format!("Disk buffer {} · behind {}", format(buffered), format(seconds)),
-            _ => format!("Disk buffer {} · LIVE", format(buffered)),
-        })
-    }
-
-    fn stop_recording_playback(&mut self) {
-        if let Some(stop) = self.recording_reader_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        self.recording_reader_task.take();
-        self.recording_playback_input = None;
-        self.recording_playback_growing = Arc::new(AtomicBool::new(false));
-        self.recording_reader_paused.store(false, Ordering::Release);
-        if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
-            *cursor = None;
-        }
-        if self.recording_playback_active {
-            if let Some(player) = &mut self.player { let _ = player.stop(); }
-            self.recording_playback_active = false;
-            self.recording_playback_filename = None;
-            self.playback_active = false;
-            self.playback_paused = false;
-            self.video_frame = None;
-            self.last_video_frame_at = None;
-        }
-    }
-
-    fn restart_recording_reader_if_finished(&mut self) {
-        if self.recording_reader_task.as_ref().is_some_and(|task| !task.is_finished()) {
-            return;
-        }
-        if let Some(task) = self.recording_reader_task.take() {
-            match task.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => self.status = format!("Recording playback reader stopped: {error}"),
-                Err(_) => self.status = "Recording playback reader thread panicked.".into(),
-            }
-        }
-        let Some(input) = self.recording_playback_input.clone() else { return; };
-        let Some(stop) = self.recording_reader_stop.clone() else { return; };
-        let reader = fritz_tv_playback::recording::spawn_recording_reader(
-            self.recording_playback_cursor.clone(),
-            input,
-            self.recording_playback_bitrate,
-            self.recording_playback_growing.clone(),
-            self.recording_reader_paused.clone(),
-            stop,
-        );
-        match reader {
-            Ok(reader) => self.recording_reader_task = Some(reader),
-            Err(error) => self.status = format!("Could not resume recording reader: {error}"),
-        }
-    }
-
-    fn seek_recording(&mut self, seconds: i64) {
-        if !self.recording_playback_active { return; }
-        self.recording_reader_paused.store(true, Ordering::Release);
-        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
-            let cursor = slot.as_mut()?;
-            Some(cursor.seek_seconds(seconds).map(|offset| {
-                let behind = cursor.behind_live_seconds().unwrap_or(0);
-                (offset, behind)
-            }))
-        });
-        match result {
-            Some(Ok((offset, behind))) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not seek recording playback: {error}");
-                        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
-                        return;
-                    }
-                }
-                self.restart_recording_reader_if_finished();
-                self.status = format!("Recording seek complete · position {} · {} seconds behind file end.",
-                    format_storage_size(offset), behind);
-            }
-            Some(Err(error)) => self.status = format!("Recording seek failed: {error}"),
-            None => self.status = "Recording playback cursor is unavailable.".into(),
-        }
-        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
-    }
-
-    fn recording_go_live(&mut self) {
-        if !self.recording_playback_active { return; }
-        self.recording_reader_paused.store(true, Ordering::Release);
-        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
-            slot.as_mut().map(|cursor| cursor.go_live().map(|offset| (offset, cursor.recorded_bytes().unwrap_or(offset))))
-        });
-        match result {
-            Some(Ok((offset, length))) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not jump to the recording's live edge: {error}");
-                        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
-                        return;
-                    }
-                }
-                self.restart_recording_reader_if_finished();
-                self.status = format!("Moved to the latest recorded data · {} of {}.", format_storage_size(offset), format_storage_size(length));
-            }
-            Some(Err(error)) => self.status = format!("Could not jump to the recording's live edge: {error}"),
-            None => self.status = "Recording playback cursor is unavailable.".into(),
-        }
-        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
@@ -3382,38 +2543,14 @@ impl TvApp {
         match result {
             Some(Ok(behind)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(true) {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                         self.status = format!("Could not seek timeshift playback: {error}");
                         return;
                     }
                 }
-                self.timeshift_playback_active.store(true, Ordering::Release);
                 self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
             }
             Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
-            None => self.status = "Timeshift is not active for this channel.".into(),
-        }
-    }
-
-    fn seek_timeshift_start(&mut self) {
-        let bitrate = self.current_timeshift_bitrate();
-        let result = self.timeshift_cursor.lock().ok()
-            .and_then(|mut slot| slot.as_mut().map(|cursor| {
-                cursor.window().and_then(|window| cursor.seek_to(window.oldest_offset))
-                    .map(|_| cursor.behind_live_seconds(bitrate))
-            }));
-        match result {
-            Some(Ok(behind)) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(true) {
-                        self.status = format!("Could not seek to the start of the buffer: {error}");
-                        return;
-                    }
-                }
-                self.timeshift_playback_active.store(true, Ordering::Release);
-                self.status = format!("Timeshift moved to the start of the buffer; approximately {behind} seconds behind live.");
-            }
-            Some(Err(error)) => self.status = format!("Could not seek to the start of the buffer: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
     }
@@ -3424,12 +2561,11 @@ impl TvApp {
         match result {
             Some(Ok(_)) => {
                 if let Some(player) = &self.player {
-                    if let Err(error) = player.set_timeshift_source(false) {
+                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                         self.status = format!("Could not return to live playback: {error}");
                         return;
                     }
                 }
-                self.timeshift_playback_active.store(false, Ordering::Release);
                 self.status = "Returned to the live edge.".into();
             }
             Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
@@ -3471,10 +2607,8 @@ impl TvApp {
         if channels.is_empty() { return; }
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
-        let live_playback_ready = self.satip_tuner_ready.clone();
-        let allow_during_live = self.epg_scan_during_live_shared.clone();
         self.epg_scan_task = Some(tokio::spawn(async move {
-            run_background_epg_scan(channels, channel_names, pools, queue, live_playback_ready, allow_during_live).await;
+            run_background_epg_scan(channels, channel_names, pools, queue).await;
         }));
     }
 
@@ -3595,6 +2729,10 @@ impl TvApp {
         let current_title = current.map(|p| p.title.as_str()).unwrap_or("Programme information unavailable");
         let current_time = current.map(|p| format!("{} – {}", clock(p.start), clock(p.end)))
             .unwrap_or_else(|| "Import an XMLTV guide or wait for DVB EIT data".into());
+        let progress = current.map(|p| {
+            let duration = (p.end - p.start).max(1) as f64;
+            ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
+        }).unwrap_or(0.0);
         // Preserve the complete EPG synopsis when the channel-change
         // information overlay is shown. Keep subtitle and description separate
         // so neither field silently replaces the other.
@@ -3665,7 +2803,7 @@ impl TvApp {
                             .border(cosmic::iced::Border {
                                 color: accent.scale_alpha(if is_current { 0.52 } else { 0.20 }),
                                 width: 1.0,
-                                radius: 0.0.into(),
+                                radius: 8.0.into(),
                             })
                     }));
             }
@@ -3695,6 +2833,7 @@ impl TvApp {
                 .push(widget::text::caption(current_time))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .align_y(Alignment::Center))
+            .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
             .spacing(8)
             .width(Length::Fill);
 
@@ -3797,11 +2936,13 @@ impl TvApp {
         .width(Length::Fill)
         .style(move |_| {
             widget::container::Style::default()
-                .background(glass_background(0.48))
+                .background(cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)
+                ))
                 .border(cosmic::iced::Border {
                     color: accent.scale_alpha(0.28),
                     width: 1.0,
-                    radius: 0.0.into(),
+                    radius: 12.0.into(),
                 })
         });
 
@@ -3812,11 +2953,13 @@ impl TvApp {
             .width(Length::Fill)
             .style(move |_| {
                 widget::container::Style::default()
-                    .background(glass_background(0.62))
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.055, 0.065, 0.075, 0.66)
+                    ))
                     .border(cosmic::iced::Border {
                         color: accent.scale_alpha(0.34),
                         width: 1.0,
-                        radius: 0.0.into(),
+                        radius: 18.0.into(),
                     })
             })
             .into()
@@ -3828,32 +2971,28 @@ impl TvApp {
             .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
         const START_MARGIN: i64 = 5 * 60;
         const END_MARGIN: i64 = 10 * 60;
-        let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(10);
-        let mut upcoming_rows = widget::column::with_capacity(32).spacing(10);
+        let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
+        let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
         let mut count = 0usize;
         let mut total_bytes = 0u128;
 
         for rule in &self.recording_rules {
             let matching: Vec<_> = self.programmes.iter().filter(|programme|
                 programme.start > now
-                    && recording_title_matches(&rule.search_title, &programme.title)
-                    && rule.weekday.is_none_or(|day| local_weekday(programme.start) == day)
+                    && programme.title.eq_ignore_ascii_case(&rule.title)
                     && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
             ).collect();
             rule_rows = rule_rows.push(widget::container(
-                widget::row::with_capacity(4)
-                    .push(widget::column::with_capacity(3)
-                        .push(widget::text::body(&rule.search_title))
-                        .push(widget::text::caption(format!("EPG source title: {}", rule.title)))
-                        .push(widget::text::caption(format!("{} · {}", rule.channel_id, rule.weekday.map(weekday_name).unwrap_or("Every day"))))
+                widget::row::with_capacity(3)
+                    .push(widget::column::with_capacity(2)
+                        .push(widget::text::body(&rule.title))
+                        .push(widget::text::caption(&rule.channel_id))
                         .width(Length::Fill).spacing(2))
                     .push(widget::text::caption(format!("{} future match(es)", matching.len())))
-                    .push(widget::button::text("Edit")
-                        .on_press(Message::EditSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
                     .push(widget::button::text("Remove")
                         .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
-                    .spacing(10).align_y(Alignment::Center)
-            ).padding([10, 12]));
+                    .spacing(16).align_y(Alignment::Center)
+            ).padding(10));
 
             for programme in matching {
                 count += 1;
@@ -3874,7 +3013,7 @@ impl TvApp {
                         .push(widget::column::with_capacity(3)
                             .push(widget::text::body(&programme.title))
                             .push(widget::text::caption(format!("{} · {start}–{end}", rule.channel_id)))
-                            .push(widget::text::caption("15 min early · 30 min late"))
+                            .push(widget::text::caption("5 min early · 10 min late"))
                             .width(Length::Fill).spacing(2))
                         .push(widget::text::caption(format!("~{estimated_size}")))
                         .spacing(16).align_y(Alignment::Center)
@@ -3882,104 +3021,33 @@ impl TvApp {
             }
         }
 
-        let mut scheduled_rows = widget::column::with_capacity(self.scheduled_recordings.len().max(1)).spacing(10);
-        if self.scheduled_recordings.is_empty() {
-            scheduled_rows = scheduled_rows.push(widget::text::caption("No one-off scheduled recordings."));
-        } else {
-            for job in &self.scheduled_recordings {
-                let start = chrono::DateTime::from_timestamp(job.starts_at, 0)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
-                    .unwrap_or_else(|| "Time unavailable".into());
-                let recording_start = job.starts_at.saturating_sub(job.pre_roll_seconds);
-                let countdown = recording_start.saturating_sub(now);
-                let countdown_label = if countdown > 0 {
-                    format!("Starts in {:02}:{:02}", countdown / 60, countdown % 60)
-                } else { "Starting now".into() };
-                let state = match job.status.as_str() {
-                    "pending" => format!("{countdown_label} · {} min lead-in", job.pre_roll_seconds / 60),
-                    "starting" => format!("Starting recording · {} min lead-in", job.pre_roll_seconds / 60),
-                    "recording" => format!("Recording · {} min lead-in", job.pre_roll_seconds / 60),
-                    "completed" => "Completed".into(),
-                    "missed" => "Missed · app was not running".into(),
-                    "interrupted" => "Interrupted · app closed during recording".into(),
-                    "failed" => format!("Failed · {}", job.error.as_deref().unwrap_or("unknown error")),
-                    other => other.to_owned(),
-                };
-                let mut row = widget::row::with_capacity(2)
-                    .push(widget::column::with_capacity(3)
-                        .push(widget::text::body(&job.title))
-                        .push(widget::text::caption(format!("{} · {start}", job.channel_id)))
-                        .push(widget::text::caption(state))
-                        .width(Length::Fill).spacing(2));
-                if job.status == "pending" {
-                    row = row.push(widget::button::text("Cancel")
-                        .on_press(Message::CancelScheduledRecording(job.programme_id.clone())));
-                }
-                scheduled_rows = scheduled_rows.push(widget::container(row.align_y(Alignment::Center)
-                    .spacing(12)).padding([10, 12]));
-            }
-        }
-
         let saved_recordings = crate::recording::list_recordings();
         let saved_recording_count = saved_recordings.len();
-        let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(10);
+        let mut saved_rows = widget::column::with_capacity(saved_recordings.len().max(1)).spacing(6);
         if saved_recordings.is_empty() {
-            saved_rows = saved_rows.push(widget::text::caption("No saved recordings yet."));
+            saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
         } else {
             for (filename, bytes) in saved_recordings {
-                let active = self.recording_current_path.lock().ok()
-                    .and_then(|path| path.as_ref().and_then(|path| path.file_name())
-                        .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
-                    .unwrap_or(false);
-                let partial = filename.ends_with(".partial.ts")
-                    || (filename.ends_with(".part") && !active);
-                let title = filename.strip_suffix(".partial.ts")
-                    .or_else(|| filename.strip_suffix(".part"))
-                    .or_else(|| filename.strip_suffix(".ts")).unwrap_or(&filename);
+                let title = filename.strip_suffix(".ts").unwrap_or(&filename);
                 let row: Element<'_, Message> = if self.recording_editing.as_deref() == Some(filename.as_str()) {
                     widget::column::with_capacity(2)
                         .push(widget::text_input("Recording title", &self.recording_edit_title)
                             .on_input(Message::RecordingEditTitleChanged).width(Length::Fill))
-                        .push(widget::row::with_capacity(3)
+                        .push(widget::row::with_capacity(2)
                             .push(widget::button::text("Save title").on_press(Message::SaveRecordingTitle))
                             .push(widget::button::text("Cancel").on_press(Message::CancelRecordingEdit))
-                            .push(widget::button::text("Show in Files")
-                                .on_press(Message::ShowRecordingInFiles(filename.clone())))
                             .spacing(8))
                         .spacing(6).into()
                 } else {
-                    let mut actions = widget::row::with_capacity(4).spacing(8);
-                    actions = actions.push(widget::button::text("Show in Files")
-                        .on_press(Message::ShowRecordingInFiles(filename.clone())));
-                    if !partial && !active {
-                        actions = actions.push(widget::button::text("Edit")
-                            .on_press(Message::EditRecording(filename.clone())));
-                    }
-                    actions = actions.push(widget::button::text("Play")
-                        .on_press(Message::PlayRecording(filename.clone())));
-                    if !active {
-                        actions = actions.push(widget::button::text("Delete")
-                            .on_press(Message::DeleteRecording(filename.clone())));
-                    }
-                    widget::row::with_capacity(2)
-                        .push(widget::column::with_capacity(3)
+                    widget::row::with_capacity(3)
+                        .push(widget::column::with_capacity(2)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
-                            .push(widget::text::caption(if active { "Recording in progress" } else if partial { "Interrupted / partial recording" } else { "Completed" }))
-                            .width(Length::Fill).spacing(3))
-                        .push(actions)
-                        .spacing(8).align_y(Alignment::Center).into()
+                            .width(Length::Fill).spacing(2))
+                        .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
+                        .align_y(Alignment::Center).into()
                 };
-                saved_rows = saved_rows.push(widget::container(row)
-                    .padding([10, 12])
-                    .width(Length::Fill)
-                    .style(|_| widget::container::Style::default()
-                        .background(glass_background(0.34))
-                        .border(cosmic::iced::Border {
-                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.18),
-                            width: 1.0,
-                            radius: 0.0.into(),
-                        })));
+                saved_rows = saved_rows.push(widget::container(row).padding(10));
             }
         }
 
@@ -3994,156 +3062,58 @@ impl TvApp {
             widget::text::body(recording_status).into()
         };
 
-        let mut content = widget::column::with_capacity(14)
+        let mut content = widget::column::with_capacity(12)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recording_count, self.recording_rules.len())))
             .push(widget::container(widget::column::with_capacity(2)
                 .push(widget::text::title3("Current recording"))
                 .push(recording_controls)
-                .spacing(8)
-                .padding(14))
-                .width(Length::Fill)
-                .style(|_| widget::container::Style::default()
-                    .background(glass_background(0.62))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(0.78, 0.84, 0.90, 0.28),
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    })));
-        if self.recording_playback_active {
-            let filename = self.recording_playback_filename.as_deref().unwrap_or("Recording");
-            let behind = self.recording_playback_cursor.lock().ok()
-                .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.behind_live_seconds().ok()))
-                .unwrap_or(0);
-            let delay = if behind == 0 {
-                "At the latest recorded data".to_owned()
-            } else {
-                format!("Behind live · {:02}:{:02}", behind / 60, behind % 60)
-            };
-            let controls = widget::row::with_capacity(6)
-                .push(widget::column::with_capacity(2)
-                    .push(widget::text::body(filename))
-                    .push(widget::text::caption(delay))
-                    .width(Length::Fill).spacing(2))
-                .push(widget::button::text(if self.playback_paused { "▶ Resume" } else { "Ⅱ Pause" })
-                    .on_press(Message::TogglePlaybackPause))
-                .push(widget::button::text("−30 s").on_press(Message::SeekRecording(-30)))
-                .push(widget::button::text("+30 s").on_press(Message::SeekRecording(30)))
-                .push(widget::button::text(if self.recording_playback_growing.load(Ordering::Acquire) { "Go Live" } else { "Go to End" }).on_press(Message::RecordingGoLive))
-                .push(widget::button::text("Stop").on_press(Message::StopRecordingPlayback))
-                .spacing(8).align_y(Alignment::Center);
-            content = content.push(widget::container(controls)
-                .width(Length::Fill)
-                .padding([10, 12]));
-        }
-        let section_style = |alpha: f32| widget::container::Style::default()
-            .background(glass_background(alpha));
-        let scheduled_section = widget::container(
-            widget::column::with_capacity(3)
-                .push(widget::text::title3("Scheduled recordings"))
-                .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
-                .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
-                .spacing(8)
-        ).padding(14).width(Length::Fill).style(move |_| section_style(0.54));
-        let library_section = widget::container(
-            widget::column::with_capacity(3)
-                .push(widget::text::title3("Recording library"))
-                .push(widget::text::caption("Rename completed recordings or delete completed and preserved partial recordings. Active recordings are protected."))
-                .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
-                .spacing(8)
-        ).padding(14).width(Length::Fill).style(move |_| section_style(0.62));
-        content = content.push(scheduled_section).push(library_section);
-        if let Some(draft) = &self.series_rule_draft {
-            let weekdays = vec![
-                "Every day".to_owned(), "Monday".to_owned(), "Tuesday".to_owned(),
-                "Wednesday".to_owned(), "Thursday".to_owned(), "Friday".to_owned(),
-                "Saturday".to_owned(), "Sunday".to_owned(),
-            ];
-            content = content.push(widget::container(
-                widget::column::with_capacity(5)
-                    .push(widget::text::title3("Series recording rule"))
-                    .push(widget::text::caption(format!("Channel: {}", draft.channel_id)))
-                    .push(widget::text::caption("Every day is the default; choose a weekday to record only on that day. This setting can be changed later."))
-                    .push(widget::text_input("Search title (remove episode-specific wording if needed)", &draft.search_title)
-                        .on_input(Message::SeriesRuleSearchTitleChanged).width(Length::Fill))
-                    .push(cosmic::iced::widget::pick_list(
-                        weekdays, Some(draft.weekday.clone()), Message::SeriesRuleWeekdayChanged,
-                    ).placeholder("Recording days").width(Length::Fill))
-                    .push(widget::row::with_capacity(2)
-                        .push(widget::button::text("Save rule").on_press(Message::SaveSeriesRule))
-                        .push(widget::button::text("Cancel").on_press(Message::CancelSeriesRule))
-                        .spacing(8))
-                    .spacing(8)
-            ).padding([12, 14]).width(Length::Fill));
-        }
-        let rules_body: Element<'_, Message> = if self.recording_rules.is_empty() {
-            widget::text::body(
+                .padding(12))
+                .width(Length::Fill))
+            .push(widget::text::title3("Recording library"))
+            .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
+            .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
+            .push(widget::text::title3("Series rules"))
+            .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
+        if self.recording_rules.is_empty() {
+            content = content.push(widget::text::body(
                 "No series rules saved. Open programme information on a show and choose Record all future occurrences."
-            ).into()
+            ));
         } else {
-            widget::scrollable(rule_rows).height(Length::Fixed(150.0)).into()
-        };
-        let rules_section = widget::container(
-            widget::column::with_capacity(2)
-                .push(widget::row::with_capacity(2)
-                    .push(widget::text::title3("Series rules").width(Length::Fill))
-                    .push(widget::text::caption(format!("{} saved", self.recording_rules.len())))
-                    .align_y(Alignment::Center))
-                .push(rules_body)
-                .spacing(8)
-        ).padding(14).width(Length::Fill).style(move |_| section_style(0.74));
-        content = content.push(rules_section);
-        let upcoming_heading = widget::column::with_capacity(2)
+            content = content.push(widget::scrollable(rule_rows).height(Length::Fixed(150.0)));
+        }
+        content = content
             .push(widget::text::title3("Upcoming recording windows"))
-            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {}", format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
-            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 15-minute pre-roll plus a 30-minute post-roll.")));
-        let upcoming_body: Element<'_, Message> = if count == 0 {
-            widget::text::body(
+            .push(widget::text::caption(format!("{count} future EPG occurrence(s) · estimated storage {total_size_placeholder}", total_size_placeholder = format_storage_size(total_bytes.min(u64::MAX as u128) as u64))))
+            .push(widget::text::caption(format!("Estimates use {bitrate_mbps:.1} Mbps and include a 5-minute pre-roll plus a 10-minute post-roll.")));
+        if count == 0 {
+            content = content.push(widget::text::body(
                 "No matching future EPG occurrences are currently available. Saved rules remain available for future guide updates."
-            ).into()
+            ));
         } else {
-            widget::scrollable(upcoming_rows).height(Length::Fill).into()
-        };
-        let upcoming_section = widget::container(
-            widget::column::with_capacity(2)
-                .push(upcoming_heading)
-                .push(upcoming_body)
-                .spacing(8)
-        ).padding(14).width(Length::Fill).height(Length::Fill)
-            .style(move |_| section_style(0.66));
-        content.push(upcoming_section)
-            .push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
-            .spacing(12).width(Length::Fill).height(Length::Fill).into()
+            content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
+        }
+        content.push(widget::text::caption("Series rules currently identify future matches; automatic scheduled capture is not active yet. When scheduled capture is enabled, these pre-roll and post-roll margins are the required recording window. Manual recordings still capture SAT>IP directly without transcoding."))
+            .spacing(12).height(Length::Fill).into()
     }
 
     fn log_page(&self) -> Element<'_, Message> {
-        // Keep the UI work bounded when opening the log during live playback.
-        // The complete history remains available through Copy log.
-        const VISIBLE_LOG_ENTRIES: usize = 100;
-        let visible_count = self.log_entries.len().min(VISIBLE_LOG_ENTRIES);
-        let mut entries = widget::column::with_capacity(visible_count.max(1)).spacing(8);
+        let mut entries = widget::column::with_capacity(self.log_entries.len().max(1)).spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
         } else {
-            for entry in self.log_entries.iter().rev().take(VISIBLE_LOG_ENTRIES).rev() {
+            for entry in &self.log_entries {
                 entries = entries.push(widget::text::body(entry));
             }
         }
-        let mut content = widget::column::with_capacity(5)
-            .push(widget::text::title1("Activity log"))
-            .push(widget::text::caption("Recent application and playback activity"))
+        widget::column::with_capacity(4)
             .push(widget::row::with_capacity(3)
+                .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(widget::button::text("Copy log").on_press(Message::CopyLog))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
-                .align_y(Alignment::Center));
-        if self.log_entries.len() > VISIBLE_LOG_ENTRIES {
-            content = content.push(widget::text::caption(format!(
-                "Showing the latest {visible_count} of {} entries. Copy log includes the complete retained history.",
-                self.log_entries.len()
-            )));
-        }
-        content
+                .align_y(Alignment::Center))
+            .push(widget::text::caption("Recent application and playback activity"))
             .push(widget::scrollable(entries).height(Length::Fill))
             .spacing(12)
             .height(Length::Fill)
@@ -4151,56 +3121,24 @@ impl TvApp {
     }
 
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
-        // These are convenient page shortcuts rather than broadcaster-specific
-        // Fastext links; actual coloured links are not exposed by the decoder.
-        let common_pages = vec![
-            "100 · Index".to_owned(),
-            "101 · Help".to_owned(),
-            "200 · News".to_owned(),
-            "300 · Sport".to_owned(),
-            "400 · Weather".to_owned(),
-            "500 · TV listings".to_owned(),
-            "600 · Finance".to_owned(),
-            "888 · Subtitles".to_owned(),
-        ];
-        let selected_page = common_pages.iter()
-            .find(|entry| entry.starts_with(&self.teletext_page))
-            .cloned();
-
-        widget::column::with_capacity(2)
-            .push(
-                widget::row::with_capacity(7)
-                    .push(widget::button::text("🟥 100").on_press(Message::SetTeletextPage(100)))
-                    .push(widget::button::text("🟩 200").on_press(Message::SetTeletextPage(200)))
-                    .push(widget::button::text("🟨 300").on_press(Message::SetTeletextPage(300)))
-                    .push(widget::button::text("🟦 400").on_press(Message::SetTeletextPage(400)))
-                    .push(cosmic::iced::widget::pick_list(
-                        common_pages,
-                        selected_page,
-                        |entry: String| {
-                            entry.get(..3).and_then(|page| page.parse::<u16>().ok())
-                                .map(Message::SetTeletextPage).unwrap_or(Message::Noop)
-                        },
-                    ).placeholder("Common pages").width(Length::Fixed(190.0)))
-                    .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
-                    .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
-                    .spacing(6)
-            )
-            .push(
-                widget::row::with_capacity(6)
-                    .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
-                    .push(widget::text_input("Page number", &self.teletext_page)
-                        .on_input(Message::TeletextPageChanged).width(Length::Fixed(88.0)))
-                    .push(widget::button::text("Go").on_press(
-                        self.teletext_page.trim().parse::<u16>().ok()
-                            .filter(|page| (100..=899).contains(page))
-                            .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
-                    .push(widget::text_input("Subpage (optional)", &self.teletext_subpage)
-                        .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(150.0)))
-                    .push(widget::button::text("Apply").on_press(Message::ApplyTeletextSubpage))
-                    .push(widget::button::text("All subpages").on_press(Message::TeletextAllSubpages))
-                    .spacing(6)
-            )
+        widget::row::with_capacity(12)
+            .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
+            .push(widget::button::text("Subtitles 888").on_press(Message::SetTeletextPage(888)))
+            .push(widget::button::text("100").on_press(Message::TeletextHome))
+            .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
+            .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
+            .push(widget::text_input("Page", &self.teletext_page)
+                .on_input(Message::TeletextPageChanged).width(Length::Fixed(76.0)))
+            .push(widget::button::text("Go").on_press(
+                self.teletext_page.trim().parse::<u16>().ok()
+                    .filter(|page| (100..=899).contains(page))
+                    .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
+            .push(widget::text_input("Subpage", &self.teletext_subpage)
+                .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(96.0)))
+            .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
+            .push(widget::button::text("Sub −").on_press(Message::TeletextPreviousSubpage))
+            .push(widget::button::text("Sub +").on_press(Message::TeletextNextSubpage))
+            .push(widget::button::text("All").on_press(Message::TeletextAllSubpages))
             .spacing(6)
             .into()
     }
@@ -4220,10 +3158,8 @@ impl TvApp {
         if !self.favorite_urls.insert(url.to_owned()) {
             self.favorite_urls.remove(url);
         }
-        let added = self.favorite_urls.contains(url);
-        self.favorite_feedback = Some((url.to_owned(), added, Instant::now()));
         self.status = match save_favorite_urls(&self.favorite_urls) {
-            Ok(()) if added => "Channel added to favourites.".into(),
+            Ok(()) if self.favorite_urls.contains(url) => "Channel added to favourites.".into(),
             Ok(()) => "Channel removed from favourites.".into(),
             Err(error) => format!("Could not save favourites: {error}"),
         };
@@ -4264,15 +3200,10 @@ impl TvApp {
 
     fn channel_list<'a>(&'a self, channels: &'a [ChannelEntry], page: Page) -> Element<'a, Message> {
         const RAIL_WIDTH: f32 = 196.0;
+        const CARD_WIDTH: f32 = 180.0;
         const CARD_HEIGHT: f32 = 76.0;
+        const LOGO_WIDTH: f32 = 160.0;
         const LOGO_HEIGHT: f32 = 60.0;
-        // Reserve room for the PiP action inside the fixed-width channel rail.
-        // Without this compact width, the action button sits beyond the rail
-        // and is clipped by the scrollable viewport.
-        let pip_controls_visible =
-            self.playback_active && self.selected_channel_page == Some(Page::Tv);
-        let card_width = if pip_controls_visible { 160.0 } else { 180.0 };
-        let logo_width = if pip_controls_visible { 140.0 } else { 160.0 };
 
         let mut list = widget::column::with_capacity(channels.len().max(1))
             .width(Length::Fixed(RAIL_WIDTH))
@@ -4294,18 +3225,18 @@ impl TvApp {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.to_owned());
                     widget::container(
                         widget::image(handle)
-                            .width(Length::Fixed(logo_width))
+                            .width(Length::Fixed(LOGO_WIDTH))
                             .height(Length::Fixed(LOGO_HEIGHT))
                             .content_fit(cosmic::iced::ContentFit::Contain)
                     )
-                    .width(Length::Fixed(card_width))
+                    .width(Length::Fixed(CARD_WIDTH))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .into()
                 } else {
                     widget::container(widget::text::body(&channel.name))
-                        .width(Length::Fixed(card_width))
+                        .width(Length::Fixed(CARD_WIDTH))
                         .height(Length::Fixed(CARD_HEIGHT))
                         .center_x(Length::Fill)
                         .center_y(Length::Fill)
@@ -4314,88 +3245,33 @@ impl TvApp {
                 let is_drop_target = self.drag_target == Some((page, index)) && self.drag_source.is_some();
                 let is_drag_source = self.drag_source == Some((page, index));
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                let now = chrono::Utc::now().timestamp();
-                let current_programme = self.programme_candidates(channel).into_iter()
-                    .filter_map(|programme_index| self.programmes.get(programme_index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
-                    .max_by_key(|programme| {
-                        let description = programme.description.as_deref().unwrap_or_default().trim();
-                        let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
-                        (!description.is_empty(), description.len(), !subtitle.is_empty(), subtitle.len())
-                    });
-                let clock = |timestamp: i64| {
-                    chrono::DateTime::from_timestamp(timestamp, 0)
-                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                        .unwrap_or_else(|| "--:--".into())
-                };
-                let programme_line = current_programme.map(|programme| {
-                    format!("Now: {} · {}–{}", programme.title, clock(programme.start), clock(programme.end))
-                }).unwrap_or_else(|| "Now: Programme information unavailable".into());
-                let next_programme_line = self.programme_candidates(channel).into_iter()
-                    .filter_map(|programme_index| self.programmes.get(programme_index))
-                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start > now)
-                    .min_by_key(|programme| programme.start)
-                    .map(|programme| format!(
-                        "Next: {} · {}–{}",
-                        programme.title,
-                        clock(programme.start),
-                        clock(programme.end)
-                    ));
-                let mut tooltip_content = widget::column::with_capacity(4)
-                    .push(widget::text::caption(channel.name.clone()))
-                    .push(widget::text::body(programme_line));
-                if let Some(next_programme_line) = next_programme_line {
-                    tooltip_content = tooltip_content.push(widget::text::body(next_programme_line));
-                }
-                let tooltip_content = tooltip_content
-                    .push(widget::text::caption("Right-click and hold to toggle favourite"))
-                    .spacing(3);
-                let channel_press = if page == Page::Guide { Message::GuideSelectChannel(index) } else { Message::StartChannelDrag(page, index) };
-            let draggable_logo: Element<'_, Message> = widget::tooltip(
+                let draggable_logo: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(logo)
-                        .on_press(channel_press)
+                        .on_press(Message::StartChannelDrag(page, index))
                         .on_enter(Message::HoverChannelDrop(page, index))
                         .on_release(Message::DropChannel(page, index))
                         .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
                         .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
-                    widget::container(tooltip_content)
-                    .padding([6, 8])
+                    widget::container(
+                        widget::column::with_capacity(2)
+                            .push(widget::text::body(channel.name.clone()))
+                            .push(widget::text::caption("Tune · drag to reorder · hold right-click to favourite"))
+                            .spacing(2)
+                    )
+                    .padding([6, 9])
                     .style(|_| widget::container::Style::default()
-                        .background(glass_background(0.72))
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.82)
+                        ))
                         .border(cosmic::iced::Border {
                             color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
                             width: 1.0,
-                            radius: 0.0.into(),
+                            radius: 8.0.into(),
                         })),
                     widget::tooltip::Position::FollowCursor,
                 ).into();
-                let favorite_feedback = self.favorite_feedback.as_ref()
-                    .filter(|(url, _, shown)| url == &channel.url && shown.elapsed() < Duration::from_millis(1800));
-                let card_content: Element<'_, Message> = if let Some((_, added, _)) = favorite_feedback {
-                    let label = if *added { "★ Added to favourites" } else { "☆ Removed from favourites" };
-                    let feedback = widget::container(widget::text::caption(label))
-                        .padding([4, 7])
-                        .style(|_| widget::container::Style::default()
-                            .background(glass_background(0.72))
-                            .border(cosmic::iced::Border {
-                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.28),
-                                width: 1.0,
-                                radius: 0.0.into(),
-                            }));
-                    cosmic::iced::widget::Stack::new()
-                        .push(draggable_logo)
-                        .push(widget::container(feedback)
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .align_x(Alignment::End)
-                            .align_y(Alignment::End)
-                            .padding(4))
-                        .width(Length::Fixed(card_width))
-                        .height(Length::Fixed(CARD_HEIGHT))
-                        .into()
-                } else { draggable_logo };
-                let channel_card = widget::container(card_content)
-                    .width(Length::Fixed(card_width))
+                let channel_card = widget::container(draggable_logo)
+                    .width(Length::Fixed(CARD_WIDTH))
                     .height(Length::Fixed(CARD_HEIGHT))
                     .padding(0)
                     .style(move |_| {
@@ -4405,46 +3281,32 @@ impl TvApp {
                             .border(cosmic::iced::Border {
                                 color: accent.scale_alpha(0.30),
                                 width: 1.0,
-                                radius: 0.0.into(),
+                                radius: 8.0.into(),
                             });
                         if is_drop_target {
                             style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.22)))
-                                .border(cosmic::iced::Border { color: accent, width: 2.0, radius: 0.0.into() })
+                                .border(cosmic::iced::Border { color: accent, width: 2.0, radius: 8.0.into() })
                         } else if is_drag_source {
                             style.background(cosmic::iced::Background::Color(accent.scale_alpha(0.16)))
-                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 0.0.into() })
+                                .border(cosmic::iced::Border { color: accent.scale_alpha(0.75), width: 1.0, radius: 8.0.into() })
                         } else { style }
                     });
                 if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                     let pip_active = self.pip_channel == Some(index);
-                    // Only advertise PiP when this channel's SAT>IP server has
-                    // an idle tuner. This is a non-reserving snapshot; StartPip
-                    // still uses try_tune() to handle races safely.
-                    let spare_tuner = if pip_active {
-                        false
+                    let pip_url = if self.prefer_hd {
+                        channel.hd_url.as_deref().unwrap_or(&channel.url)
                     } else {
-                        let pip_url = if self.prefer_hd {
-                            channel.hd_url.as_deref().unwrap_or(&channel.url)
-                        } else {
-                            channel.sd_url.as_deref().unwrap_or(&channel.url)
-                        };
-                        Url::parse(pip_url).ok()
-                            .and_then(|url| {
-                                let host = url.host_str()?.parse::<IpAddr>().ok()?;
-                                let server = SocketAddr::new(host, url.port().unwrap_or(554));
-                                self.tuner_pools.lock().ok()
-                                    .and_then(|pools| pools.get(&server).map(|pool| pool.available() > 0))
-                            })
-                            .unwrap_or(false)
+                        channel.sd_url.as_deref().unwrap_or(&channel.url)
                     };
-                    if pip_active || (spare_tuner && self.selected_channel != Some(index)) {
-                        let add_pip = widget::button::text(if pip_active { "✓" } else { "+" })
-                            .on_press(Message::StartPip(index))
-                            .width(Length::Fixed(28.0))
-                            .height(Length::Fixed(CARD_HEIGHT));
+                    let satip_channel = Url::parse(pip_url).ok()
+                        .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                    if pip_active || (satip_channel && self.selected_channel != Some(index)) {
                         list = list.push(widget::row::with_capacity(2)
                             .push(channel_card)
-                            .push(add_pip)
+                            .push(widget::button::text(if pip_active { "✓" } else { "+" })
+                                .on_press(Message::StartPip(index))
+                                .width(Length::Fixed(28.0))
+                                .height(Length::Fixed(CARD_HEIGHT)))
                             .spacing(4)
                             .align_y(Alignment::Center));
                     } else {
@@ -4463,49 +3325,149 @@ impl TvApp {
         &'a self,
         channels: &'a [ChannelEntry],
         toolbar: Element<'a, Message>,
-        mut playbar: Option<Element<'a, Message>>,
+        playbar: Option<Element<'a, Message>>,
         status: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         const RAIL_WIDTH: f32 = 196.0;
         let list = self.channel_list(channels, Page::Tv);
         
-        // Keep programme details as a temporary overlay on the video. The
-        // persistent area beneath the picture is reserved for playback progress
-        // and transport controls, never a second copy of the EPG guide.
-        self.programme_info_sidecar.store(false, Ordering::Release);
-        let mut preview: Element<'a, Message> = self.tv_preview(false);
-        if self.fullscreen_infobar_visible {
-            if let Some(playbar) = playbar.take() {
-                let overlay: Element<'_, Message> = widget::container(playbar)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_y(Alignment::End)
-                    .padding(12)
-                    .into();
-                preview = cosmic::iced::widget::Stack::new()
-                    .push(preview)
-                    .push(overlay)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into();
+        let preview_content: Element<'_, Message> = if self.teletext_visible {
+            if let Some(tiles) = &self.teletext_image {
+                video_image_view(tiles)
+            } else if let Some(frame) = &self.video_frame {
+                video_shader_view(frame, false)
+            } else {
+                widget::container(cosmic::iced::widget::Space::new())
+                    .width(Length::Fill).height(Length::Fill).into()
             }
+        } else if let Some(frame) = &self.video_frame {
+            video_shader_view(frame, false)
+        } else {
+            // Keep the preview surface visually clean while idle or tuning.
+            widget::container(cosmic::iced::widget::Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        };
+
+        // Render programme information as a true overlay over the live
+        // preview. The Info button controls this in windowed mode as well as
+        // fullscreen; it must not consume a separate row beside the video.
+        let mut preview_stack = cosmic::iced::widget::Stack::new()
+            .push(preview_content)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.playback_active
+            && self.selected_channel_page == Some(Page::Tv)
+            && (self.video_frame.is_none()
+                || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+        {
+            let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
+            const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
+            let mut indicator = widget::column::with_capacity(3).spacing(8)
+                .align_x(Alignment::Center)
+                .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
+                .push(widget::text::title3(if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
+            if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
+                indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
+                    .width(Length::Fixed(150.0)).height(Length::Fixed(84.0)));
+            } else if let Some(channel) = channel {
+                indicator = indicator.push(widget::text::title2(&channel.name));
+            }
+            let logo_panel = widget::container(indicator)
+                .padding([16, 22])
+                .width(Length::Shrink)
+                .style(|_| {
+                    widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.58)
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
+                            width: 1.0,
+                            radius: 16.0.into(),
+                        })
+                });
+            let overlay: Element<'_, Message> = widget::container(logo_panel)
+                .width(Length::Fill).height(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Fill)
+                .into();
+            preview_stack = preview_stack.push(overlay);
         }
+        if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
+            let percent = (self.volume * 100.0).round() as u32;
+            let filled = ((percent as usize * 16) / 100).min(16);
+            let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
+            let indicator: Element<'_, Message> = widget::container(
+                widget::text::title3(format!("{}  {percent}%  {meter}", if self.muted { "🔇" } else { "🔊" }))
+            )
+            .padding([10, 16])
+            .into();
+            let overlay: Element<'_, Message> = widget::container(indicator)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Start)
+                .padding(12)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
+        if self.programme_info_visible
+            && self.selected_channel_page == Some(Page::Tv)
+            && self.video_frame.is_some()
+            && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+        {
+            let overlay: Element<'_, Message> = widget::container(
+                self.programme_info_overlay()
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::End)
+            .into();
+            preview_stack = preview_stack.push(overlay);
+        }
+        let preview: Element<'_, Message> = widget::container(preview_stack)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into();
 
         // The channel browser is a full-height left rail. All TV workspace
         // controls and the live picture occupy the flexible area to its right.
         let mut right = widget::column::with_capacity(8)
             .push(toolbar);
-        // Keep the live picture at the top, then place the playback progress
-        // and play controls directly beneath it when not in fullscreen mode.
+        // The live picture starts directly below the page tabs. Keep labels
+        // and secondary controls beneath it so they never push video down.
         right = right.push(widget::container(preview)
             .width(Length::Fill)
             .height(Length::FillPortion(8))
             .center_x(Length::Fill)
-            .align_y(Alignment::Start));
-        if !self.fullscreen_infobar_visible {
-            if let Some(playbar) = playbar.take() {
-                right = right.push(playbar);
-            }
+            .center_y(Length::Fill));
+        // Keep programme progress and playback controls directly beneath the
+        // live picture in windowed mode; fullscreen owns its own overlay.
+        if let Some(playbar) = playbar {
+            right = right.push(playbar);
+        }
+        if let Some(frame) = &self.pip_frame {
+            let pip_content = video_shader_view(frame, false);
+            let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
+                .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
+            let pip_panel: Element<'_, Message> = widget::container(
+                widget::column::with_capacity(2)
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::text::caption(pip_label).width(Length::Fill))
+                        .push(widget::button::text("×").on_press(Message::StopPip))
+                        .align_y(Alignment::Center))
+                    .push(widget::container(pip_content)
+                        .width(Length::Fixed(320.0))
+                        .height(Length::Fixed(180.0)))
+                    .spacing(4)
+            ).padding(6).style(|_| widget::container::Style::default()
+                .background(cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.42)
+                ))).into();
+            right = right.push(widget::container(pip_panel).width(Length::Fill));
         }
         right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
@@ -4521,140 +3483,6 @@ impl TvApp {
             .height(Length::Fill)
             .into()
     }
-    fn tv_preview(&self, sidecar: bool) -> Element<'_, Message> {
-        let preview_content: Element<'_, Message> = if self.teletext_visible {
-            if let Some(tiles) = &self.teletext_image {
-                video_image_view(tiles)
-            } else {
-                widget::container(widget::text::body(format!(
-                    "Waiting for broadcast Teletext page {}…",
-                    self.teletext_page
-                )))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .style(|_| widget::container::Style::default()
-                        .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                        )))
-                    .into()
-            }
-        } else if let Some(frame) = &self.video_frame {
-            video_shader_view(frame, true, self.video_edge_crop_px)
-        } else {
-            widget::container(cosmic::iced::widget::Space::new())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|_| widget::container::Style::default()
-                    .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-                    )))
-                .into()
-        };
-
-        let mut preview_stack = cosmic::iced::widget::Stack::new()
-            .push(preview_content)
-            .width(Length::Fill)
-            .height(Length::Fill);
-        if self.playback_active
-            && self.selected_channel_page == Some(Page::Tv)
-            && (self.video_frame.is_none()
-                || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
-        {
-            let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
-            const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
-            let paused = self.playback_paused;
-            let mut indicator = widget::column::with_capacity(3).spacing(8)
-                .align_x(Alignment::Center)
-                .push(widget::text::title1(if paused { "Ⅱ" } else { BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()] }))
-                .push(widget::text::title3(if paused { "Paused" } else if self.video_frame.is_some() { "Rebuffering…" } else { "Buffering…" }));
-            if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
-                indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
-                    .width(Length::Fixed(150.0)).height(Length::Fixed(84.0)));
-            } else if let Some(channel) = channel {
-                indicator = indicator.push(widget::text::title2(&channel.name));
-            }
-            let logo_panel = widget::container(indicator)
-                .padding([16, 22])
-                .width(Length::Shrink)
-                .style(|_| widget::container::Style::default()
-                    .background(glass_background(0.66))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    }));
-            let overlay: Element<'_, Message> = widget::container(logo_panel)
-                .width(Length::Fill).height(Length::Fill)
-                .center_x(Length::Fill).center_y(Length::Fill)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-        }
-        if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, false, self.video_edge_crop_px);
-            let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
-                .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
-            let pip_panel: Element<'_, Message> = widget::container(
-                widget::column::with_capacity(2)
-                    .push(widget::row::with_capacity(2)
-                        .push(widget::text::caption(pip_label).width(Length::Fill))
-                        .push(widget::button::text("×").on_press(Message::StopPip))
-                        .align_y(Alignment::Center))
-                    .push(widget::container(pip_content).width(Length::Fixed(320.0)).height(Length::Fixed(180.0)))
-                    .spacing(4)
-            ).padding(6).style(|_| widget::container::Style::default()
-                .background(glass_background(0.62))
-                .border(cosmic::iced::Border {
-                    color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.30),
-                    width: 1.0,
-                    radius: 0.0.into(),
-                })).into();
-            let pip_overlay: Element<'_, Message> = widget::container(pip_panel)
-                .width(Length::Fill).height(Length::Fill)
-                .align_x(Alignment::End).align_y(Alignment::Start).padding(12).into();
-            preview_stack = preview_stack.push(pip_overlay);
-        }
-        if self.volume_indicator_until.is_some_and(|deadline| Instant::now() < deadline) {
-            let percent = (self.volume * 100.0).round() as u32;
-            let filled = ((percent as usize * 16) / 100).min(16);
-            let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(16 - filled));
-            let indicator: Element<'_, Message> = widget::container(
-                widget::text::title3(format!("{}  {percent}%  {meter}", if self.muted { "🔇" } else { "🔊" }))
-            )
-                .padding([10, 16])
-                .into();
-            let overlay: Element<'_, Message> = widget::container(indicator)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Start)
-                .padding(12)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-        }
-        let info_visible = self.programme_info_visible
-            && self.selected_channel_page == Some(Page::Tv);
-        if info_visible && !sidecar {
-            let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(Alignment::End)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-        }
-        let video: Element<'_, Message> = widget::container(preview_stack)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .align_y(Alignment::Start)
-            .into();
-        // Programme details remain an overlay on the live picture; the
-        // playback bar is laid out by channel_page beneath the video.
-        let _ = sidecar;
-        video
-    }
-
     fn guide_page(&self) -> Element<'_, Message> {
         widget::responsive(move |size| {
         let now = chrono::Utc::now().timestamp();
@@ -4691,6 +3519,23 @@ impl TvApp {
                 if !query.is_empty() && !searchable.contains(&query) { continue; }
                 shown += 1;
 
+                let logo: Element<'_, Message> = channel.logo.as_ref()
+                    .map(|path| {
+                        let handle = cosmic::iced::widget::image::Handle::from_path(path.clone());
+                        widget::image(handle).width(62).height(44).into()
+                    })
+                    .unwrap_or_else(|| widget::container(widget::text::title3("TV"))
+                        .width(62).height(44).center_x(Length::Fill).center_y(Length::Fill).into());
+                let channel_cell = widget::button::custom(
+                    widget::row::with_capacity(2)
+                        .push(logo)
+                        .push(widget::text::body(&channel.name))
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                )
+                    .on_press(Message::GuideSelectChannel(channel_index))
+                    .width(Length::Fixed(190.0));
+
                 let mut timeline = widget::row::with_capacity(programmes.len().saturating_mul(2).saturating_add(1))
                     .spacing(0);
                 let mut cursor = window_start;
@@ -4718,52 +3563,32 @@ impl TvApp {
                     let progress = if is_current {
                         (now.saturating_sub(programme.start) as f64 / programme.duration_seconds().max(1) as f64).clamp(0.0, 1.0) as f32
                     } else { 0.0 };
-                    let active_schedule = self.scheduled_recordings.iter().find(|job|
-                        job.programme_id == programme.id
-                            && matches!(job.status.as_str(), "pending" | "starting" | "recording")
-                    );
-                    let schedule_controls: Element<'_, Message> = if let Some(job) = active_schedule {
-                        let label = if job.status == "pending" {
-                            let remaining = job.starts_at.saturating_sub(job.pre_roll_seconds)
-                                .saturating_sub(now).max(0);
-                            format!("Scheduled · starts in {}:{:02}", remaining / 60, remaining % 60)
-                        } else { "Recording in progress".into() };
-                        widget::text::caption(label).into()
-                    } else {
-                        widget::row::with_capacity(3)
-                            .push(widget::button::text("Remind")
-                                .on_press(Message::SetReminder(programme_index)))
-                            .push(widget::button::text("Record · −15m / +30m")
-                                .on_press(Message::ScheduleRecording(programme_index, 900)))
-                            .spacing(4).into()
-                    };
-                    let card = widget::column::with_capacity(4)
+                    let mut card = widget::column::with_capacity(4)
                         .push(widget::button::text(&programme.title)
                             .on_press(Message::GuideSelectChannel(channel_index)))
                         .push(widget::text::caption(format!("{start_label}–{end_label}")))
-                        .push(schedule_controls);
-                    // The current programme's card background itself is the
-                    // progress indicator: it gradually blends from the neutral
-                    // card colour toward the active COSMIC accent as playback
-                    // advances. This avoids a separate bar in the guide.
-                    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
-                    let progress_background = cosmic::iced::Color::from_rgba(
-                        0.14 + (accent.r - 0.14) * progress,
-                        0.17 + (accent.g - 0.17) * progress,
-                        0.20 + (accent.b - 0.20) * progress,
-                        0.72,
-                    );
-                    let programme_surface = if is_current {
-                        progress_background.scale_alpha(0.78)
-                    } else {
-                        cosmic::iced::Color::from_rgba(0.18, 0.21, 0.25, 0.48)
-                    };
+                        .push(widget::button::text("Remind me")
+                            .on_press(Message::SetReminder(programme_index)));
+                    if is_current {
+                        card = card.push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
+                    }
                     timeline = timeline.push(widget::container(card.spacing(2))
                         .width(Length::Fixed(width - 4.0))
                         .height(Length::Fill)
                         .padding([5, 5])
                         .style(move |_| widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(programme_surface))));
+                            .background(cosmic::iced::Background::Color(
+                                if is_current {
+                                    cosmic::iced::Color::from_rgba(0.20, 0.28, 0.34, 0.72)
+                                } else {
+                                    cosmic::iced::Color::from_rgba(0.14, 0.17, 0.20, 0.62)
+                                }
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, if is_current { 0.42 } else { 0.22 }),
+                                width: 1.0,
+                                radius: 6.0.into(),
+                            })));
                     cursor = cursor.max(visible_end);
                 }
                 if cursor < window_end {
@@ -4772,21 +3597,27 @@ impl TvApp {
                 }
                 let timeline_cell = widget::container(timeline)
                     .width(Length::Fixed(timeline_width))
-                    .height(Length::Fixed(124.0))
+                    .height(Length::Fixed(76.0))
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.14, 0.17, 0.21, 0.38)
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.30)
                         )));
-                rows = rows.push(widget::container(timeline_cell)
-                    .padding([4, 6]).width(Length::Fill)
+                rows = rows.push(widget::container(
+                    widget::row::with_capacity(2)
+                        .push(channel_cell)
+                        .push(timeline_cell)
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                ).padding([4, 6]).width(Length::Fill)
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.12)
+                            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.22)
                         ))));
             }
         }
 
-        let mut time_axis = widget::row::with_capacity(window_hours as usize);
+        let mut time_axis = widget::row::with_capacity(2 + window_hours as usize);
+        time_axis = time_axis.push(widget::Space::new().width(Length::Fixed(198.0)));
         for step in 0..window_hours {
             let timestamp = window_start + step * 3600;
             let label = chrono::DateTime::from_timestamp(timestamp, 0)
@@ -4803,40 +3634,27 @@ impl TvApp {
                 "{shown} channel(s) · {} to {} · XMLTV and DVB EIT",
                 range_label(window_start), range_label(window_end)
             )))
-            .push(widget::row::with_capacity(4)
+            .push(widget::row::with_capacity(5)
                 .push(widget::button::text("Earlier").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_sub(window_hours))))
                 .push(widget::button::text("Now").on_press(Message::GuideTimeChanged(0)))
                 .push(widget::button::text("Later").on_press(Message::GuideTimeChanged(self.guide_time_offset_hours.saturating_add(window_hours))))
+                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .push(widget::button::text(if self.guide_search_visible { "Hide search" } else { "Search" })
                     .on_press(Message::ToggleGuideSearch))
-                .spacing(8))
-            .spacing(8)
-            .height(Length::Fill);
+                .spacing(8));
         if self.guide_search_visible {
-            content = content.push(
-                widget::text_input("Search channels or programmes…", &self.guide_search)
-                    .on_input(Message::GuideSearchChanged)
-                    .width(Length::Fill)
-            );
+            content = content.push(widget::text_input("Search channels or programmes…", &self.guide_search)
+                .on_input(Message::GuideSearchChanged).width(Length::Fill));
         }
         content = content
             .push(time_axis)
-            .push(widget::scrollable(rows).height(Length::Fill));
+            .push(widget::scrollable(rows).height(Length::Fill))
+            .spacing(8)
+            .height(Length::Fill);
         if shown == 0 {
             content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
         }
-        let guide_channels = self.channel_list(&self.tv_channels, Page::Guide);
-        widget::row::with_capacity(2)
-            .push(widget::container(guide_channels)
-                .width(Length::Fixed(196.0))
-                .height(Length::Fill))
-            .push(widget::container(content)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([0, 0, 0, 12]))
-            .spacing(0)
-            .height(Length::Fill)
-            .into()
+        content.width(Length::Fill).into()
         })
         .into()
     }
@@ -4857,8 +3675,8 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .spacing(10);
 
-        let timeshift_location: Element<'_, Message> = if self.timeshift_in_memory {
-            widget::text::body("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
+        let timeshift_location: Element<'_, Message> = if self.timeshift_ram {
+            widget::text::caption("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
         } else {
             widget::text_input("/path/to/timeshift", &self.timeshift_directory)
                 .on_input(Message::TimeshiftDirectoryChanged)
@@ -4866,99 +3684,35 @@ impl TvApp {
                 .into()
         };
 
-        let playback = widget::column::with_capacity(24)
-            .push(widget::row::with_capacity(2)
-                .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
-                .push(widget::text::body("Enable timeshift (continuously retains live TV for rewind/pause)"))
-                .spacing(8).align_y(Alignment::Center))
-            .push(widget::row::with_capacity(2)
-                .push(widget::checkbox(self.timeshift_in_memory).on_toggle(Message::SetTimeshiftInMemory))
-                .push(widget::text::body("Use RAM-backed storage (tmpfs; up to 8 GiB, no continuous SSD writes)"))
-                .spacing(8).align_y(Alignment::Center))
+        let playback = widget::column::with_capacity(2)
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
                     .width(Length::Fixed(110.0)))
                 .push(widget::button::text("Wired · 500 ms")
                     .on_press(Message::NetworkBufferChanged("500".into())))
-                .push(widget::button::text("Wi-Fi · 900 ms")
-                    .on_press(Message::NetworkBufferChanged("900".into())))
+                .push(widget::button::text("Wi-Fi · 1000 ms")
+                    .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP RTP jitter delay. This is how long GStreamer can wait for reordered or delayed network packets before declaring them late. A larger value tolerates more Wi-Fi jitter but adds channel-start and live latency; a smaller value responds faster but is less forgiving of packet delay. Recommended starting points: 500 ms wired, 900 ms Wi-Fi. It does not change picture resolution or bitrate. Changes apply on the next channel tune."))
-            .push(widget::divider::horizontal::default())
-            .push(widget::text::title3("Picture edge crop"))
-            .push(widget::row::with_capacity(5)
-                .push(widget::button::text(if self.video_edge_crop_px == 0 { "✓ Off" } else { "Off" })
-                    .on_press(Message::VideoEdgeCropChanged(0)))
-                .push(widget::button::text(if self.video_edge_crop_px == 2 { "✓ 2 px" } else { "2 px" })
-                    .on_press(Message::VideoEdgeCropChanged(2)))
-                .push(widget::button::text(if self.video_edge_crop_px == 4 { "✓ 4 px" } else { "4 px" })
-                    .on_press(Message::VideoEdgeCropChanged(4)))
-                .push(widget::button::text(if self.video_edge_crop_px == 6 { "✓ 6 px" } else { "6 px" })
-                    .on_press(Message::VideoEdgeCropChanged(6)))
-                .push(widget::button::text(if self.video_edge_crop_px == 8 { "✓ 8 px" } else { "8 px" })
-                    .on_press(Message::VideoEdgeCropChanged(8)))
-                .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("Crops a narrow strip from the top and bottom edges of the displayed picture to hide broadcast-line noise or unstable edge pixels. This is a display-only crop: the decoded stream, audio, recordings and source resolution are unchanged. Start with 2 or 4 pixels; increase only if flicker remains. Off preserves every source row. The crop is applied immediately."))
-            .push(widget::divider::horizontal::default())
-            .push(widget::text::title3("Deinterlacing"))
-            .push(widget::text::caption("Broadcast TV often sends interlaced pictures: alternating fields contain different moments in time. Deinterlacing reconstructs a progressive frame for the display. The choice affects fine horizontal detail, moving edges, combing and CPU use; it does not upscale the source or invent lost resolution."))
-            .push(widget::text::body("Processing mode"))
+            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::title3("Timeshift"))
             .push(widget::row::with_capacity(2)
-                .push(widget::button::text(if self.deinterlace_mode == "auto" { "✓ Automatic" } else { "Automatic" })
-                    .on_press(Message::DeinterlaceModeChanged("auto".into())))
-                .push(widget::button::text(if self.deinterlace_mode == "auto-strict" { "✓ Strict automatic" } else { "Strict automatic" })
-                    .on_press(Message::DeinterlaceModeChanged("auto-strict".into())))
-                .spacing(6).align_y(Alignment::Center))
+                .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
+                .push(widget::text::body("Enable timeshift rewind"))
+                .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
-                .push(widget::button::text(if self.deinterlace_mode == "interlaced" { "✓ Force deinterlace" } else { "Force deinterlace" })
-                    .on_press(Message::DeinterlaceModeChanged("interlaced".into())))
-                .push(widget::button::text(if self.deinterlace_mode == "disabled" { "✓ Off" } else { "Off" })
-                    .on_press(Message::DeinterlaceModeChanged("disabled".into())))
-                .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("Automatic uses GStreamer's best-effort detection of interlaced stream flags and is a good choice for mixed progressive/interlaced playlists. Strict automatic only processes streams explicitly marked interlaced. Force deinterlace processes every frame, even if the broadcaster marks it progressive; this is the current live-TV default because it avoids missing interlaced content with unreliable flags, but it can soften genuinely progressive video. Off passes fields through untouched; it may look crisp on progressive channels but interlaced channels can show comb-like edges and uneven motion."))
-            .push(widget::text::body("Deinterlacing algorithm"))
-            .push(widget::row::with_capacity(3)
-                .push(widget::button::text(if self.deinterlace_method == "yadif" { "✓ YADIF" } else { "YADIF" })
-                    .on_press(Message::DeinterlaceMethodChanged("yadif".into())))
-                .push(widget::button::text(if self.deinterlace_method == "tomsmocomp" { "✓ TomsMoComp" } else { "TomsMoComp" })
-                    .on_press(Message::DeinterlaceMethodChanged("tomsmocomp".into())))
-                .push(widget::button::text(if self.deinterlace_method == "greedyh" { "✓ GreedyH" } else { "GreedyH" })
-                    .on_press(Message::DeinterlaceMethodChanged("greedyh".into())))
-                .spacing(6).align_y(Alignment::Center))
-            .push(widget::row::with_capacity(3)
-                .push(widget::button::text(if self.deinterlace_method == "greedyl" { "✓ GreedyL" } else { "GreedyL" })
-                    .on_press(Message::DeinterlaceMethodChanged("greedyl".into())))
-                .push(widget::button::text(if self.deinterlace_method == "linear" { "✓ Linear" } else { "Linear" })
-                    .on_press(Message::DeinterlaceMethodChanged("linear".into())))
-                .push(widget::button::text(if self.deinterlace_method == "scalerbob" { "✓ Bob" } else { "Bob" })
-                    .on_press(Message::DeinterlaceMethodChanged("scalerbob".into())))
-                .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("YADIF is the recommended default: an adaptive spatial/temporal algorithm that balances fine detail, moving edges and processing cost. TomsMoComp uses motion search to reconstruct moving areas and can retain detail, but is more computationally demanding. GreedyH is an advanced motion-adaptive detector; GreedyL is its simpler, lighter variant. Linear interpolates missing lines with low processing cost, but tends to soften small lettering and thin horizontal detail. Bob (scalerbob) doubles lines from each field for fluid field-rate motion; it is simple and can look softer or show line twitter. The best result depends on the broadcaster's field flags and content. Changes are saved immediately and take effect on the next channel tune."))
-            .push(widget::text::body("Field order"))
-            .push(widget::row::with_capacity(3)
-                .push(widget::button::text(if self.deinterlace_field_order == "auto" { "✓ Automatic" } else { "Automatic" })
-                    .on_press(Message::DeinterlaceFieldOrderChanged("auto".into())))
-                .push(widget::button::text(if self.deinterlace_field_order == "tff" { "✓ Top first" } else { "Top first" })
-                    .on_press(Message::DeinterlaceFieldOrderChanged("tff".into())))
-                .push(widget::button::text(if self.deinterlace_field_order == "bff" { "✓ Bottom first" } else { "Bottom first" })
-                    .on_press(Message::DeinterlaceFieldOrderChanged("bff".into())))
-                .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("Field order describes which alternating picture field was captured first. Automatic lets GStreamer use the stream metadata and is correct for most channels. If motion looks like it judders or edges comb despite the right algorithm, try Top first or Bottom first; the wrong choice can make motion look worse. Leave this on Automatic unless you have a channel-specific problem. This is separate from the processing mode above."))
-            .push(widget::text::title3("Timeshift storage"))
+                .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
+                .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
+                .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
-                .push(widget::text_input(if self.timeshift_in_memory { "1–8 GiB" } else { "1–16 GiB" }, &self.timeshift_capacity_gib)
+                .push(widget::text_input("2", &self.timeshift_capacity_gib)
                     .on_input(Message::TimeshiftCapacityChanged)
                     .width(Length::Fixed(80.0)))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::button::text("Apply timeshift storage settings")
                 .on_press(Message::ApplyTimeshiftSettings))
-            .push(widget::text::caption(if self.timeshift_in_memory {
-                "RAM mode stores the circular rewind buffer in Linux /dev/shm (tmpfs), allocating memory as data arrives rather than reserving the full amount. The configured limit is capped at 8 GiB and is also constrained by your system's /dev/shm size and available memory. Buffer contents are temporary and disappear when the system restarts; permanent recordings remain on disk. Changes apply on the next channel tune."
-            } else {
-                "Disk mode writes the live transport stream to a bounded circular cache so you can rewind and pause live TV. Disable timeshift to avoid continuous buffer writes; playback then goes directly from the network to the player and rewind/start-of-buffer controls are unavailable. Changes apply on the next channel tune."
-            }))
+            .push(widget::text::caption(if !self.timeshift_enabled { "Timeshift is disabled; live playback bypasses the timeshift store." } else if self.timeshift_ram { "RAM timeshift uses a bounded temporary cache in /dev/shm. It is lost when the app or system stops; actual rewind duration depends on channel bitrate. Ensure /dev/shm has enough free space." } else { "Disk timeshift uses a bounded circular cache. Capacity is 1–16 GiB; old transport data is overwritten as the ring fills. Changes apply to the next tuned channel." }))
             .spacing(8);
 
         let recordings = widget::column::with_capacity(8)
@@ -5056,13 +3810,9 @@ impl TvApp {
             .spacing(10);
 
         let guide = widget::column::with_capacity(3)
-            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT can also be collected in the background by scanning each unique SAT>IP multiplex. The scanner releases its tuner after each sweep and never pre-empts live playback."))
+            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
-            .push(widget::row::with_capacity(2)
-                .push(widget::checkbox(self.epg_scan_during_live).on_toggle(Message::SetEpgScanDuringLive))
-                .push(widget::text::body("Continue EPG scanning during live TV when enough spare tuners are available"))
-                .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("When enabled, the scanner may use a separate tuner during playback only when the server reports at least three tuners. It always uses try_tune(), yields when no tuner is free, and never takes a tuner from live playback. This leaves capacity for live channel changes and another tuner task."))
+            .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
             .spacing(8);
 
         let sections = widget::column::with_capacity(6)
@@ -5074,11 +3824,11 @@ impl TvApp {
             .push(settings_section("PROGRAMME GUIDE", "EPG imports and background guide collection", guide.into()))
             .spacing(14);
 
-        widget::scrollable(widget::column::with_capacity(3)
+        widget::scrollable(widget::column::with_capacity(2)
             .push(widget::text::title1("Settings"))
-            .push(widget::text::caption("Application behaviour, playback, recordings and TV sources"))
+            .push(widget::text::caption("Interface, playback, recordings, channels and programme guide"))
             .push(sections.spacing(14))
-            .spacing(12))
+            .spacing(16))
             .height(Length::Fill)
             .into()
     }
@@ -5104,7 +3854,9 @@ fn settings_section<'a>(
     .width(Length::Fill)
     .padding([14, 16])
     .style(|_| widget::container::Style::default()
-        .background(glass_background(0.50)))
+        .background(cosmic::iced::Background::Color(
+            cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.48)
+        )))
     .into()
 }
 
@@ -5116,7 +3868,6 @@ fn settings_section<'a>(
 struct VideoProgram {
     frame: VideoFrame,
     top_aligned: bool,
-    edge_crop_px: u8,
 }
 
 impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
@@ -5129,7 +3880,7 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
         _cursor: cosmic::iced::mouse::Cursor,
         _bounds: cosmic::iced::Rectangle,
     ) -> Self::Primitive {
-        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned, edge_crop_px: self.edge_crop_px }
+        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned }
     }
 }
 
@@ -5137,23 +3888,130 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
 struct VideoPrimitive {
     frame: VideoFrame,
     top_aligned: bool,
-    edge_crop_px: u8,
 }
 
-struct VideoGpuFrame {
-    texture: wgpu::Texture,
-    bind_group: wgpu::BindGroup,
-    uniform_buffer: wgpu::Buffer,
-    texture_size: (u32, u32),
-    last_uploaded_frame: Option<(u64, usize)>,
+impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
+    type Pipeline = VideoPipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Self::Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &cosmic::iced::Rectangle,
+        _viewport: &cosmic::iced::widget::shader::Viewport,
+    ) {
+        let width = self.frame.width;
+        let height = self.frame.height;
+        if width == 0 || height == 0
+            || self.frame.pixels.len() != width as usize * height as usize * 4
+        {
+            return;
+        }
+
+        if pipeline.texture_size != Some((width, height)) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("COSMIC FRITZ TV live video"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("COSMIC FRITZ TV video bind group"),
+                layout: &pipeline.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&pipeline.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: pipeline.uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            pipeline.texture = Some(texture);
+            pipeline.bind_group = Some(bind_group);
+            pipeline.texture_size = Some((width, height));
+            pipeline.last_uploaded_sequence = None;
+        }
+
+        // Iced may prepare this primitive again for window, overlay, or expose
+        // redraws even when the decoder has not produced a new frame. Avoid
+        // uploading the same multi-megabyte RGBA buffer on every redraw.
+        if pipeline.last_uploaded_sequence != Some(self.frame.sequence) {
+            if let Some(texture) = &pipeline.texture {
+                queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                self.frame.pixels.as_slice(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                );
+            }
+            pipeline.last_uploaded_sequence = Some(self.frame.sequence);
+        }
+
+        let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
+        let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
+            / self.frame.par_d.max(1) as f32)
+            / height as f32;
+        let mut uniform = Vec::with_capacity(16);
+        for value in [screen_aspect, image_aspect, if self.top_aligned { 1.0_f32 } else { 0.0_f32 }, 0.0_f32] {
+            uniform.extend_from_slice(&value.to_ne_bytes());
+        }
+        queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
+    }
+
+    fn draw(
+        &self,
+        pipeline: &Self::Pipeline,
+        render_pass: &mut wgpu::RenderPass<'_>,
+    ) -> bool {
+        let Some(bind_group) = pipeline.bind_group.as_ref() else {
+            return false;
+        };
+        render_pass.set_pipeline(&pipeline.render_pipeline);
+        render_pass.set_bind_group(0, bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
+        true
+    }
 }
 
 struct VideoPipeline {
     render_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    uniform_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    target_srgb: bool,
-    frames: HashMap<u64, VideoGpuFrame>,
+    texture: Option<wgpu::Texture>,
+    bind_group: Option<wgpu::BindGroup>,
+    texture_size: Option<(u32, u32)>,
+    last_uploaded_sequence: Option<u64>,
 }
 
 impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
@@ -5166,13 +4024,9 @@ impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
 struct VideoUniforms {
     screen_aspect: f32,
     image_aspect: f32,
-    top_aligned: f32,
-    target_srgb: f32,
-    crop_y_fraction: f32,
-    padding0: f32,
-    padding1: f32,
-    padding2: f32,
+    padding: vec2<f32>,
 };
+
 @group(0) @binding(0) var video_texture: texture_2d<f32>;
 @group(0) @binding(1) var video_sampler: sampler;
 @group(0) @binding(2) var<uniform> video_uniforms: VideoUniforms;
@@ -5200,11 +4054,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     return output;
 }
 
-fn linear_to_srgb(value: f32) -> f32 {
-    if (value <= 0.0031308) { return value * 12.92; }
-    return 1.055 * pow(max(value, 0.0), 1.0 / 2.4) - 0.055;
-}
-
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var uv = input.uv;
@@ -5213,31 +4062,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         uv.x = (uv.x - 0.5) / content_width + 0.5;
     } else {
         let content_height = video_uniforms.screen_aspect / video_uniforms.image_aspect;
-        if (video_uniforms.top_aligned > 0.5) {
+        if (video_uniforms.padding.x > 0.5) {
             uv.y = uv.y / content_height;
         } else {
             uv.y = (uv.y - 0.5) / content_height + 0.5;
         }
     }
-    uv.y = video_uniforms.crop_y_fraction + uv.y * (1.0 - 2.0 * video_uniforms.crop_y_fraction);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        // Letterbox areas use the same translucent glass tint as the surrounding UI.\n        return vec4<f32>(0.16, 0.19, 0.22, 0.58);
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    var rgba = textureSample(video_texture, video_sampler, uv);
-    if (video_uniforms.target_srgb < 0.5) {
-        rgba = vec4<f32>(
-            linear_to_srgb(rgba.r),
-            linear_to_srgb(rgba.g),
-            linear_to_srgb(rgba.b),
-            rgba.a
-        );
-    }
-    return rgba;
+    return textureSample(video_texture, video_sampler, uv);
 }
 "#;
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("COSMIC FRITZ TV RGBA video layout"),
+            label: Some("COSMIC FRITZ TV video layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -5267,6 +4106,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 },
             ],
         });
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("COSMIC FRITZ TV video uniforms"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("COSMIC FRITZ TV video sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -5277,7 +4122,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             ..Default::default()
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("COSMIC FRITZ TV RGBA video shader"),
+            label: Some("COSMIC FRITZ TV video shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER)),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -5289,143 +4134,47 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             label: Some("COSMIC FRITZ TV video pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader, entry_point: Some("vs_main"),
-                compilation_options: Default::default(), buffers: &[],
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
             },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader, entry_point: Some("fs_main"),
+                module: &shader,
+                entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format, blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         });
+
         Self {
             render_pipeline,
             bind_group_layout,
+            uniform_buffer,
             sampler,
-            target_srgb: matches!(format, wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb),
-            frames: HashMap::new(),
+            texture: None,
+            bind_group: None,
+            texture_size: None,
+            last_uploaded_sequence: None,
         }
     }
 }
 
-impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
-    type Pipeline = VideoPipeline;
-
-    fn prepare(
-        &self,
-        pipeline: &mut Self::Pipeline,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        bounds: &cosmic::iced::Rectangle,
-        _viewport: &cosmic::iced::widget::shader::Viewport,
-    ) {
-        let width = self.frame.width;
-        let height = self.frame.height;
-        if width == 0 || height == 0 { return; }
-        let expected_len = width as usize * height as usize * 4;
-        if self.frame.pixels.len() != expected_len { return; }
-
-        let stream_id = self.frame.stream_id;
-        let needs_resources = pipeline.frames.get(&stream_id)
-            .map_or(true, |frame| frame.texture_size != (width, height));
-        if needs_resources {
-            if !pipeline.frames.contains_key(&stream_id) && pipeline.frames.len() >= 4 {
-                if let Some(oldest_key) = pipeline.frames.keys().copied().find(|key| *key != stream_id) {
-                    pipeline.frames.remove(&oldest_key);
-                }
-            }
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("COSMIC FRITZ TV RGBA frame"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("COSMIC FRITZ TV per-stream video uniforms"),
-                size: 32,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("COSMIC FRITZ TV per-stream video bind group"),
-                layout: &pipeline.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&pipeline.sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: uniform_buffer.as_entire_binding() },
-                ],
-            });
-            pipeline.frames.insert(stream_id, VideoGpuFrame {
-                texture, bind_group, uniform_buffer, texture_size: (width, height), last_uploaded_frame: None,
-            });
-        }
-
-        let Some(resources) = pipeline.frames.get_mut(&stream_id) else { return; };
-        let frame_identity = (self.frame.sequence, Arc::as_ptr(&self.frame.pixels) as usize);
-        if resources.last_uploaded_frame != Some(frame_identity) {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &resources.texture, mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
-                },
-                self.frame.pixels.as_slice(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height),
-                },
-                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            );
-            resources.last_uploaded_frame = Some(frame_identity);
-        }
-
-        let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
-        let crop_px = self.edge_crop_px.min((height.saturating_sub(2) / 2) as u8) as f32;
-        let crop_fraction = crop_px / height.max(1) as f32;
-        let visible_height = (height as f32 - 2.0 * crop_px).max(1.0);
-        let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
-            / self.frame.par_d.max(1) as f32) / visible_height;
-        let values = [
-            screen_aspect, image_aspect,
-            if self.top_aligned { 1.0 } else { 0.0 },
-            if pipeline.target_srgb { 1.0 } else { 0.0 },
-            crop_fraction, 0.0, 0.0, 0.0,
-        ];
-        let mut uniform = [0u8; 32];
-        for (index, value) in values.into_iter().enumerate() {
-            uniform[index * 4..index * 4 + 4].copy_from_slice(&value.to_ne_bytes());
-        }
-        queue.write_buffer(&resources.uniform_buffer, 0, &uniform);
-    }
-
-    fn draw(
-        &self,
-        pipeline: &Self::Pipeline,
-        render_pass: &mut wgpu::RenderPass<'_>,
-    ) -> bool {
-        let Some(resources) = pipeline.frames.get(&self.frame.stream_id) else { return false; };
-        render_pass.set_pipeline(&pipeline.render_pipeline);
-        render_pass.set_bind_group(0, &resources.bind_group, &[]);
-        render_pass.draw(0..3, 0..1);
-        true
-    }
-}
-
-fn video_shader_view(frame: &VideoFrame, top_aligned: bool, edge_crop_px: u8) -> Element<'_, Message> {
+fn video_shader_view(frame: &VideoFrame, top_aligned: bool) -> Element<'_, Message> {
     // The shader fills the viewport and preserves display aspect ratio. In
     // fullscreen, unused vertical space stays below the picture instead of
     // centring the image; windowed preview remains centred.
     let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
-        VideoProgram { frame: frame.clone(), top_aligned, edge_crop_px },
+        VideoProgram { frame: frame.clone(), top_aligned },
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -5433,11 +4182,7 @@ fn video_shader_view(frame: &VideoFrame, top_aligned: bool, edge_crop_px: u8) ->
     let container = widget::container(video)
         .width(Length::Fill)
         .height(Length::Fill)
-        .center_x(Length::Fill)
-        .style(|_| widget::container::Style::default()
-            .background(cosmic::iced::Background::Color(
-                cosmic::iced::Color::from_rgba(0.10, 0.12, 0.15, 0.48)
-            )));
+        .center_x(Length::Fill);
     if top_aligned {
         container.align_y(Alignment::Start).into()
     } else {
@@ -5546,44 +4291,11 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
 }
 
 fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
-    let resolution = if stats.video_width > 0 && stats.video_height > 0 {
-        format!("{}×{}", stats.video_width, stats.video_height)
-    } else {
-        "no decoded frame yet".to_owned()
-    };
-    let frame_rate = match (stats.video_observed_fps, stats.video_average_fps) {
-        (Some(observed), Some(caps)) => format!(
-            "{observed:.1} fps appsink / {:.1} decoder / {:.1} deinterlaced / {caps:.1} caps",
-            stats.decoder_output_fps.unwrap_or(0.0),
-            stats.deinterlace_output_fps.unwrap_or(0.0)
-        ),
-        (Some(observed), None) => format!("{observed:.1} fps observed"),
-        (None, Some(caps)) => format!("caps {caps:.1} fps / measuring"),
-        (None, None) => "fps n/a".to_owned(),
-    };
-    let video_age = stats.video_last_buffer_age_ms
-        .map(|age| format!("video age {age}ms"))
-        .unwrap_or_else(|| "video not flowing".to_owned());
-    let audio_flow = match (stats.audio_observed_buffers_per_sec, stats.audio_last_buffer_age_ms) {
-        (Some(rate), Some(age)) => format!(
-            "audio {rate:.0} buffers/s, {} total/{}KiB, age {age}ms",
-            stats.audio_buffers, stats.audio_bytes / 1024
-        ),
-        (_, None) => "audio not flowing".to_owned(),
-        (None, Some(age)) => format!("audio {} buffers, age {age}ms", stats.audio_buffers),
-    };
     let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
-    let transport = if stats.jitter_latency_ms > 0 {
-        format!(
-            " · RTP lost {} late {} dup {} · jitter {:.1}ms",
-            stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
-        )
-    } else {
-        String::new()
-    };
     format!(
-        "{} decoded · {} · {} · {} · {} · {} dropped{}",
-        stats.video_rendered, resolution, frame_rate, video_age, audio_flow, stats.video_dropped, transport
+        "{} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
+        stats.video_rendered, stats.video_dropped,
+        stats.jitter_lost, stats.jitter_late, stats.jitter_duplicates, jitter_ms
     )
 }
 
@@ -5601,7 +4313,6 @@ fn status_row(
     buffer_detail: &str,
     frame_detail: &str,
     available_width: f32,
-    pip_active: bool,
 ) -> Element<'static, Message> {
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
@@ -5615,20 +4326,12 @@ fn status_row(
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     primary = primary
-        .push(widget::text::caption(compact_status.clone()).width(Length::Fill))
+        .push(widget::text::caption(compact_status).width(Length::Fill))
         .push(widget::text::caption(bitrate.to_owned()))
          .push(widget::button::text("Copy").on_press(Message::CopyStatus))
         .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
         .spacing(8)
         .align_y(Alignment::Center);
-    if pip_active {
-        return widget::row::with_capacity(3)
-            .push(widget::text::caption(buffer_state.to_owned()))
-            .push(widget::text::caption(compact_status).width(Length::Fill))
-            .push(widget::text::caption(truncate_status(bitrate, 12)))
-            .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
-            .spacing(8).align_y(Alignment::Center).into();
-    }
     let diagnostics = widget::row::with_capacity(3)
         .push(widget::text::caption(buffer_state.to_owned()))
         .push(widget::text::caption(compact_buffer).width(Length::Fill))
@@ -6367,41 +5070,6 @@ mod xmltv_encoding_tests {
     }
 }
 
-fn weekday_name(day: u8) -> &'static str {
-    match day {
-        0 => "Monday", 1 => "Tuesday", 2 => "Wednesday", 3 => "Thursday",
-        4 => "Friday", 5 => "Saturday", 6 => "Sunday", _ => "Every day",
-    }
-}
-
-fn weekday_from_label(label: &str) -> Option<u8> {
-    match label {
-        "Monday" => Some(0), "Tuesday" => Some(1), "Wednesday" => Some(2),
-        "Thursday" => Some(3), "Friday" => Some(4), "Saturday" => Some(5),
-        "Sunday" => Some(6), _ => None,
-    }
-}
-
-fn local_weekday(timestamp: i64) -> u8 {
-    chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|value| value.with_timezone(&chrono::Local).weekday().num_days_from_monday() as u8)
-        .unwrap_or(0)
-}
-
-/// Match a complete title or a title followed by EPG episode details.
-/// Token-prefix matching avoids false positives such as "Show" matching "Showtime".
-fn recording_title_matches(search_title: &str, epg_title: &str) -> bool {
-    let tokens = |value: &str| -> Vec<String> {
-        value.split(|ch: char| !ch.is_alphanumeric())
-            .filter(|token| !token.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let search = tokens(search_title);
-    let epg = tokens(epg_title);
-    !search.is_empty() && epg.len() >= search.len() && epg[..search.len()] == search
-}
-
 fn load_recording_rules() -> Vec<RecordingRule> {
     app_data_dir().ok()
         .and_then(|dir| Store::open(dir.join("tv.sqlite3")).ok())
@@ -6462,6 +5130,25 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn load_timeshift_enabled() -> bool {
+    app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("timeshift-enabled")).ok())
+        .map(|value| value.trim() == "true").unwrap_or(true)
+}
+fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-enabled"), enabled.to_string()).map_err(|error| error.to_string())
+}
+fn load_timeshift_ram() -> bool {
+    app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("timeshift-ram")).ok())
+        .map(|value| value.trim() == "true").unwrap_or(false)
+}
+fn save_timeshift_ram(ram: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-ram"), ram.to_string()).map_err(|error| error.to_string())
+}
+
 fn load_timeshift_directory() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-directory")).ok())
@@ -6478,34 +5165,6 @@ fn save_timeshift_directory(directory: &str) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("timeshift-directory"), path.to_string_lossy().as_bytes())
-        .map_err(|error| error.to_string())
-}
-
-fn load_timeshift_enabled() -> bool {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-enabled")).ok())
-        .map(|value| value.trim() != "false" && value.trim() != "0")
-        .unwrap_or(true)
-}
-
-fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("timeshift-enabled"), if enabled { "true" } else { "false" })
-        .map_err(|error| error.to_string())
-}
-
-fn load_timeshift_in_memory() -> bool {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-in-memory")).ok())
-        .map(|value| value.trim() == "true" || value.trim() == "1")
-        .unwrap_or(false)
-}
-
-fn save_timeshift_in_memory(enabled: bool) -> Result<(), String> {
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("timeshift-in-memory"), if enabled { "true" } else { "false" })
         .map_err(|error| error.to_string())
 }
 
@@ -6528,133 +5187,67 @@ fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity_gib: &str, in_memory: bool) -> Result<(), String> {
-    let gib = capacity_gib.trim().parse::<u32>()
-        .map_err(|_| "Timeshift capacity must be a whole number of GiB.".to_owned())?;
-    let maximum_gib = if in_memory { 8 } else { 16 };
-    if !(1..=maximum_gib).contains(&gib) {
-        return Err(format!("Timeshift capacity must be between 1 and {maximum_gib} GiB."));
+fn reconfigure_timeshift_store(store: &TimeshiftStore, directory: &str, capacity_gib: &str) -> Result<(), String> {
+    let path = Path::new(directory.trim());
+    if !path.is_absolute() {
+        return Err("Timeshift directory must be an absolute path.".into());
     }
-    let path = if in_memory {
-        let shm = Path::new("/dev/shm");
-        if !shm.is_dir() {
-            return Err("RAM-backed timeshift requires Linux /dev/shm (tmpfs), which is unavailable.".into());
-        }
-        Path::new("/dev/shm/cosmic-fritz-tv-timeshift")
-    } else { Path::new(directory.trim()) };
-    if !path.is_absolute() { return Err("Timeshift directory must be an absolute path.".into()); }
-    const SEGMENT_BYTES: u64 = 188 * 89_240;
-    store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64).map_err(|error| error.to_string())
+    let gib = capacity_gib.trim().parse::<u32>()
+        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
+    if !(1..=16).contains(&gib) {
+        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    }
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
+    store.reconfigure(path, SEGMENT_BYTES, gib as usize * 64)
+        .map_err(|error| error.to_string())
 }
 
 fn configure_timeshift_store(
-    store: &mut Option<TimeshiftStore>, directory: &str, capacity_gib: &str, in_memory: bool,
+    store: &mut Option<TimeshiftStore>,
+    directory: &str,
+    capacity_gib: &str,
 ) -> Result<(), String> {
     if let Some(existing) = store.as_ref() {
-        reconfigure_timeshift_store(existing, directory, capacity_gib, in_memory)
+        reconfigure_timeshift_store(existing, directory, capacity_gib)
     } else {
-        *store = Some(open_timeshift_store(directory, capacity_gib, in_memory)?);
+        *store = Some(open_timeshift_store(directory, capacity_gib)?);
         Ok(())
     }
 }
 
-fn open_timeshift_store(directory: &str, capacity_gib: &str, in_memory: bool) -> Result<TimeshiftStore, String> {
-    let gib = capacity_gib.trim().parse::<u32>().map_err(|_| "Timeshift capacity must be a whole number of GiB.".to_owned())?;
-    let maximum_gib = if in_memory { 8 } else { 16 };
-    if !(1..=maximum_gib).contains(&gib) { return Err(format!("Timeshift capacity must be between 1 and {maximum_gib} GiB.")); }
-    let path = if in_memory {
-        let shm = Path::new("/dev/shm");
-        if !shm.is_dir() { return Err("RAM-backed timeshift requires Linux /dev/shm (tmpfs), which is unavailable.".into()); }
-        Path::new("/dev/shm/cosmic-fritz-tv-timeshift")
-    } else { Path::new(directory.trim()) };
-    if !path.is_absolute() { return Err("Timeshift directory must be an absolute path.".into()); }
-    const SEGMENT_BYTES: u64 = 188 * 89_240;
-    TimeshiftStore::open(path, SEGMENT_BYTES, gib as usize * 64).map_err(|error| error.to_string())
+fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<TimeshiftStore, String> {
+    let path = Path::new(directory.trim());
+    if !path.is_absolute() {
+        return Err("Timeshift directory must be an absolute path.".into());
+    }
+    let gib = capacity_gib.trim().parse::<u32>()
+        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
+    if !(1..=16).contains(&gib) {
+        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    }
+    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
+    let segment_count = (gib as usize) * 64;
+    TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
+        .map_err(|error| error.to_string())
 }
 
 fn load_network_buffer_ms() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|milliseconds| (200..=5_000).contains(milliseconds))
-        .unwrap_or(900)
+        .filter(|milliseconds| (200..=15_000).contains(milliseconds))
+        .unwrap_or(500)
         .to_string()
 }
 
 fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
-    if !(200..=5_000).contains(&milliseconds) {
-        return Err("RTP jitter delay must be between 200 and 5000 milliseconds.".into());
+    if !(200..=15_000).contains(&milliseconds) {
+        return Err("RTP jitter delay must be between 200 and 15000 milliseconds.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("network-buffer-ms"), milliseconds.to_string())
         .map_err(|error| error.to_string())
-}
-
-fn load_video_edge_crop_px() -> u8 {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("video-edge-crop-px")).ok())
-        .and_then(|value| value.trim().parse::<u8>().ok())
-        .filter(|value| [0, 2, 4, 6, 8].contains(value))
-        .unwrap_or(4)
-}
-
-fn save_video_edge_crop_px(pixels: u8) -> Result<(), String> {
-    if ![0, 2, 4, 6, 8].contains(&pixels) { return Err("Unsupported video edge crop.".into()); }
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("video-edge-crop-px"), pixels.to_string()).map_err(|error| error.to_string())
-}
-
-fn load_deinterlace_mode() -> String {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-mode")).ok())
-        .map(|value| value.trim().to_owned())
-        .filter(|value| ["auto", "interlaced", "disabled", "auto-strict"].contains(&value.as_str()))
-        .unwrap_or_else(|| "interlaced".into())
-}
-
-fn save_deinterlace_mode(mode: &str) -> Result<(), String> {
-    if !["auto", "interlaced", "disabled", "auto-strict"].contains(&mode) {
-        return Err("Unsupported deinterlacing mode.".into());
-    }
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("deinterlace-mode"), mode).map_err(|error| error.to_string())
-}
-
-fn load_deinterlace_method() -> String {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-method")).ok())
-        .map(|value| value.trim().to_owned())
-        .filter(|value| ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&value.as_str()))
-        .unwrap_or_else(|| "yadif".into())
-}
-
-fn save_deinterlace_method(method: &str) -> Result<(), String> {
-    if !["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&method) {
-        return Err("Unsupported deinterlacing method.".into());
-    }
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("deinterlace-method"), method).map_err(|error| error.to_string())
-}
-
-fn load_deinterlace_field_order() -> String {
-    app_data_dir().ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-field-order")).ok())
-        .map(|value| value.trim().to_owned())
-        .filter(|value| ["auto", "tff", "bff"].contains(&value.as_str()))
-        .unwrap_or_else(|| "auto".into())
-}
-
-fn save_deinterlace_field_order(order: &str) -> Result<(), String> {
-    if !["auto", "tff", "bff"].contains(&order) {
-        return Err("Unsupported field order.".into());
-    }
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("deinterlace-field-order"), order).map_err(|error| error.to_string())
 }
 
 fn load_recording_bitrate_mbps() -> String {
@@ -6798,6 +5391,27 @@ fn app_data_dir() -> Result<PathBuf, String> {
 
 
 
+pub(crate) async fn shared_tuner_pool(
+    pools: &Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
+    server: SocketAddr,
+) -> Result<TunerPool, String> {
+    if let Some(pool) = pools.lock()
+        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?
+        .get(&server).cloned()
+    {
+        return Ok(pool);
+    }
+
+    // SAT>IP SDP declares the number of frontends for each delivery system.
+    // Use the advertised DVB-C count exactly; do not silently substitute a
+    // fixed/default number when discovery fails.
+    let discovered = TunerPool::discover(server, 15000).await
+        .map_err(|error| format!("Could not discover SAT>IP DVB-C tuner capacity: {error}"))?;
+    let mut registry = pools.lock()
+        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
+    Ok(registry.entry(server).or_insert(discovered).clone())
+}
+
 fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
     if let Ok(mut entries) = queue.lock() {
         if entries.len() < 10_000 && !entries.iter().any(|entry| entry.id == programme.id) {
@@ -6813,8 +5427,6 @@ async fn run_background_epg_scan(
     channel_names: HashMap<String, String>,
     pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
-    live_playback_ready: Arc<AtomicBool>,
-    allow_during_live: Arc<AtomicBool>,
 ) {
     let mut transponders: Vec<(SocketAddr, DvbCParams)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -6844,18 +5456,10 @@ async fn run_background_epg_scan(
     loop {
         let mut tuner_busy = false;
         for (server, params) in &transponders {
-            // Concurrent EPG is opt-in. Require at least three independently
-            // discovered tuners while live TV is active: one for playback, one
-            // for EPG, and one left free for interactive/recording work.
-            let live_active = live_playback_ready.load(Ordering::Acquire);
-            let pool = match crate::satip_pool::shared_tuner_pool(&pools, *server).await {
+            let pool = match shared_tuner_pool(&pools, *server).await {
                 Ok(pool) => pool,
                 Err(_) => continue,
             };
-            if live_active && (!allow_during_live.load(Ordering::Acquire) || pool.capacity() < 3) {
-                tuner_busy = true;
-                continue;
-            }
             let mut lease = match pool.try_tune(params).await {
                 Ok(Some(lease)) => lease,
                 Ok(None) => { tuner_busy = true; continue; }
@@ -6874,10 +5478,7 @@ async fn run_background_epg_scan(
             let mut buffer = vec![0u8; 65536];
             let mut last_keepalive = Instant::now();
 
-            while tokio::time::Instant::now() < deadline
-                && (!live_playback_ready.load(Ordering::Acquire)
-                    || (allow_during_live.load(Ordering::Acquire) && pool.capacity() >= 3))
-            {
+            while tokio::time::Instant::now() < deadline {
                 match tokio::time::timeout(
                     Duration::from_secs(2),
                     lease.session().receive_rtp(&mut buffer),
@@ -6951,11 +5552,10 @@ async fn run_satip_stream(
     watch_ready: Arc<AtomicBool>,
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
-    require_spare_tuner: bool,
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
-    timeshift_playback_active: Arc<AtomicBool>,
+    network_buffer_ms: u32,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
@@ -6965,7 +5565,7 @@ async fn run_satip_stream(
         *slot = Some("Discovering SAT>IP tuner capacity…".into());
     }
     let pool = tokio::select! {
-        result = crate::satip_pool::shared_tuner_pool(&tuner_pools, server) => result?,
+        result = shared_tuner_pool(&tuner_pools, server) => result?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut slot) = progress.lock() {
@@ -6974,18 +5574,9 @@ async fn run_satip_stream(
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
-    let lease = if require_spare_tuner {
-        tokio::select! {
-            result = pool.try_tune(&params) => result
-                .map_err(|error| format!("SAT>IP tuner allocation failed: {error}"))?
-                .ok_or_else(|| "No spare FRITZ!Box SAT>IP tuner is available; main playback was left untouched.".to_owned())?,
-            _ = &mut stop => return Ok(()),
-        }
-    } else {
-        tokio::select! {
-            result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
-            _ = &mut stop => return Ok(()),
-        }
+    let lease = tokio::select! {
+        result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
+        _ = &mut stop => return Ok(()),
     };
     if let Ok(mut entries) = satip_log.lock() {
         entries.push(format!("RTSP SETUP request:\n{}", lease.session().setup_request));
@@ -7019,21 +5610,11 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
-    // Keep unexpected RTP sources visible: silently discarding them can look
-    // exactly like a dead SAT>IP stream even while UDP datagrams are arriving.
-    let mut unexpected_rtp_sources = HashMap::<SocketAddr, (u64, u64, Option<u16>, Option<u32>)>::new();
-    let mut diagnostic_packets = 0u64;
-    let mut diagnostic_valid_rtp = 0u64;
-    let mut diagnostic_bytes = 0u64;
-    let mut last_rtp_sequence: Option<u16> = None;
-    // The watchdog needs freshness, not a mutex write for every datagram.
-    // Publish activity at 4 Hz while keeping first-packet detection immediate.
-    let mut last_rtp_activity_publish: Option<Instant> = None;
-    let mut rtp_sequence_gaps = 0u64;
-    let mut rtp_sequence_reordered = 0u64;
     let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
+    let mut last_timeshift_error_check = Instant::now();
+    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
@@ -7046,41 +5627,24 @@ async fn run_satip_stream(
         let reader_input = input.clone();
         let reader_stop_thread = reader_stop.clone();
         let reader_cursor = timeshift_cursor.clone();
-        let reader_playback_active = timeshift_playback_active.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
-                    if !reader_playback_active.load(Ordering::Acquire) {
-                        // This worker is intentionally dormant during live viewing.
-                        // Avoid waking 200 times per second while no disk read is needed.
-                        std::thread::sleep(Duration::from_millis(100));
-                        continue;
-                    }
-                    // Keep the cursor lock through publication. A seek or
-                    // go-live operation must not be overtaken by a chunk that
-                    // was read from the previous cursor position.
                     let next = reader_cursor.lock().ok()
-                        .and_then(|mut slot| slot.as_mut().map(|cursor| {
-                            match cursor.read_next(64 * 1024) {
-                                Ok(Some(bytes)) => reader_input.push_ts(&bytes)
-                                    .map(|_| Some(()))
-                                    .map_err(|error| (false, error.to_string())),
-                                Ok(None) => Ok(None),
-                                Err(error) => Err((true, error.to_string())),
-                            }
-                        }));
+                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(7 * 188)));
                     match next {
-                        Some(Ok(Some(()))) => {}
-                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(20)),
-                        Some(Err((true, _error))) => {
+                        Some(Ok(Some(bytes))) => {
+                            if reader_input.push_ts(&bytes).is_err() {
+                                if reader_stop_thread.load(Ordering::Acquire) { break; }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
+                        Some(Err(_)) => {
                             if let Ok(mut slot) = reader_cursor.lock() {
                                 *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
                             }
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
-                        Some(Err((false, _error))) => {
-                            if reader_stop_thread.load(Ordering::Acquire) { break; }
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         None => std::thread::sleep(Duration::from_millis(20)),
@@ -7109,138 +5673,36 @@ async fn run_satip_stream(
     let mut buffer = vec![0u8; 65536];
     let mut rtcp_buffer = vec![0u8; 8192];
     let mut rtcp_packets = 0u64;
-    let mut last_rtcp_at: Option<Instant> = None;
     let mut last_rtcp_lock: Option<bool> = None;
-    // EIT/SDT is metadata, not media. Filter only its TS packets here and
-    // assemble/parse sections on a separate bounded worker.
-    let (eit_sender, eit_receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
-    let eit_worker = std::thread::Builder::new()
-        .name("fritz-tv-eit-parser".into())
-        .spawn(move || {
-            let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
-            let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
-            let mut service_names = HashMap::<u16, String>::new();
-            while let Ok(bytes) = eit_receiver.recv() {
-                for ts_packet in bytes.chunks_exact(188) {
-                    let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
-                    if pid == 0x0011 {
-                        if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
-                            for section in sections {
-                                if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
-                                    for service in services {
-                                        service_names.insert(service.service_id, service.name);
-                                    }
-                                }
-                            }
-                        }
-                    } else if pid == 0x0012 {
-                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
-                            for section in sections {
-                                if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
-                                    for event in events {
-                                        let mut programme = event.programme;
-                                        if let Some(service_name) = service_names.get(&event.service_id) {
-                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
-                                                programme.channel_id = channel_name.clone();
-                                            }
-                                        }
-                                        enqueue_eit(&eit_queue, programme);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    let eit_sender = match eit_worker {
-        Ok(_) => Some(eit_sender),
-        Err(error) => {
-            if let Ok(mut entries) = satip_log.lock() {
-                entries.push(format!("EIT metadata worker unavailable: {error}"));
-            }
-            None
-        }
-    };
+    let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
+    let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
+    let mut service_names = HashMap::<u16, String>::new();
+    let mut keepalive = tokio::time::interval(Duration::from_secs(25));
+    keepalive.tick().await;
     let mut requested_stop = false;
-    let receive_result = {
-        let mut keepalive = tokio::time::interval(Duration::from_secs(25));
-        keepalive.tick().await;
-        let mut transport_diagnostics = tokio::time::interval(Duration::from_secs(5));
-        transport_diagnostics.tick().await;
-        let keepalive_task = async {
-        loop {
-            keepalive.tick().await;
-            match lease.session().keep_alive().await {
-                Ok((request, response)) => {
-                    if let Ok(mut entries) = satip_log.lock() {
-                        entries.push(format!("RTSP keepalive request:\n{request}"));
-                        entries.push(format!("RTSP keepalive response:\n{response}"));
-                    }
-                }
-                Err(error) => {
-                    if let Ok(mut entries) = satip_log.lock() {
-                        entries.push(format!("RTSP keepalive failed: {error}"));
-                    }
-                    return Err(format!("SAT>IP keepalive failed: {error}"));
-                }
-            }
-        }
-        #[allow(unreachable_code)]
-        Ok::<(), String>(())
-    };
-    tokio::pin!(keepalive_task);
-        loop {
+    let receive_result = loop {
         match tokio::select! {
             result = lease.session().receive_rtp_timeout(&mut buffer) => result,
             // RTCP status packets can arrive continuously even when RTP has
             // stopped. Keep the RTSP session alive on an independent timer;
             // tying OPTIONS to an RTP receive timeout lets RTCP traffic starve
             // keepalives until the FRITZ!Box's 60-second session expires.
-            _ = transport_diagnostics.tick() => {
-                let unexpected = unexpected_rtp_sources.iter()
-                    .map(|(source, (count, bytes, sequence, ssrc))| {
-                        format!("{source}: {count} datagrams/{bytes} bytes, last seq={sequence:?}, SSRC={ssrc:?}")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let last_rtp_age = rtp_activity.lock().ok()
-                    .and_then(|activity| activity.map(|at| at.elapsed().as_secs_f64()));
-                let last_rtcp_age = last_rtcp_at.map(|at| at.elapsed().as_secs_f64());
-                let tuner_quality = signal_quality.lock().ok().and_then(|quality| *quality);
-                let accepted_rate = diagnostic_packets as f64 / 5.0;
-                let accepted_mbit = diagnostic_bytes as f64 * 8.0 / 5_000_000.0;
-                // Storage health is optional telemetry; inspect it periodically
-                // outside the per-datagram receive path.
-                if let Some(writer) = &timeshift_writer {
-                    let current_error = writer.last_error().ok().flatten();
-                    if current_error != reported_timeshift_error {
-                        if let Some(error) = &current_error {
-                            if let Ok(mut entries) = satip_log.lock() {
-                                entries.push(format!("Timeshift disk writer error: {error}"));
-                            }
-                            if let Ok(mut slot) = progress.lock() {
-                                *slot = Some(format!("Timeshift storage error: {error}"));
-                            }
+            _ = keepalive.tick() => {
+                match lease.session().keep_alive().await {
+                    Ok((request, response)) => {
+                        if let Ok(mut entries) = satip_log.lock() {
+                            entries.push(format!("RTSP keepalive request:\n{request}"));
+                            entries.push(format!("RTSP keepalive response:\n{response}"));
                         }
-                        reported_timeshift_error = current_error;
+                    }
+                    Err(error) => {
+                        if let Ok(mut entries) = satip_log.lock() {
+                            entries.push(format!("RTSP keepalive failed: {error}"));
+                        }
+                        break Err(format!("SAT>IP keepalive failed: {error}"));
                     }
                 }
-                if let Ok(mut entries) = satip_log.lock() {
-                    entries.push(format!(
-                        "SAT>IP transport diagnostic: expected-source UDP={diagnostic_packets} datagrams/{diagnostic_bytes} bytes ({accepted_rate:.1} pkt/s, {accepted_mbit:.3} Mbit/s); valid RTP={diagnostic_valid_rtp}; last valid RTP age={}s; forward sequence gaps/repeats-or-reorders={rtp_sequence_gaps}/{rtp_sequence_reordered}; RTCP datagrams={rtcp_packets} (last {}s ago); tuner quality={tuner_quality:?}; unexpected sources=[{}]",
-                        last_rtp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
-                        last_rtcp_age.map(|age| format!("{age:.1}")).unwrap_or_else(|| "never".into()),
-                        if unexpected.is_empty() { "none".into() } else { unexpected }
-                    ));
-                }
-                diagnostic_packets = 0;
-                diagnostic_valid_rtp = 0;
-                diagnostic_bytes = 0;
                 continue;
-            }
-            keepalive_result = &mut keepalive_task => {
-                break keepalive_result;
             }
             _ = &mut stop => {
                 requested_stop = true;
@@ -7253,7 +5715,6 @@ async fn run_satip_stream(
                             continue;
                         }
                         rtcp_packets += 1;
-                        last_rtcp_at = Some(Instant::now());
                         match SatIpRtcpStatus::parse_compound(&rtcp_buffer[..length]) {
                             Ok(statuses) => {
                                 for status in statuses {
@@ -7294,39 +5755,16 @@ async fn run_satip_stream(
         } {
             Ok((length, source)) => {
                 if source != expected_rtp {
-                    let stats = unexpected_rtp_sources.entry(source).or_insert((0, 0, None, None));
-                    stats.0 = stats.0.saturating_add(1);
-                    stats.1 = stats.1.saturating_add(length as u64);
-                    let packet_info = match RtpPacket::parse(&buffer[..length]) {
-                        Ok(packet) => {
-                            stats.2 = Some(packet.sequence_number);
-                            stats.3 = Some(packet.ssrc);
-                            format!("RTP PT={} seq={} timestamp={} SSRC={:08x}", packet.payload_type, packet.sequence_number, packet.timestamp, packet.ssrc)
-                        }
-                        Err(error) => format!("not valid RTP: {error}"),
-                    };
-                    if stats.0 == 1 || stats.0 % 100 == 0 {
-                        if let Ok(mut entries) = satip_log.lock() {
-                            entries.push(format!(
-                                "Unexpected SAT>IP RTP source {source}: {} datagrams/{} bytes received; negotiated source is {expected_rtp}; last packet {packet_info}. Discarding.",
-                                stats.0, stats.1
-                            ));
-                        }
-                    }
                     continue;
                 }
                 received_packets += 1;
-                diagnostic_packets += 1;
-                diagnostic_bytes += length as u64;
                 window_packets += 1;
                 window_bytes += length as u64;
-                if !packet_diagnostics_logged {
-                    *packet_sizes.entry(length).or_default() += 1;
-                    if packet_samples.len() < 3 {
-                        let sample = buffer[..length.min(16)].iter()
-                            .map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
-                        packet_samples.push(format!("{source} ({length} bytes): {sample}"));
-                    }
+                *packet_sizes.entry(length).or_default() += 1;
+                if packet_samples.len() < 3 {
+                    let sample = buffer[..length.min(16)].iter()
+                        .map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+                    packet_samples.push(format!("{source} ({length} bytes): {sample}"));
                 }
                 if last_rate_update.elapsed() >= Duration::from_secs(2) {
                     let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
@@ -7354,23 +5792,11 @@ async fn run_satip_stream(
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
                         valid_rtp_packets += 1;
-                        diagnostic_valid_rtp += 1;
-                        if let Some(previous) = last_rtp_sequence {
-                            let delta = packet.sequence_number.wrapping_sub(previous);
-                            if delta > 1 && delta < 0x8000 {
-                                rtp_sequence_gaps = rtp_sequence_gaps.saturating_add((delta - 1) as u64);
-                            } else if delta == 0 || delta >= 0x8000 {
-                                rtp_sequence_reordered = rtp_sequence_reordered.saturating_add(1);
-                            }
-                        }
-                        last_rtp_sequence = Some(packet.sequence_number);
                         packet
                     }
                     Err(error) => {
                         invalid_rtp_packets += 1;
-                        if !packet_diagnostics_logged {
-                            *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
-                        }
+                        *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
                         let packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
@@ -7379,43 +5805,39 @@ async fn run_satip_stream(
                                 ));
                             }
                         }
+                        if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
+                    last_timeshift_error_check = Instant::now();
+                    if let Some(writer) = &timeshift_writer {
+                        let current_error = writer.last_error().ok().flatten();
+                        if current_error != reported_timeshift_error {
+                            if let Some(error) = &current_error {
+                                if let Ok(mut entries) = satip_log.lock() {
+                                    entries.push(format!("Timeshift disk writer error: {error}"));
+                                }
+                                if let Ok(mut slot) = progress.lock() {
+                                    *slot = Some(format!("Timeshift storage error: {error}"));
+                                }
+                            }
+                            reported_timeshift_error = current_error;
+                        }
+                    }
+                }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
                 };
-                if !packet_diagnostics_logged {
-                    *payload_types.entry(packet.payload_type).or_default() += 1;
-                }
+                *payload_types.entry(packet.payload_type).or_default() += 1;
                 if packet.payload.is_empty() {
                     empty_rtp_packets += 1;
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
                 }
-                // Discard empty RTP keepalives before they reach rtpmp2tdepay.
-                // Publish every usable datagram unchanged; GStreamer handles
-                // jitter buffering, depayloading, demuxing and decoding.
-                if let Err(error) = input.push_rtp(&buffer[..length]) {
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
-                        }
-                    }
-                }
-                // The raw RTP datagram has already been published to the
-                // bounded RAM-backed GStreamer input above.
-                // Track valid media RTP separately from the already-published
-                // datagram so transport activity is not confused with TS parsing.
-                if packet.payload_type == 33
-                    && last_rtp_activity_publish.map_or(true, |last| last.elapsed() >= Duration::from_millis(250))
-                {
+                // Track valid media RTP independently of MPEG-TS inspection:
+                // parser/demux errors must not be mistaken for a dead UDP link.
+                if packet.payload_type == 33 {
                     if let Ok(mut activity) = rtp_activity.lock() {
                         *activity = Some(Instant::now());
                     }
-                    last_rtp_activity_publish = Some(Instant::now());
                 }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
@@ -7424,9 +5846,7 @@ async fn run_satip_stream(
                     }
                     Err(error) => {
                         invalid_ts_packets += 1;
-                        if !packet_diagnostics_logged {
-                            *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
-                        }
+                        *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
                         let packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
                         if received_packets == 1 || received_packets % 100 == 0 {
                             if let Ok(mut slot) = progress.lock() {
@@ -7475,18 +5895,54 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if let Some(sender) = &eit_sender {
-                    // Allocate only when a datagram actually contains SDT/EIT.
-                    let mut metadata_packets: Option<Vec<u8>> = None;
-                    for ts_packet in transport_stream.chunks_exact(188) {
-                        let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
-                        if pid == 0x0011 || pid == 0x0012 {
-                            metadata_packets.get_or_insert_with(|| Vec::with_capacity(188 * 7))
-                                .extend_from_slice(ts_packet);
+                if timeshift_store.is_none() {
+                    if let Err(error) = input.push_rtp(&buffer[..length]) {
+                        // Channel changes stop the receiver and replace the shared
+                        // GStreamer pipeline immediately. The old appsrc can therefore
+                        // return "Pad is flushing" before the stop branch wins the
+                        // select above. That is an expected teardown race.
+                        match stop.try_recv() {
+                            Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                                requested_stop = true;
+                                break Ok(());
+                            }
+                            Err(oneshot::error::TryRecvError::Empty) => {
+                                break Err(error.to_string());
+                            }
                         }
                     }
-                    if let Some(metadata_packets) = metadata_packets {
-                        let _ = sender.try_send(metadata_packets);
+                }
+                for ts_packet in transport_stream.chunks_exact(188) {
+                    // DVB SDT and EIT are carried on dedicated PIDs. Avoid
+                    // invoking either section assembler for every video/audio
+                    // packet in a high-bitrate HD multiplex.
+                    let pid = (((ts_packet[1] & 0x1f) as u16) << 8) | ts_packet[2] as u16;
+                    if pid == 0x0011 {
+                        if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(services) = fritz_tv_core::DvbService::parse_sdt_section(&section) {
+                                    for service in services {
+                                        service_names.insert(service.service_id, service.name);
+                                    }
+                                }
+                            }
+                        }
+                    } else if pid == 0x0012 {
+                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
+                            for section in sections {
+                                if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
+                                    for event in events {
+                                        let mut programme = event.programme;
+                                        if let Some(service_name) = service_names.get(&event.service_id) {
+                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                                programme.channel_id = channel_name.clone();
+                                            }
+                                        }
+                                        enqueue_eit(&eit_queue, programme);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
@@ -7502,7 +5958,6 @@ async fn run_satip_stream(
                 // useful for reporting an idle transport stream.
             }
             Err(error) => break Err(format!("SAT>IP receive failed: {error}")),
-        }
         }
     };
     reader_stop.store(true, Ordering::Release);
@@ -7554,33 +6009,6 @@ fn log_satip_packet_diagnostics(
 }
 
 
-
-#[cfg(test)]
-mod recording_title_matching_tests {
-    use super::{recording_title_matches, weekday_from_label, weekday_name};
-
-    #[test]
-    fn matches_episode_details_after_the_series_title() {
-        assert!(recording_title_matches("The News", "The News: Episode 42"));
-        assert!(recording_title_matches("Café News", "Café News - Evening edition"));
-        assert!(recording_title_matches("The News", "the news"));
-    }
-
-    #[test]
-    fn does_not_match_unrelated_or_partial_words() {
-        assert!(!recording_title_matches("News", "Newsroom"));
-        assert!(!recording_title_matches("The News", "Late News"));
-        assert!(!recording_title_matches("", "News"));
-    }
-
-    #[test]
-    fn weekday_labels_round_trip() {
-        for day in 0..=6 {
-            assert_eq!(weekday_from_label(weekday_name(day)), Some(day));
-        }
-        assert_eq!(weekday_from_label("Every day"), None);
-    }
-}
 
 #[cfg(test)]
 mod channel_variant_tests {
