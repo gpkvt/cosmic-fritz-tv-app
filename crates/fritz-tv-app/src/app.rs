@@ -106,9 +106,6 @@ pub enum Message {
     ApplyTeletextSubpage,
     TeletextPreviousPage,
     TeletextNextPage,
-    TeletextHome,
-    TeletextPreviousSubpage,
-    TeletextNextSubpage,
     TeletextAllSubpages,
     SetTeletextEnabled(bool),
     SetEpgScanDuringLive(bool),
@@ -2651,25 +2648,6 @@ impl cosmic::Application for TvApp {
                 self.teletext_page = page.to_string();
                 if let Some(player) = &self.player { player.set_teletext_page(page); }
                 self.status = format!("Teletext page {page:03}.");
-            }
-            Message::TeletextHome => {
-                self.teletext_page = "100".into();
-                if let Some(player) = &self.player { player.set_teletext_page(100); }
-                self.status = "Teletext page 100.".into();
-            }
-            Message::TeletextPreviousSubpage => {
-                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(0);
-                let subpage = current.saturating_sub(1).max(0);
-                self.teletext_subpage = format!("{subpage:04}");
-                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
-                self.status = format!("Teletext subpage {subpage:04}.");
-            }
-            Message::TeletextNextSubpage => {
-                let current = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
-                let subpage = current.saturating_add(1).clamp(0, 9999);
-                self.teletext_subpage = format!("{subpage:04}");
-                if let Some(player) = &self.player { player.set_teletext_subpage(subpage); }
-                self.status = format!("Teletext subpage {subpage:04}.");
             }
             Message::TeletextAllSubpages => {
                 self.teletext_subpage.clear();
