@@ -968,69 +968,58 @@ impl cosmic::Application for TvApp {
         let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
-            // Keep the live preview and the selected workspace side by side
-            // whenever the available width permits. The Guide never overlays
-            // the picture: on narrow windows it moves below the video instead.
-            let workspace = widget::responsive(move |size| {
-                let main: Element<'_, Message> = match self.page {
-                    Page::Tv => unreachable!(),
-                    Page::Guide => self.guide_page(),
-                    Page::Recordings => self.recordings_page(),
-                    Page::Settings => self.settings_page(),
-                    Page::Log => self.log_page(),
-                };
+            // Keep the same decoded live frame behind every workspace, as in
+            // the Guide. Switching tabs changes only the foreground content;
+            // it must not restart, pause, or retune the playback pipeline.
+            let main: Element<'_, Message> = match self.page {
+                Page::Tv => unreachable!(),
+                Page::Guide => self.guide_page(),
+                Page::Recordings => self.recordings_page(),
+                Page::Settings => self.settings_page(),
+                Page::Log => self.log_page(),
+            };
+            let workspace = widget::container(main)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(12)
+                .style(|_| widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.72)
+                    )))
+                .align_y(Alignment::Start);
+            let foreground = widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(workspace)
+                .spacing(0)
+                .height(Length::Fill);
+            let live_background: Element<'_, Message> =
                 if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-                    let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                    if let Some(frame) = &self.video_frame {
                         video_shader_view(frame, false)
                     } else {
                         widget::container(cosmic::iced::widget::Space::new())
                             .width(Length::Fill)
                             .height(Length::Fill)
                             .into()
-                    };
-                    let preview = widget::container(live_video)
-                        .width(Length::Fill)
-                        .height(Length::Fixed(280.0));
-                    if size.width >= 1050.0 {
-                        widget::row::with_capacity(2)
-                            .push(widget::container(preview)
-                                .width(Length::FillPortion(5))
-                                .height(Length::Fill))
-                            .push(widget::container(main)
-                                .width(Length::FillPortion(7))
-                                .height(Length::Fill)
-                                .align_y(Alignment::Start))
-                            .spacing(12)
-                            .height(Length::Fill)
-                            .into()
-                    } else {
-                        widget::column::with_capacity(2)
-                            .push(preview)
-                            .push(widget::container(main)
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .align_y(Alignment::Start))
-                            .spacing(8)
-                            .height(Length::Fill)
-                            .into()
                     }
                 } else {
-                    main
-                }
-            });
-            let right = widget::column::with_capacity(2)
-                .push(toolbar)
-                .push(widget::container(workspace)
+                    widget::container(cosmic::iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                };
+            let backdrop = widget::Stack::with_capacity(2)
+                .push(widget::container(live_background)
                     .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_y(Alignment::Start))
-                .spacing(0)
-                .height(Length::Fill);
+                    .height(Length::Fill))
+                .push(widget::container(foreground)
+                    .width(Length::Fill)
+                    .height(Length::Fill));
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
                     .width(Length::Fixed(196.0))
                     .height(Length::Fill))
-                .push(widget::container(right)
+                .push(widget::container(backdrop)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .padding([0, 0, 0, 12]))
