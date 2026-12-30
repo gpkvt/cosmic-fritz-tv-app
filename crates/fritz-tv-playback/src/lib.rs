@@ -56,40 +56,8 @@ pub enum PlaybackError {
     Stream(String),
 }
 
-/// Prefer installed hardware video decoders for formats they advertise.
-/// Give known GPU decoder factories a rank above software decoders so decodebin
-/// tries them first. Decodebin still falls back to software when the hardware
-/// element cannot negotiate the stream's codec profile or memory format.
-fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
-    let hardware = [
-        "vah264dec", "vah265dec", "vampeg2dec", "vampeg4dec", "vavp9dec", "vaav1dec",
-        "vaapih264dec", "vaapih265dec", "vaapimpeg2dec", "vaapimpeg4dec",
-        "nvh264dec", "nvh265dec", "nvav1dec",
-        "v4l2h264dec", "v4l2h265dec",
-        "qsvh264dec", "qsvh265dec", "qsvav1dec",
-        "amfh264dec", "amfh265dec",
-    ];
-    let mut available = Vec::new();
-    for name in hardware {
-        if let Some(factory) = gst::ElementFactory::find(name) {
-            // Rank above the standard PRIMARY software decoder rank. GStreamer
-            // still checks caps/negotiation and can select a software fallback.
-            factory.set_rank(gst::Rank::PRIMARY + 100);
-            available.push(name);
-        }
-    }
-    if let Ok(mut entries) = diagnostics.lock() {
-        if available.is_empty() {
-            entries.push("No supported hardware video decoder factories found; GStreamer will use software decoding.".into());
-        } else {
-            entries.push(format!(
-                "Hardware video decoding preferred (priority rank PRIMARY+100): {}. Software fallback remains enabled.",
-                available.join(", ")
-            ));
-        }
-    }
-}
-
+// Decodebin uses GStreamer's normal decoder ranks, including hardware
+// decoders where installed, and falls back automatically when negotiation fails.
 /// Prefer PulseAudio compatibility: COSMIC desktops commonly route audio through
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
@@ -281,7 +249,6 @@ impl Player {
         let audio_byte_count = Arc::new(AtomicU64::new(0));
         let audio_last_buffer_ns = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
-        prefer_hardware_video_decoders(&diagnostics);
         let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone(), stream_id);
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
@@ -396,9 +363,6 @@ impl Player {
             rate.smoothed_rate = 0.0;
         }
         if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
-        // Re-apply and report the runtime decoder preference after clearing
-        // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
-        prefer_hardware_video_decoders(&self.diagnostics);
 
         // Keep the live media graph deliberately small:
         //
