@@ -3887,14 +3887,14 @@ impl TvApp {
             .find(|entry| entry.starts_with(&self.teletext_page))
             .cloned();
 
-        widget::column()
+        widget::column::with_capacity(2)
             .push(
-                widget::row()
+                widget::row::with_capacity(7)
                     .push(widget::button::text("🟥 100").on_press(Message::SetTeletextPage(100)))
                     .push(widget::button::text("🟩 200").on_press(Message::SetTeletextPage(200)))
                     .push(widget::button::text("🟨 300").on_press(Message::SetTeletextPage(300)))
                     .push(widget::button::text("🟦 400").on_press(Message::SetTeletextPage(400)))
-                    .push(widget::pick_list(
+                    .push(cosmic::iced::widget::pick_list(
                         common_pages,
                         selected_page,
                         |entry: String| {
@@ -3907,7 +3907,7 @@ impl TvApp {
                     .spacing(6)
             )
             .push(
-                widget::row()
+                widget::row::with_capacity(6)
                     .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
                     .push(widget::text_input("Page number", &self.teletext_page)
                         .on_input(Message::TeletextPageChanged).width(Length::Fixed(88.0)))
