@@ -212,6 +212,18 @@ impl Store {
             "UPDATE scheduled_recordings SET pre_roll_seconds=900, post_roll_seconds=1800
              WHERE status='pending'", []
         )?;
+        self.connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS series_recording_occurrences (
+                 programme_id TEXT PRIMARY KEY,
+                 rule_channel_id TEXT NOT NULL,
+                 rule_title TEXT NOT NULL
+             );
+             INSERT OR IGNORE INTO series_recording_occurrences(programme_id, rule_channel_id, rule_title)
+             SELECT s.programme_id, r.channel_id, r.title
+             FROM scheduled_recordings s
+             JOIN recording_rules r ON r.channel_id=s.channel_id AND lower(r.title)=lower(s.title)
+             WHERE s.status='pending';"
+        )?;
         Ok(())
     }
 
@@ -465,6 +477,53 @@ impl Store {
             params![job.programme_id, job.channel_id, job.title, job.raw_url,
                 job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
         )? > 0)
+    }
+
+    /// Insert a series occurrence and retain its rule identity so rule edits can
+    /// safely remove only pending jobs created by that rule (never one-off jobs).
+    pub fn schedule_series_recording_if_absent(
+        &self, job: &ScheduledRecording, rule_channel_id: &str, rule_title: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO scheduled_recordings
+             (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+              pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url,
+                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+        )? > 0;
+        if inserted {
+            tx.execute(
+                "INSERT OR IGNORE INTO series_recording_occurrences(programme_id, rule_channel_id, rule_title)
+                 VALUES (?1, ?2, ?3)",
+                params![job.programme_id, rule_channel_id, rule_title],
+            )?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    /// Remove future pending occurrences owned by one rule. Active and terminal
+    /// recordings, as well as unrelated one-off schedules, remain untouched.
+    pub fn clear_pending_series_occurrences(
+        &self, rule_channel_id: &str, rule_title: &str,
+    ) -> Result<usize, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM scheduled_recordings
+             WHERE status='pending' AND programme_id IN (
+                 SELECT programme_id FROM series_recording_occurrences
+                 WHERE rule_channel_id=?1 AND rule_title=?2
+             )",
+            params![rule_channel_id, rule_title],
+        )?;
+        tx.execute(
+            "DELETE FROM series_recording_occurrences
+             WHERE programme_id NOT IN (SELECT programme_id FROM scheduled_recordings)", [],
+        )?;
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Atomically claim due jobs so one scheduler tick cannot launch them twice.
