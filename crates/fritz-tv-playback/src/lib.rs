@@ -551,11 +551,9 @@ impl Player {
         }
         source_queue.link(&demux)?;
         video_queue.link(&video_decode)?;
-        video_decode.link(&deinterlace)?;
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
-        audio_decode.link(&audio_convert)?;
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
         volume.link(&audio_sink)?;
@@ -604,7 +602,8 @@ impl Player {
             }
         });
 
-        let video_pad = video_decode.static_pad("src");
+        let video_pad = deinterlace.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no sink pad".into()))?;
         let decoder_count = self.decoder_frame_count.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -614,16 +613,15 @@ impl Player {
                     count.fetch_add(1, Ordering::Relaxed);
                     gst::PadProbeReturn::Ok
                 });
-                if let Some(target) = video_pad.as_ref() {
-                    let _ = src_pad.link(target);
-                }
+                if !video_pad.is_linked() { let _ = src_pad.link(&video_pad); }
             }
         });
-        let audio_pad = audio_decode.static_pad("sink");
+        let audio_pad = audio_convert.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("audio converter has no sink pad".into()))?;
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
             if caps.structure(0).is_some_and(|s| s.name().starts_with("audio/x-raw")) {
-                if let Some(target) = audio_pad.as_ref() { let _ = src_pad.link(target); }
+                if !audio_pad.is_linked() { let _ = src_pad.link(&audio_pad); }
             }
         });
 
