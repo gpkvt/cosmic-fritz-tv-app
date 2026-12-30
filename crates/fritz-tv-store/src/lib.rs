@@ -15,7 +15,15 @@ pub enum StoreError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordingRule { pub channel_id: String, pub title: String }
+pub struct RecordingRule {
+    /// Stable original EPG title used as the rule's database identity.
+    pub channel_id: String,
+    pub title: String,
+    /// User-editable title used for future EPG matching.
+    pub search_title: String,
+    /// Monday = 0 through Sunday = 6; None records every weekday.
+    pub weekday: Option<u8>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledRecording {
@@ -133,6 +141,29 @@ impl Store {
                 "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'", []
             )?;
         }
+        let has_rule_search_title: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='search_title'",
+            [], |row| row.get(0)
+        )?;
+        if has_rule_search_title == 0 {
+            self.connection.execute(
+                "ALTER TABLE recording_rules ADD COLUMN search_title TEXT NOT NULL DEFAULT ''", []
+            )?;
+        }
+        let has_rule_weekday: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='weekday'",
+            [], |row| row.get(0)
+        )?;
+        if has_rule_weekday == 0 {
+            self.connection.execute(
+                "ALTER TABLE recording_rules ADD COLUMN weekday INTEGER CHECK(weekday BETWEEN 0 AND 6)", []
+            )?;
+        }
+        // Existing rules retain their exact historical title and all-days behavior.
+        self.connection.execute(
+            "UPDATE recording_rules SET search_title=title WHERE search_title=''", []
+        )?;
+
         let has_notified: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('reminders') WHERE name='notified_at'",
             [], |row| row.get(0)
@@ -486,21 +517,51 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
 
-    /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
+    /// Compatibility helper for older callers: new rules record every weekday.
     pub fn add_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
+        self.add_recording_rule_with_options(channel_id, title, title, None)
+    }
+
+    /// Save a series rule while preserving its stable original-title identity.
+    pub fn add_recording_rule_with_options(
+        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+    ) -> Result<(), StoreError> {
+        if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
+            return Ok(());
+        }
         self.connection.execute(
-            "INSERT OR IGNORE INTO recording_rules(channel_id, title) VALUES (?1, ?2)",
-            params![channel_id, title.trim()],
+            "INSERT INTO recording_rules(channel_id, title, search_title, weekday)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(channel_id, title) DO UPDATE SET
+               search_title=excluded.search_title, weekday=excluded.weekday",
+            params![channel_id, identity_title.trim(), search_title.trim(), weekday],
+        )?;
+        Ok(())
+    }
+
+    /// Change the search title and weekday without recreating the rule.
+    pub fn update_recording_rule(
+        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+    ) -> Result<(), StoreError> {
+        if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
+            return Ok(());
+        }
+        self.connection.execute(
+            "UPDATE recording_rules SET search_title=?3, weekday=?4
+             WHERE channel_id=?1 AND title=?2",
+            params![channel_id, identity_title, search_title.trim(), weekday],
         )?;
         Ok(())
     }
 
     pub fn load_recording_rules(&self) -> Result<Vec<RecordingRule>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT channel_id, title FROM recording_rules ORDER BY title COLLATE NOCASE, channel_id"
+            "SELECT channel_id, title, search_title, weekday FROM recording_rules
+             ORDER BY search_title COLLATE NOCASE, channel_id"
         )?;
         let rows = statement.query_map([], |row| Ok(RecordingRule {
-            channel_id: row.get(0)?, title: row.get(1)?,
+            channel_id: row.get(0)?, title: row.get(1)?, search_title: row.get(2)?,
+            weekday: row.get::<_, Option<i64>>(3)?.map(|day| day as u8),
         }))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
@@ -638,6 +699,41 @@ mod tests {
         assert_eq!(rules[0].title, "Evening News");
         store.remove_recording_rule("NPO 1", "Evening News").unwrap();
         assert!(store.load_recording_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn series_rules_can_change_search_title_and_weekday_without_recreation() {
+        let store = Store::in_memory().unwrap();
+        store.add_recording_rule_with_options("NPO 1", "Original EPG title", "Series name", Some(2)).unwrap();
+        let rule = store.load_recording_rules().unwrap().remove(0);
+        assert_eq!(rule.title, "Original EPG title");
+        assert_eq!(rule.search_title, "Series name");
+        assert_eq!(rule.weekday, Some(2));
+
+        store.update_recording_rule("NPO 1", "Original EPG title", "Series (edited)", Some(5)).unwrap();
+        let rules = store.load_recording_rules().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].search_title, "Series (edited)");
+        assert_eq!(rules[0].weekday, Some(5));
+    }
+
+    #[test]
+    fn existing_series_rules_migrate_to_original_search_title_and_all_days() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE recording_rules (
+                channel_id TEXT NOT NULL, title TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY(channel_id, title)
+             );
+             INSERT INTO recording_rules(channel_id, title) VALUES ('NPO 1', 'Evening News');"
+        ).unwrap();
+        let store = Store { connection };
+        store.initialize().unwrap();
+        let rules = store.load_recording_rules().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].search_title, "Evening News");
+        assert_eq!(rules[0].weekday, None);
     }
 
     #[test]
