@@ -840,44 +840,46 @@ impl cosmic::Application for TvApp {
             }
             let timeshift_active = self.timeshift_cursor.lock()
                 .map(|cursor| cursor.is_some()).unwrap_or(false);
-            let mut left = widget::row::with_capacity(9);
+            let mut transport = widget::row::with_capacity(6);
             if timeshift_active {
-                left = left
+                transport = transport
                     .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
                     .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
                     .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
             }
-            left = left
+            transport = transport
                 .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
                     .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
                 .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                .spacing(8)
+                .align_y(Alignment::Center);
+            let mut secondary = widget::row::with_capacity(8)
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
                 .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("+").on_press(Message::VolumeUp))
-                .spacing(8);
-                let left = if self.teletext_enabled && !self.teletext_visible {
-                    left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
-                } else { left };
-                let left = if let Some(status) = self.timeshift_status_text() {
-                    left.push(widget::text::caption(status))
-                } else { left };
-            let mut right = widget::row::with_capacity(3)
+                .push(widget::button::text("+").on_press(Message::VolumeUp));
+            if self.teletext_enabled && !self.teletext_visible {
+                secondary = secondary.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext));
+            }
+            if let Some(status) = self.timeshift_status_text() {
+                secondary = secondary.push(widget::text::caption(status));
+            }
+            secondary = secondary
                 .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
                     .on_press(Message::ToggleProgrammeInfo));
             if has_quality {
-                right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                secondary = secondary.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                     .on_press(Message::ToggleChannelQuality));
             }
-            right = right
-                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen)).spacing(8);
-            let controls = widget::row::with_capacity(3)
-                .push(left)
-                .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                .push(right)
+            secondary = secondary
+                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen))
                 .spacing(8)
                 .align_y(Alignment::Center);
+            let controls = widget::column::with_capacity(2)
+                .push(transport)
+                .push(secondary)
+                .spacing(8);
             let channel_logo: Element<'_, Message> = selected_channel
                 .and_then(|channel| channel.logo.as_ref())
                 .map(|path| {
@@ -911,13 +913,8 @@ impl cosmic::Application for TvApp {
                 .width(Length::Fill)
                 .style(|_| widget::container::Style::default()
                     .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.58)
-                    ))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
-                        width: 1.0,
-                        radius: 14.0.into(),
-                    }))
+                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.62)
+                    )))
                 .into())
         } else { None };
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
@@ -3228,17 +3225,6 @@ impl TvApp {
             .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if self.fullscreen_infobar_visible {
-            if let Some(playbar) = playbar {
-            let overlay: Element<'_, Message> = widget::container(playbar)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(Alignment::End)
-                .padding(12)
-                .into();
-            preview_stack = preview_stack.push(overlay);
-            }
-        }
         let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -3257,6 +3243,11 @@ impl TvApp {
             .height(Length::FillPortion(8))
             .center_x(Length::Fill)
             .center_y(Length::Fill));
+        // Keep programme progress and playback controls directly beneath the
+        // live picture in windowed mode; fullscreen owns its own overlay.
+        if let Some(playbar) = playbar {
+            right = right.push(playbar);
+        }
         right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
