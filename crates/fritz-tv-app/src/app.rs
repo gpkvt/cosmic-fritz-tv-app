@@ -9,6 +9,14 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use url::Url;
 
+fn glass_background(alpha: f32) -> cosmic::iced::Background {
+    // Flat, neutral glass: let the live picture show through without
+    // decorative borders, gradients, or rounded-card styling.
+    cosmic::iced::Background::Color(
+        cosmic::iced::Color::from_rgba(0.12, 0.15, 0.19, alpha.clamp(0.0, 1.0))
+    )
+}
+
 fn contrasting_text_color(background: cosmic::iced::Color) -> cosmic::iced::Color {
     // Compare WCAG relative luminance so progress text stays legible against
     // whichever accent colour the active COSMIC theme uses for the filled bar.
@@ -978,23 +986,13 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
-            // Use the app's established glass treatment for every workspace:
-            // a translucent dark surface, a fine light edge, and soft corners.
-            // Keep the decoded live frame visible underneath without touching
-            // the active playback pipeline.
+            // Flat, edge-to-edge glass over the existing live-video frame.
             let workspace = widget::container(main)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(12)
                 .style(|_| widget::container::Style::default()
-                    .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.58)
-                    ))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(0.72, 0.78, 0.84, 0.24),
-                        width: 1.0,
-                        radius: 16.0.into(),
-                    }))
+                    .background(glass_background(0.50)))
                 .align_y(Alignment::Start);
             let foreground = widget::column::with_capacity(2)
                 .push(toolbar)
