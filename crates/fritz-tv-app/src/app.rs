@@ -116,6 +116,8 @@ pub enum Message {
     NetworkBufferChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
+    SetTimeshiftEnabled(bool),
+    SetTimeshiftRam(bool),
     ApplyTimeshiftSettings,
     SetAutoDeleteViewed(bool),
     SetAutoDeleteOlder(bool),
@@ -158,6 +160,8 @@ pub struct TvApp {
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
     timeshift_directory: String,
     timeshift_capacity_gib: String,
+    timeshift_enabled: bool,
+    timeshift_ram: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -293,9 +297,11 @@ impl cosmic::Application for TvApp {
             Ok(player) => (Some(player), "GStreamer ready. Import an M3U playlist to get started.".to_owned()),
             Err(error) => (None, format!("GStreamer unavailable: {error}. Playlist management remains available.")),
         };
-        let timeshift_directory = load_timeshift_directory();
+        let timeshift_enabled = load_timeshift_enabled();
+        let timeshift_ram = load_timeshift_ram();
+        let timeshift_directory = if timeshift_ram { "/dev/shm/cosmic-fritz-tv-timeshift".to_owned() } else { load_timeshift_directory() };
         let timeshift_capacity_gib = load_timeshift_capacity_gib();
-        let timeshift_store = open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok();
+        let timeshift_store = if timeshift_enabled { open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok() } else { None };
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
@@ -317,6 +323,8 @@ impl cosmic::Application for TvApp {
             timeshift_cursor: Arc::new(Mutex::new(None)),
             timeshift_directory,
             timeshift_capacity_gib,
+            timeshift_enabled,
+            timeshift_ram,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -1314,11 +1322,18 @@ impl cosmic::Application for TvApp {
                     self.timeshift_capacity_gib = value;
                 }
             }
+            Message::SetTimeshiftEnabled(enabled) => self.timeshift_enabled = enabled,
+            Message::SetTimeshiftRam(ram) => {
+                self.timeshift_ram = ram;
+                self.timeshift_directory = if ram { "/dev/shm/cosmic-fritz-tv-timeshift".into() } else { load_timeshift_directory() };
+            }
             Message::ApplyTimeshiftSettings => {
                 let capacity = self.timeshift_capacity_gib.parse::<u32>();
                 match capacity {
                     Ok(gib) if (1..=16).contains(&gib) => {
-                        let saved = save_timeshift_directory(&self.timeshift_directory)
+                        let saved = save_timeshift_enabled(self.timeshift_enabled)
+                            .and_then(|_| save_timeshift_ram(self.timeshift_ram))
+                            .and_then(|_| if self.timeshift_ram { Ok(()) } else { save_timeshift_directory(&self.timeshift_directory) })
                             .and_then(|_| save_timeshift_capacity_gib(gib));
                         match saved {
                             Err(error) => self.status = format!("Could not save timeshift storage settings: {error}"),
@@ -1326,13 +1341,14 @@ impl cosmic::Application for TvApp {
                                 self.status = format!("Timeshift storage settings saved. They will be applied safely on the next channel tune.");
                             }
                             Ok(()) => {
-                                match configure_timeshift_store(
-                                    &mut self.timeshift_store,
-                                    &self.timeshift_directory,
-                                    &self.timeshift_capacity_gib,
-                                ) {
-                                    Ok(()) => self.status = format!("Timeshift storage set to {} with a {} GiB circular limit.", self.timeshift_directory, gib),
-                                    Err(error) => self.status = format!("Could not apply timeshift storage settings: {error}"),
+                                if !self.timeshift_enabled {
+                                    self.timeshift_store = None;
+                                    self.status = "Timeshift disabled; live playback will bypass the timeshift writer.".into();
+                                } else {
+                                    match configure_timeshift_store(&mut self.timeshift_store, &self.timeshift_directory, &self.timeshift_capacity_gib) {
+                                        Ok(()) => self.status = format!("Timeshift enabled using {} with a {} GiB circular limit.", if self.timeshift_ram { "RAM" } else { "disk" }, gib),
+                                        Err(error) => self.status = format!("Could not apply timeshift storage settings: {error}"),
+                                    }
                                 }
                             }
                         }
@@ -1832,6 +1848,7 @@ impl cosmic::Application for TvApp {
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
                                     .ok().filter(|ms| (200..=15_000).contains(ms)).unwrap_or(500);
+                                if self.timeshift_enabled {
                                 if let Err(error) = configure_timeshift_store(
                                     &mut self.timeshift_store,
                                     &self.timeshift_directory,
@@ -1840,6 +1857,7 @@ impl cosmic::Application for TvApp {
                                     self.status = format!("Timeshift storage unavailable; using direct live playback: {error}");
                                     self.timeshift_store = None;
                                 }
+                                } else { self.timeshift_store = None; }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = match timeshift_store.as_ref() {
                                     Some(store) => match TimeshiftWriter::spawn(store.clone(), 2048) {
@@ -3460,7 +3478,15 @@ impl TvApp {
                     .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
-            .push(widget::text::title3("Timeshift storage"))
+            .push(widget::text::title3("Timeshift"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
+                .push(widget::text::body("Enable timeshift rewind"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
+                .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
+                .spacing(8).align_y(Alignment::Center))
             .push(widget::row::with_capacity(2)
                 .push(widget::text_input("/path/to/timeshift", &self.timeshift_directory)
                     .on_input(Message::TimeshiftDirectoryChanged)
@@ -3471,7 +3497,7 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::button::text("Apply timeshift storage settings")
                 .on_press(Message::ApplyTimeshiftSettings))
-            .push(widget::text::caption("SAT>IP timeshift uses a bounded circular disk cache. Capacity is 1–16 GiB; old transport data is overwritten as the ring fills. Actual rewind duration depends on channel bitrate. Changes apply to the next tuned channel."))
+            .push(widget::text::caption(if !self.timeshift_enabled { "Timeshift is disabled; live playback bypasses the timeshift store." } else if self.timeshift_ram { "RAM timeshift uses a bounded temporary cache in /dev/shm. It is lost when the app or system stops; actual rewind duration depends on channel bitrate. Ensure /dev/shm has enough free space." } else { "Disk timeshift uses a bounded circular cache. Capacity is 1–16 GiB; old transport data is overwritten as the ring fills. Changes apply to the next tuned channel." }))
             .spacing(8);
 
         let recordings = widget::column::with_capacity(8)
@@ -4891,6 +4917,25 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("recording-retention-days"), days.to_string())
         .map_err(|error| error.to_string())
+}
+
+fn load_timeshift_enabled() -> bool {
+    app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("timeshift-enabled")).ok())
+        .map(|value| value.trim() == "true").unwrap_or(true)
+}
+fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-enabled"), enabled.to_string()).map_err(|error| error.to_string())
+}
+fn load_timeshift_ram() -> bool {
+    app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("timeshift-ram")).ok())
+        .map(|value| value.trim() == "true").unwrap_or(false)
+}
+fn save_timeshift_ram(ram: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("timeshift-ram"), ram.to_string()).map_err(|error| error.to_string())
 }
 
 fn load_timeshift_directory() -> String {
