@@ -519,7 +519,11 @@ impl Player {
         let jitter = if rtp_source {
             let element = gst::ElementFactory::make("rtpjitterbuffer")
                 .name("rtp_jitterbuffer").build()?;
+            // Start output after a short run of consecutive packets rather than
+            // waiting for the full configured latency before the first picture.
+            // The latency remains unchanged as the packet reordering allowance.
             element.set_property("latency", network_buffer_ms);
+            element.set_property("faststart-min-packets", 3u32);
             Some(element)
         } else { None };
         let depay = if rtp_source {
