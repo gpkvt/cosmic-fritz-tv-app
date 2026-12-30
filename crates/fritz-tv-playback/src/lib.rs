@@ -23,7 +23,12 @@ pub struct VideoFrame {
     /// Pixel aspect ratio from negotiated video caps (display width / stored width).
     pub par_n: u32,
     pub par_d: u32,
-    pub pixels: Arc<Vec<u8>>,
+    /// Retain the GStreamer-owned frame buffer instead of copying every row
+    /// into a newly allocated Vec on the streaming thread.
+    pub buffer: gst::Buffer,
+    /// Byte stride and offset of the packed RGBA plane in the retained buffer.
+    pub stride: usize,
+    pub offset: usize,
 }
 
 #[derive(Debug, Error)]
@@ -891,15 +896,11 @@ fn configure_video_sink(
                 let width = info.width();
                 let height = info.height();
                 let row_bytes = width as usize * 4;
-                if stride < row_bytes { return Err(gst::FlowError::Error); }
-                let mapped = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                let plane = mapped.as_slice();
-                let mut pixels = Vec::with_capacity(row_bytes * height as usize);
-                for row in 0..height as usize {
-                    let start = offset + row * stride;
-                    let end = start + row_bytes;
-                    if end > plane.len() { return Err(gst::FlowError::Error); }
-                    pixels.extend_from_slice(&plane[start..end]);
+                if stride < row_bytes
+                    || offset.checked_add(stride.saturating_mul(height as usize))
+                        .is_none_or(|end| end > buffer.size())
+                {
+                    return Err(gst::FlowError::Error);
                 }
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
                 let pixel_aspect = info.par();
@@ -909,7 +910,9 @@ fn configure_video_sink(
                         fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
-                        pixels: Arc::new(pixels),
+                        buffer: buffer.to_owned(),
+                        stride,
+                        offset,
                     });
                 }
                 Ok(gst::FlowSuccess::Ok)
