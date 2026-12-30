@@ -2817,7 +2817,7 @@ impl cosmic::Application for TvApp {
                     {
                         if let Some(stats) = player.playback_stats() {
                             self.log_entries.push(format!(
-                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers), flow demux-in/decoded/convert/sink={}/{}/{}/{}; teletext queue={}/{} buffers",
+                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers), flow demux-in/decoded/convert/sink={}/{}/{}/{}; sink rendered/dropped={:?}/{:?}, gain={:?}, muted={:?}, sync={:?}, caps={:?}; teletext queue={}/{} buffers",
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                                 stats.decoder_output_fps.unwrap_or(0.0),
                                 stats.deinterlace_output_fps.unwrap_or(0.0),
@@ -2846,6 +2846,12 @@ impl cosmic::Application for TvApp {
                                 stats.audio_output_buffers,
                                 stats.audio_convert_output_buffers,
                                 stats.audio_buffers,
+                                stats.audio_sink_rendered,
+                                stats.audio_sink_dropped,
+                                stats.audio_volume,
+                                stats.audio_muted,
+                                stats.audio_sink_sync,
+                                stats.audio_sink_caps,
                                 stats.teletext_queue_buffers,
                                 stats.teletext_queue_capacity_buffers,
                             ));
