@@ -6715,21 +6715,10 @@ async fn run_satip_stream(
                     continue;
                 }
                 received_packets += 1;
-                // Hand the datagram to GStreamer before doing any optional
-                // parsing, statistics, timeshift capture or EIT work.
-                if length > 0 {
-                    if let Err(error) = input.push_rtp(&buffer[..length]) {
-                        match stop.try_recv() {
-                            Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                                requested_stop = true;
-                                break Ok(());
-                            }
-                            Err(oneshot::error::TryRecvError::Empty) => {
-                                break Err(error.to_string());
-                            }
-                        }
-                    }
-                }
+                // Record transport arrival first, but validate the RTP header before
+                // publishing it. In particular, FRITZ!Box can emit 12-byte
+                // header-only RTP keepalives after media has stopped; those are
+                // not MPEG-TS packets and must never reach rtpmp2tdepay.
                 diagnostic_packets += 1;
                 diagnostic_bytes += length as u64;
                 window_packets += 1;
@@ -6804,6 +6793,20 @@ async fn run_satip_stream(
                     empty_rtp_packets += 1;
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
+                }
+                // Publish only RTP packets that actually carry media. This
+                // keeps empty control/keepalive datagrams out of GStreamer's
+                // MPEG-TS depayloader without adding work to the receive loop.
+                if let Err(error) = input.push_rtp(&buffer[..length]) {
+                    match stop.try_recv() {
+                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                            requested_stop = true;
+                            break Ok(());
+                        }
+                        Err(oneshot::error::TryRecvError::Empty) => {
+                            break Err(error.to_string());
+                        }
+                    }
                 }
                 // Track valid media RTP separately from the already-published
                 // datagram so transport activity is not confused with TS parsing.
