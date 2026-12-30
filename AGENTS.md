@@ -140,6 +140,9 @@ Preserve HD/SD channel grouping, current filtered-list navigation semantics and 
 - Keep the video player at the top of its section, directly below the navigation tabs, across application sections and layouts.
 - Keep status information anchored and compact; let channel and station lists use available window height.
 - Recalculate truncation and layout from the current window size rather than fixed assumptions.
+- The Program Guide must occupy 100% of the available screen height; never constrain it to a partial-height panel.
+- When the guide is open during live TV, keep playback running and display the EPG as a translucent glass overlay over the existing video frame.
+- Hide guide search by default and make it explicitly invokable; the guide must remain usable with a TV remote and no nearby keyboard.
 - Keep controls keyboard-accessible and provide readable status in addition to icons or color.
 - Avoid redundant status rows, unnecessary redraw work and expensive per-frame UI computations.
 - Respect the existing theme and user preferences.
