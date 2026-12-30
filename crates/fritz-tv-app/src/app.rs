@@ -3269,6 +3269,22 @@ impl TvApp {
                 };
                 let is_drop_target = self.drag_target == Some((page, index)) && self.drag_source.is_some();
                 let is_drag_source = self.drag_source == Some((page, index));
+                let now = chrono::Utc::now().timestamp();
+                let candidates = self.programme_candidates(channel);
+                let current = candidates.iter()
+                    .filter_map(|programme_index| self.programmes.get(*programme_index))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                    .max_by_key(|programme| (programme.end, programme.start));
+                let next = candidates.iter()
+                    .filter_map(|programme_index| self.programmes.get(*programme_index))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
+                    .min_by_key(|programme| programme.start);
+                let current_text = current
+                    .map(|programme| format!("{} ({})", programme.title, clock(programme.start)))
+                    .unwrap_or_else(|| "—".into());
+                let next_text = next
+                    .map(|programme| format!("{} ({})", programme.title, clock(programme.start)))
+                    .unwrap_or_else(|| "—".into());
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 let draggable_logo: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(logo)
@@ -3278,10 +3294,12 @@ impl TvApp {
                         .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
                         .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
                     widget::container(
-                        widget::column::with_capacity(2)
+                        widget::column::with_capacity(4)
                             .push(widget::text::body(channel.name.clone()))
-                            .push(widget::text::caption("Tune · drag to reorder · hold right-click to favourite"))
-                            .spacing(2)
+                            .push(widget::text::caption(format!("Show: {current_text}")))
+                            .push(widget::text::caption(format!("Next: {next_text}")))
+                            .push(widget::text::caption("Right hold to fav"))
+                            .spacing(3)
                     )
                     .padding([6, 9])
                     .style(|_| widget::container::Style::default()
