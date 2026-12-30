@@ -968,45 +968,63 @@ impl cosmic::Application for TvApp {
         let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
-            let main = match self.page {
-                Page::Tv => unreachable!(),
-                Page::Guide => self.guide_page(),
-                Page::Recordings => self.recordings_page(),
-                Page::Settings => self.settings_page(),
-                Page::Log => self.log_page(),
-            };
-            // Anchor every workspace directly below the navigation bar.
-            let mut right = widget::column::with_capacity(3)
-                .push(toolbar);
-
-            // Keep the live picture at the top of every workspace, immediately
-            // below the page tabs. It remains visible while browsing the guide,
-            // recordings and settings, without creating a second playback session.
-            if self.playback_active
-                && self.selected_channel_page == Some(Page::Tv)
-            {
-                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, false)
-                } else {
-                    widget::container(cosmic::iced::widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into()
+            // Keep the live preview and the selected workspace side by side
+            // whenever the available width permits. The Guide never overlays
+            // the picture: on narrow windows it moves below the video instead.
+            let workspace = widget::responsive(move |size| {
+                let main: Element<'_, Message> = match self.page {
+                    Page::Tv => unreachable!(),
+                    Page::Guide => self.guide_page(),
+                    Page::Recordings => self.recordings_page(),
+                    Page::Settings => self.settings_page(),
+                    Page::Log => self.log_page(),
                 };
-                right = right.push(widget::container(live_video)
-                    .width(Length::Fill)
-                    .height(Length::Fixed(260.0)));
-            }
-
-            let right = right
-                .push(widget::container(main)
+                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                    let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                        video_shader_view(frame, false)
+                    } else {
+                        widget::container(cosmic::iced::widget::Space::new())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .into()
+                    };
+                    let preview = widget::container(live_video)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(280.0));
+                    if size.width >= 1050.0 {
+                        widget::row::with_capacity(2)
+                            .push(widget::container(preview)
+                                .width(Length::FillPortion(5))
+                                .height(Length::Fill))
+                            .push(widget::container(main)
+                                .width(Length::FillPortion(7))
+                                .height(Length::Fill)
+                                .align_y(Alignment::Start))
+                            .spacing(12)
+                            .height(Length::Fill)
+                            .into()
+                    } else {
+                        widget::column::with_capacity(2)
+                            .push(preview)
+                            .push(widget::container(main)
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .align_y(Alignment::Start))
+                            .spacing(8)
+                            .height(Length::Fill)
+                            .into()
+                    }
+                } else {
+                    main
+                }
+            });
+            let right = widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(widget::container(workspace)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_y(Alignment::Start))
-                // No vertical gap between the navigation tabs and the live
-                // video slot; the only horizontal inset is the channel rail.
                 .spacing(0)
-                .align_x(Alignment::Start)
                 .height(Length::Fill);
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
@@ -3430,6 +3448,26 @@ impl TvApp {
         // live picture in windowed mode; fullscreen owns its own overlay.
         if let Some(playbar) = playbar {
             right = right.push(playbar);
+        }
+        if let Some(frame) = &self.pip_frame {
+            let pip_content = video_shader_view(frame, false);
+            let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
+                .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
+            let pip_panel: Element<'_, Message> = widget::container(
+                widget::column::with_capacity(2)
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::text::caption(pip_label).width(Length::Fill))
+                        .push(widget::button::text("×").on_press(Message::StopPip))
+                        .align_y(Alignment::Center))
+                    .push(widget::container(pip_content)
+                        .width(Length::Fixed(320.0))
+                        .height(Length::Fixed(180.0)))
+                    .spacing(4)
+            ).padding(6).style(|_| widget::container::Style::default()
+                .background(cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.42)
+                ))).into();
+            right = right.push(widget::container(pip_panel).width(Length::Fill));
         }
         right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
