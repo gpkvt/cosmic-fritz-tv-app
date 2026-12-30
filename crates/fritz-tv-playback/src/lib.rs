@@ -515,12 +515,13 @@ impl Player {
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
         let video_sink = gst_app::AppSink::builder().name("video_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            // Keep video on the same GStreamer pipeline clock as audio.
-            // The appsink callback publishes each frame only when its decoded
-            // PTS is due, preventing the UI's latest-frame display from running
-            // ahead of (or drifting behind) the clocked audio sink. A one-frame
-            // dropping queue bounds UI latency without changing stream timing.
-            .max_buffers(1).drop(true).sync(true).build();
+            // Live SAT>IP timestamps can be discontinuous or unusable after
+            // MPEG-TS demux/deinterlace. Clock-scheduling each appsink sample
+            // was throttling a 50-fps deinterlacer to <1 fps in real playback.
+            // RTP arrival is already paced by the broadcast; publish frames as
+            // they emerge and let the bounded newest-frame handoff discard stale
+            // UI frames. Audio remains clocked by its sink.
+            .max_buffers(1).drop(true).sync(false).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep a short independent audio cushion; long stale audio queues are
         // worse than a recoverable underrun in a live stream.
