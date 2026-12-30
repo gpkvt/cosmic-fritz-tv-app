@@ -2817,7 +2817,7 @@ impl cosmic::Application for TvApp {
                     {
                         if let Some(stats) = player.playback_stats() {
                             self.log_entries.push(format!(
-                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers), flow demux-in/decoded/convert/sink={}/{}/{}/{}; sink rendered/dropped={:?}/{:?}, gain={:?}, muted={:?}, sync={:?}, caps={:?}; teletext queue={}/{} buffers",
+                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; source queue={}/{} buffers {}/{} bytes {}ms; demux in={}; video queue in/out={}/{}, level={}/{} buffers; H.264 parser in/out={}/{}, decoder in={}; audio queue={}ms ({}/{} buffers), flow demux-in/decoded/convert/sink={}/{}/{}/{}; sink rendered/dropped={:?}/{:?}, gain={:?}, muted={:?}, sync={:?}, factory={:?}, caps={:?}; PCM peak/nonzero/samples={}/{}/{}, PTS/duration={:?}/{:?}; teletext queue={}/{} buffers",
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                                 stats.decoder_output_fps.unwrap_or(0.0),
                                 stats.deinterlace_output_fps.unwrap_or(0.0),
@@ -2851,7 +2851,13 @@ impl cosmic::Application for TvApp {
                                 stats.audio_volume,
                                 stats.audio_muted,
                                 stats.audio_sink_sync,
+                                stats.audio_sink_factory,
                                 stats.audio_sink_caps,
+                                stats.audio_last_peak,
+                                stats.audio_last_nonzero_samples,
+                                stats.audio_last_sample_count,
+                                stats.audio_last_pts_ns,
+                                stats.audio_last_duration_ns,
                                 stats.teletext_queue_buffers,
                                 stats.teletext_queue_capacity_buffers,
                             ));
