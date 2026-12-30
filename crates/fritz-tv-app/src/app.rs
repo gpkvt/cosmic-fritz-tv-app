@@ -1954,6 +1954,20 @@ impl cosmic::Application for TvApp {
                 self.status = "PiP closed; main channel continues.".into();
             }
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
+                // A manual tune while PiP is still reserving its spare tuner
+                // cancels the pending automatic switch rather than overriding
+                // the user's newer channel choice a moment later.
+                if self.pip_switch_pending.is_some() {
+                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                    self.pip_task.take();
+                    self.pip_player.take();
+                    self.pip_channel = None;
+                    self.pip_frame = None;
+                    self.pip_last_frame_update = None;
+                    self.pip_error = None;
+                    self.pip_ready = None;
+                    self.pip_switch_pending = None;
+                }
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
