@@ -1851,12 +1851,10 @@ impl cosmic::Application for TvApp {
                                     },
                                     None => None,
                                 };
-                                let active_timeshift_store = if timeshift_writer.is_some() { timeshift_store } else { None };
-                                let start_result = if active_timeshift_store.is_some() {
-                                    player.start_timeshift_ts()
-                                } else {
-                                    player.start_mpeg_ts(network_buffer_ms)
-                                };
+                                // Keep live playback on the direct RTP -> jitterbuffer path.
+                                // Timeshift capture is a separate best-effort disk writer;
+                                // live video must never depend on disk read/write progress.
+                                let start_result = player.start_mpeg_ts(network_buffer_ms);
                                 match start_result {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
@@ -1883,7 +1881,7 @@ impl cosmic::Application for TvApp {
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, active_timeshift_store, timeshift_cursor, network_buffer_ms).await;
+                                            let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, None, timeshift_cursor, network_buffer_ms).await;
                                             if let Err(error) = result {
                                                 if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                             }

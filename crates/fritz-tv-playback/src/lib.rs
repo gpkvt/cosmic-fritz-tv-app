@@ -377,17 +377,25 @@ impl Player {
         // need-data/enough-data/seek-data signals. Disable their per-buffer
         // emission overhead on the high-rate SAT>IP receive path.
         appsrc.set_property("emit-signals", false);
-        // Apply back-pressure rather than silently dropping RTP datagrams.
-        // The large kernel receive queue absorbs short scheduling stalls while
-        // this bounded appsrc queue waits for the jitter buffer to catch up.
-        appsrc.set_property("block", true);
-        // Keep a substantial but bounded RTP handoff. When downstream briefly
-        // slows, block the producer and let the enlarged kernel socket queue
-        // absorb the burst instead of dropping packets and forcing recovery.
-        appsrc.set_property("max-bytes", 32 * 1024 * 1024u64);
-        appsrc.set_property("max-buffers", 32_768u64);
-        appsrc.set_property("max-time", 0u64);
-        appsrc.set_property_from_str("leaky-type", "none");
+        // Live RTP is pushed from the async SAT>IP receive task. Never block
+        // that task on downstream decoder/rendering back-pressure: retain only
+        // a short handoff and discard the oldest queued datagrams when full.
+        // The RTP jitter buffer detects sequence gaps and recovers at the live
+        // edge; stale packets must not delay reception or channel cancellation.
+        appsrc.set_property("block", !rtp_source);
+        if rtp_source {
+            appsrc.set_property("max-bytes", 256 * 1024u64);
+            appsrc.set_property("max-buffers", 128u64);
+            appsrc.set_property("max-time", 0u64);
+            appsrc.set_property_from_str("leaky-type", "downstream");
+        } else {
+            // Timeshift reads run on their own worker thread and must preserve
+            // byte-stream continuity while paused or seeking.
+            appsrc.set_property("max-bytes", 32 * 1024 * 1024u64);
+            appsrc.set_property("max-buffers", 32_768u64);
+            appsrc.set_property("max-time", 0u64);
+            appsrc.set_property_from_str("leaky-type", "none");
+        }
         let source_caps = if rtp_source {
             gst::Caps::builder("application/x-rtp")
                 .field("media", "video")
