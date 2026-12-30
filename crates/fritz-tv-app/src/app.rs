@@ -1921,7 +1921,11 @@ impl cosmic::Application for TvApp {
                     store.load_recording_rules().map_err(|error| error.to_string())
                 });
                 match result {
-                    Ok(rules) => { self.recording_rules = rules; self.status = format!("Removed series rule for “{title}”."); }
+                    Ok(rules) => {
+                        self.recording_rules = rules;
+                        self.last_series_schedule_scan = None;
+                        self.status = format!("Removed series rule for “{title}”.");
+                    }
                     Err(error) => self.status = format!("Could not remove series rule: {error}"),
                 }
             }
