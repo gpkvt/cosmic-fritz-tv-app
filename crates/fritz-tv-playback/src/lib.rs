@@ -89,15 +89,15 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
 
 #[derive(Default)]
 struct PipelineCounters {
-    rtp_pushed: AtomicU64,
-    appsrc_output: AtomicU64,
-    jitter_output: AtomicU64,
-    depay_output: AtomicU64,
-    demux_video: AtomicU64,
-    encoded_video: AtomicU64,
-    decoded_video: AtomicU64,
-    deinterlace_output: AtomicU64,
-    appsink_input: AtomicU64,
+    input_pushed: Arc<AtomicU64>,
+    appsrc_output: Arc<AtomicU64>,
+    jitter_output: Arc<AtomicU64>,
+    depay_output: Arc<AtomicU64>,
+    demux_video: Arc<AtomicU64>,
+    encoded_video: Arc<AtomicU64>,
+    decoded_video: Arc<AtomicU64>,
+    deinterlace_output: Arc<AtomicU64>,
+    appsink_input: Arc<AtomicU64>,
 }
 
 fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
@@ -183,7 +183,7 @@ impl TsInput {
         }
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
-            .map(|_| { self.counters.rtp_pushed.fetch_add(1, Ordering::Relaxed); })
+            .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
@@ -573,7 +573,6 @@ impl Player {
         });
 
         if let Some(pad) = video_queue.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.encoded_video.clone()); }
-        if let Some(pad) = video_decode_queue.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.decoded_video.clone()); }
         if let Some(pad) = deinterlace.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone()); }
         if let Some(pad) = video_sink_element.static_pad("sink") { count_pad_buffers(&pad, pipeline_counters.appsink_input.clone()); }
 
@@ -725,7 +724,7 @@ impl Player {
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
             video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
-            rtp_pushed: self.pipeline_counters.rtp_pushed.load(Ordering::Relaxed),
+            rtp_pushed: self.pipeline_counters.input_pushed.load(Ordering::Relaxed),
             appsrc_output: self.pipeline_counters.appsrc_output.load(Ordering::Relaxed),
             jitter_output: self.pipeline_counters.jitter_output.load(Ordering::Relaxed),
             depay_output: self.pipeline_counters.depay_output.load(Ordering::Relaxed),
@@ -771,7 +770,7 @@ impl Player {
                 let state = pipeline.current_state();
                 let stats = self.playback_stats();
                 entries.push(format!(
-                    "Pipeline diagnostic (5 s interval): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded video={}; decoded video={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic (5 s interval): state={state:?}; input accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded video={}; decoded video={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     c.rtp_pushed.load(Ordering::Relaxed),
                     c.appsrc_output.load(Ordering::Relaxed),
                     c.jitter_output.load(Ordering::Relaxed),
