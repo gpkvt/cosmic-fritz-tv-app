@@ -1508,7 +1508,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::DeinterlaceModeChanged(value) => {
-                if ["auto", "interlaced", "disabled"].contains(&value.as_str()) {
+                if ["auto", "interlaced", "disabled", "auto-strict"].contains(&value.as_str()) {
                     self.deinterlace_mode = value.clone();
                     match save_deinterlace_mode(&value) {
                         Ok(()) => self.status = "Deinterlacing mode saved; it will apply on the next channel tune.".into(),
@@ -1517,7 +1517,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::DeinterlaceMethodChanged(value) => {
-                if ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&value.as_str()) {
+                if ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&value.as_str()) {
                     self.deinterlace_method = value.clone();
                     match save_deinterlace_method(&value) {
                         Ok(()) => self.status = "Deinterlacing method saved; it will apply on the next channel tune.".into(),
@@ -4509,33 +4509,37 @@ impl TvApp {
             .push(widget::text::title3("Deinterlacing"))
             .push(widget::text::caption("Broadcast TV often sends interlaced pictures: alternating fields contain different moments in time. Deinterlacing reconstructs a progressive frame for the display. The choice affects fine horizontal detail, moving edges, combing and CPU use; it does not upscale the source or invent lost resolution."))
             .push(widget::text::body("Processing mode"))
-            .push(widget::row::with_capacity(3)
+            .push(widget::row::with_capacity(2)
                 .push(widget::button::text(if self.deinterlace_mode == "auto" { "✓ Automatic" } else { "Automatic" })
                     .on_press(Message::DeinterlaceModeChanged("auto".into())))
-                .push(widget::button::text(if self.deinterlace_mode == "interlaced" { "✓ Interlaced only" } else { "Interlaced only" })
+                .push(widget::button::text(if self.deinterlace_mode == "auto-strict" { "✓ Strict automatic" } else { "Strict automatic" })
+                    .on_press(Message::DeinterlaceModeChanged("auto-strict".into())))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::button::text(if self.deinterlace_mode == "interlaced" { "✓ Force deinterlace" } else { "Force deinterlace" })
                     .on_press(Message::DeinterlaceModeChanged("interlaced".into())))
                 .push(widget::button::text(if self.deinterlace_mode == "disabled" { "✓ Off" } else { "Off" })
                     .on_press(Message::DeinterlaceModeChanged("disabled".into())))
                 .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("Automatic follows the stream's interlace flags and is the safest general choice. Interlaced only runs the deinterlacer on fields marked interlaced; this is the current default for broadcast TV. Off bypasses deinterlacing and can look sharper on genuinely progressive channels, but interlaced channels may show comb-like horizontal lines and jagged motion."))
-            .push(widget::text::body("Deinterlacing method"))
+            .push(widget::text::caption("Automatic uses GStreamer's best-effort detection of interlaced stream flags and is the recommended starting point. Strict automatic only processes streams explicitly marked interlaced. Force deinterlace processes every frame, even if the broadcaster marks it progressive; use this when a channel is incorrectly flagged and shows combing, but it can soften genuinely progressive video. Off passes fields through untouched; it may look crisp on progressive channels but interlaced channels can show comb-like edges and uneven motion."))
+            .push(widget::text::body("Deinterlacing algorithm"))
             .push(widget::row::with_capacity(3)
                 .push(widget::button::text(if self.deinterlace_method == "yadif" { "✓ YADIF" } else { "YADIF" })
                     .on_press(Message::DeinterlaceMethodChanged("yadif".into())))
-                .push(widget::button::text(if self.deinterlace_method == "yadif2x" { "✓ YADIF 2×" } else { "YADIF 2×" })
-                    .on_press(Message::DeinterlaceMethodChanged("yadif2x".into())))
-                .push(widget::button::text(if self.deinterlace_method == "linear" { "✓ Linear" } else { "Linear" })
-                    .on_press(Message::DeinterlaceMethodChanged("linear".into())))
+                .push(widget::button::text(if self.deinterlace_method == "tomsmocomp" { "✓ TomsMoComp" } else { "TomsMoComp" })
+                    .on_press(Message::DeinterlaceMethodChanged("tomsmocomp".into())))
+                .push(widget::button::text(if self.deinterlace_method == "greedyh" { "✓ GreedyH" } else { "GreedyH" })
+                    .on_press(Message::DeinterlaceMethodChanged("greedyh".into())))
                 .spacing(6).align_y(Alignment::Center))
             .push(widget::row::with_capacity(3)
-                .push(widget::button::text(if self.deinterlace_method == "linearblend" { "✓ Linear blend" } else { "Linear blend" })
-                    .on_press(Message::DeinterlaceMethodChanged("linearblend".into())))
+                .push(widget::button::text(if self.deinterlace_method == "greedyl" { "✓ GreedyL" } else { "GreedyL" })
+                    .on_press(Message::DeinterlaceMethodChanged("greedyl".into())))
+                .push(widget::button::text(if self.deinterlace_method == "linear" { "✓ Linear" } else { "Linear" })
+                    .on_press(Message::DeinterlaceMethodChanged("linear".into())))
                 .push(widget::button::text(if self.deinterlace_method == "scalerbob" { "✓ Bob" } else { "Bob" })
                     .on_press(Message::DeinterlaceMethodChanged("scalerbob".into())))
-                .push(widget::button::text(if self.deinterlace_method == "weave" { "✓ Weave" } else { "Weave" })
-                    .on_press(Message::DeinterlaceMethodChanged("weave".into())))
                 .spacing(6).align_y(Alignment::Center))
-            .push(widget::text::caption("YADIF is the recommended quality/motion balance and the current default; it uses neighbouring pixels and fields to preserve moving detail. YADIF 2× reconstructs each field separately for smoother motion, with more processing and potentially more output frames. Linear interpolates missing lines with relatively low cost but can soften small text. Linear blend averages neighbouring lines and is softer still, often reducing flicker at the expense of vertical detail. Bob scales each field to a full frame for fluid motion, but can look softer or show line twitter. Weave combines fields for maximum static detail; on moving interlaced content it can produce combing. If text looks too soft, try YADIF; if motion looks uneven, compare YADIF 2×. Changes apply on the next channel tune."))
+            .push(widget::text::caption("YADIF is the recommended default: an adaptive spatial/temporal algorithm that balances fine detail, moving edges and processing cost. TomsMoComp uses motion search to reconstruct moving areas and can retain detail, but is more computationally demanding. GreedyH is an advanced motion-adaptive detector; GreedyL is its simpler, lighter variant. Linear interpolates missing lines with low processing cost, but tends to soften small lettering and thin horizontal detail. Bob (scalerbob) doubles lines from each field for fluid field-rate motion; it is simple and can look softer or show line twitter. The best result depends on the broadcaster's field flags and content. Changes are saved immediately and take effect on the next channel tune."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
@@ -6138,12 +6142,12 @@ fn load_deinterlace_mode() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-mode")).ok())
         .map(|value| value.trim().to_owned())
-        .filter(|value| ["auto", "interlaced", "disabled"].contains(&value.as_str()))
+        .filter(|value| ["auto", "interlaced", "disabled", "auto-strict"].contains(&value.as_str()))
         .unwrap_or_else(|| "interlaced".into())
 }
 
 fn save_deinterlace_mode(mode: &str) -> Result<(), String> {
-    if !["auto", "interlaced", "disabled"].contains(&mode) {
+    if !["auto", "interlaced", "disabled", "auto-strict"].contains(&mode) {
         return Err("Unsupported deinterlacing mode.".into());
     }
     let dir = app_data_dir()?;
@@ -6155,12 +6159,12 @@ fn load_deinterlace_method() -> String {
     app_data_dir().ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-method")).ok())
         .map(|value| value.trim().to_owned())
-        .filter(|value| ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&value.as_str()))
+        .filter(|value| ["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&value.as_str()))
         .unwrap_or_else(|| "yadif".into())
 }
 
 fn save_deinterlace_method(method: &str) -> Result<(), String> {
-    if !["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&method) {
+    if !["yadif", "tomsmocomp", "greedyh", "greedyl", "linear", "scalerbob"].contains(&method) {
         return Err("Unsupported deinterlacing method.".into());
     }
     let dir = app_data_dir()?;
