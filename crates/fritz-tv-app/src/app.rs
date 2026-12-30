@@ -4162,11 +4162,19 @@ impl TvApp {
         let preview_content: Element<'_, Message> = if self.teletext_visible {
             if let Some(tiles) = &self.teletext_image {
                 video_image_view(tiles)
-            } else if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, false, self.video_edge_crop_px)
             } else {
-                widget::container(cosmic::iced::widget::Space::new())
-                    .width(Length::Fill).height(Length::Fill).into()
+                // Do not silently show live video when Teletext was requested:
+                // that makes a missing decoder page look like a broken toggle.
+                // Keep the viewport explicit while the decoder assembles a page.
+                widget::container(widget::text::body(format!(
+                    "Waiting for broadcast Teletext page {}…",
+                    self.teletext_page
+                )))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into()
             }
         } else if let Some(frame) = &self.video_frame {
             // The main live-TV picture must start at the top edge of its

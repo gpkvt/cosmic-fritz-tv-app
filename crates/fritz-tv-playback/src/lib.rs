@@ -609,6 +609,10 @@ impl Player {
         teletext_queue.set_property("max-size-time", 0u64);
         teletext_queue.set_property_from_str("leaky", "downstream");
         let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
+        // The decoder's raw-video format is not guaranteed to match the
+        // application's RGBA frame representation. Convert only this
+        // auxiliary path; never put conversion work on the live A/V branches.
+        let teletext_convert = gst::ElementFactory::make("videoconvert").name("teletext_convert").build()?;
         let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
             .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
             .max_buffers(1).drop(true).sync(false).build();
@@ -628,7 +632,7 @@ impl Player {
             &source_queue, &demux, &video_queue, &deinterlace,
             &video_convert, &video_sink_element, &audio_queue, &audio_decode,
             &audio_output_queue, &audio_convert, &audio_resample, &volume, &audio_sink,
-            &teletext_queue, &teletext_decoder, &teletext_sink_element,
+            &teletext_queue, &teletext_decoder, &teletext_convert, &teletext_sink_element,
         ])?;
 
         let mut live_selector_pad = None;
@@ -676,7 +680,8 @@ impl Player {
         audio_resample.link(&volume)?;
         volume.link(&audio_sink)?;
         teletext_queue.link(&teletext_decoder)?;
-        teletext_decoder.link(&teletext_sink_element)?;
+        teletext_decoder.link(&teletext_convert)?;
+        teletext_convert.link(&teletext_sink_element)?;
 
         let video_target = video_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
@@ -684,6 +689,28 @@ impl Player {
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
         let teletext_target = teletext_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
+        // These one-shot probes show whether the DVB Teletext PID reaches the
+        // queue, whether teletextdec emits a page, and whether RGBA reaches
+        // the UI appsink. They run only for the first buffer at each stage.
+        attach_first_buffer_diagnostic(
+            &teletext_target,
+            "Teletext demux input",
+            self.diagnostics.clone(),
+        );
+        if let Some(pad) = teletext_decoder.static_pad("src") {
+            attach_first_buffer_diagnostic(
+                &pad,
+                "Teletext decoder output",
+                self.diagnostics.clone(),
+            );
+        }
+        if let Some(pad) = teletext_sink.static_pad("sink") {
+            attach_first_buffer_diagnostic(
+                &pad,
+                "Teletext RGBA appsink input",
+                self.diagnostics.clone(),
+            );
+        }
         let pad_pipeline = pipeline.clone();
         let video_queue_for_decoder = video_queue.clone();
         let deinterlace_for_decoder = deinterlace.clone();
