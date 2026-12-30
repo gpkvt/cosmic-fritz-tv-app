@@ -2168,6 +2168,8 @@ impl cosmic::Application for TvApp {
                 self.pip_frame = None;
                 self.pip_last_frame_update = None;
                 self.pip_error = None;
+                self.pip_ready = None;
+                self.pip_switch_pending = None;
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
                 self.satip_tuner_ready.store(false, Ordering::Release);
                 self.satip_generation.fetch_add(1, Ordering::AcqRel);
