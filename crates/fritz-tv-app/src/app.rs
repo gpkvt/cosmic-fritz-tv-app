@@ -3280,10 +3280,20 @@ impl TvApp {
                     .filter(|programme| programme_matches_channel(programme, channel) && programme.start >= now)
                     .min_by_key(|programme| programme.start);
                 let current_text = current
-                    .map(|programme| format!("{} ({})", programme.title, clock(programme.start)))
+                    .map(|programme| {
+                        let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                            .unwrap_or_else(|| "—".into());
+                        format!("{} ({start})", programme.title)
+                    })
                     .unwrap_or_else(|| "—".into());
                 let next_text = next
-                    .map(|programme| format!("{} ({})", programme.title, clock(programme.start)))
+                    .map(|programme| {
+                        let start = chrono::DateTime::from_timestamp(programme.start, 0)
+                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                            .unwrap_or_else(|| "—".into());
+                        format!("{} ({start})", programme.title)
+                    })
                     .unwrap_or_else(|| "—".into());
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
                 let draggable_logo: Element<'_, Message> = widget::tooltip(
