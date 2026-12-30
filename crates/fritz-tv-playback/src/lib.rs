@@ -428,11 +428,12 @@ impl Player {
         video_queue.set_property("max-size-buffers", 4u32);
         video_queue.set_property("max-size-bytes", 0u32);
         video_queue.set_property("max-size-time", 0u64);
-        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?
+        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        let video_decode_bin = video_decode.clone()
             .downcast::<gst::Bin>()
             .map_err(|_| PlaybackError::Pipeline("video decodebin is not a GStreamer bin".into()))?;
         let decoder_log = self.diagnostics.clone();
-        video_decode.connect_element_added(move |_bin, element| {
+        video_decode_bin.connect_element_added(move |_bin, element| {
             let Some(factory) = element.factory() else { return; };
             let klass = factory.metadata("klass").unwrap_or_default();
             if klass.contains("Decoder") {
