@@ -3906,7 +3906,12 @@ impl TvApp {
             .push(
                 widget::row()
                     .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
-                    .push(widget::text::body(format!("Page {}", self.teletext_page)))
+                    .push(widget::text_input("Page number", &self.teletext_page)
+                        .on_input(Message::TeletextPageChanged).width(Length::Fixed(88.0)))
+                    .push(widget::button::text("Go").on_press(
+                        self.teletext_page.trim().parse::<u16>().ok()
+                            .filter(|page| (100..=899).contains(page))
+                            .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
                     .push(widget::text_input("Subpage (optional)", &self.teletext_subpage)
                         .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(150.0)))
                     .push(widget::button::text("Apply").on_press(Message::ApplyTeletextSubpage))
