@@ -1902,7 +1902,7 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Keeping {} in PiP; switching to {}…",
                     channel.name,
                     self.tv_channels.get(index).map(|entry| entry.name.as_str()).unwrap_or("selected channel"));
-                return self.update(Message::ReconnectChannel(Page::Tv, index));
+                return self.update(Message::GuideSelectChannel(index));
             }
             Message::StopPip => {
                 if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
@@ -2426,14 +2426,19 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
-                if let Some(error_slot) = &self.pip_error {
-                    if let Ok(mut slot) = error_slot.lock() {
-                        if let Some(error) = slot.take() {
-                            self.status = format!("PiP playback interrupted: {error}");
-                            self.log_entries.push(format!("{}  PiP playback error: {error}",
-                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
-                        }
-                    }
+                let pip_error = self.pip_error.as_ref()
+                    .and_then(|slot| slot.lock().ok().and_then(|mut value| value.take()));
+                if let Some(error) = pip_error {
+                    self.status = format!("PiP playback interrupted: {error}");
+                    self.log_entries.push(format!("{}  PiP playback error: {error}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                    if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
+                    self.pip_task.take();
+                    self.pip_player.take();
+                    self.pip_channel = None;
+                    self.pip_frame = None;
+                    self.pip_last_frame_update = None;
+                    self.pip_error = None;
                 }
                 if let Some(player) = &self.pip_player {
                     if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
