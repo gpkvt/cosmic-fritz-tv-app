@@ -6674,21 +6674,6 @@ async fn run_satip_stream(
                     }
                     continue;
                 }
-                // Publish the original SAT>IP datagram immediately. The bounded
-                // GStreamer appsrc queue is the RAM handoff; no RTP/TS parsing,
-                // timestamp rewriting, or packet transformation precedes it.
-                // GStreamer owns depayloading, jitter handling, demuxing and decode.
-                if let Err(error) = input.push_rtp(&buffer[..length]) {
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
-                        }
-                    }
-                }
                 received_packets += 1;
                 diagnostic_packets += 1;
                 diagnostic_bytes += length as u64;
@@ -6764,6 +6749,20 @@ async fn run_satip_stream(
                     empty_rtp_packets += 1;
                     log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                     continue;
+                }
+                // Discard empty RTP keepalives before they reach rtpmp2tdepay.
+                // Publish every usable datagram unchanged; GStreamer handles
+                // jitter buffering, depayloading, demuxing and decoding.
+                if let Err(error) = input.push_rtp(&buffer[..length]) {
+                    match stop.try_recv() {
+                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
+                            requested_stop = true;
+                            break Ok(());
+                        }
+                        Err(oneshot::error::TryRecvError::Empty) => {
+                            break Err(error.to_string());
+                        }
+                    }
                 }
                 // The raw RTP datagram has already been published to the
                 // bounded RAM-backed GStreamer input above.
