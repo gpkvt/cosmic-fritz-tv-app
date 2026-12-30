@@ -244,6 +244,7 @@ pub struct TvApp {
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
+    last_playback_stats_log_at: Option<Instant>,
     last_recovery_attempt: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
@@ -437,6 +438,7 @@ impl cosmic::Application for TvApp {
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
+            last_playback_stats_log_at: None,
             last_recovery_attempt: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
@@ -2807,6 +2809,26 @@ impl cosmic::Application for TvApp {
                 }
 
                 if let Some(player) = &self.player {
+                    if self.last_playback_stats_log_at
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                    {
+                        if let Some(stats) = player.playback_stats() {
+                            self.log_entries.push(format!(
+                                "{}  Video pipeline FPS: decoder={:.1}, deinterlacer={:.1}, appsink={:.1}; caps={:?}; frames={}; age={:?}ms; dropped={}; queues video={}ms audio={}ms",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                                stats.decoder_output_fps.unwrap_or(0.0),
+                                stats.deinterlace_output_fps.unwrap_or(0.0),
+                                stats.video_observed_fps.unwrap_or(0.0),
+                                stats.video_average_fps,
+                                stats.video_rendered,
+                                stats.video_last_buffer_age_ms,
+                                stats.video_dropped,
+                                stats.video_queue_ns / 1_000_000,
+                                stats.audio_queue_ns / 1_000_000,
+                            ));
+                        }
+                        self.last_playback_stats_log_at = Some(Instant::now());
+                    }
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
                             "{}  Watching tuner: {}",
@@ -5070,7 +5092,11 @@ fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
         "no decoded frame yet".to_owned()
     };
     let frame_rate = match (stats.video_observed_fps, stats.video_average_fps) {
-        (Some(observed), Some(caps)) => format!("{observed:.1} fps observed / {caps:.1} caps"),
+        (Some(observed), Some(caps)) => format!(
+            "{observed:.1} fps appsink / {:.1} decoder / {:.1} deinterlaced / {caps:.1} caps",
+            stats.decoder_output_fps.unwrap_or(0.0),
+            stats.deinterlace_output_fps.unwrap_or(0.0)
+        ),
         (Some(observed), None) => format!("{observed:.1} fps observed"),
         (None, Some(caps)) => format!("caps {caps:.1} fps / measuring"),
         (None, None) => "fps n/a".to_owned(),
