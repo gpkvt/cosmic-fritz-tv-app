@@ -553,7 +553,7 @@ impl cosmic::Application for TvApp {
                 fullscreen = fullscreen.push(overlay);
             }
             if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, false);
+            let pip_content = video_shader_view(frame, true);
             let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
                 .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
             let pip_panel: Element<'_, Message> = widget::container(
@@ -1072,7 +1072,7 @@ impl cosmic::Application for TvApp {
                 && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
             {
                 let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, false)
+                    video_shader_view(frame, true)
                 } else {
                     widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
@@ -4249,7 +4249,7 @@ impl TvApp {
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
-            .center_y(Length::Fill)
+            .align_y(Alignment::Start)
             .into();
 
         // The channel browser is a full-height left rail. All TV workspace
@@ -4262,7 +4262,7 @@ impl TvApp {
             .width(Length::Fill)
             .height(Length::FillPortion(8))
             .center_x(Length::Fill)
-            .center_y(Length::Fill));
+            .align_y(Alignment::Start));
         right = right.push(self.tv_page_heading());
         if let Some(status) = status { right = right.push(status); }
         widget::row::with_capacity(2)
