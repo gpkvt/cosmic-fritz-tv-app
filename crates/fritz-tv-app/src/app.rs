@@ -3868,24 +3868,51 @@ impl TvApp {
     }
 
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
-        widget::row::with_capacity(12)
-            .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
-            .push(widget::button::text("Subtitles 888").on_press(Message::SetTeletextPage(888)))
-            .push(widget::button::text("100").on_press(Message::TeletextHome))
-            .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
-            .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
-            .push(widget::text_input("Page", &self.teletext_page)
-                .on_input(Message::TeletextPageChanged).width(Length::Fixed(76.0)))
-            .push(widget::button::text("Go").on_press(
-                self.teletext_page.trim().parse::<u16>().ok()
-                    .filter(|page| (100..=899).contains(page))
-                    .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
-            .push(widget::text_input("Subpage", &self.teletext_subpage)
-                .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(96.0)))
-            .push(widget::button::text("Set").on_press(Message::ApplyTeletextSubpage))
-            .push(widget::button::text("Sub −").on_press(Message::TeletextPreviousSubpage))
-            .push(widget::button::text("Sub +").on_press(Message::TeletextNextSubpage))
-            .push(widget::button::text("All").on_press(Message::TeletextAllSubpages))
+        // These are convenient page shortcuts rather than broadcaster-specific
+        // Fastext links; actual coloured links are not exposed by the decoder.
+        let common_pages = vec![
+            "100 · Index".to_owned(),
+            "101 · Help".to_owned(),
+            "200 · News".to_owned(),
+            "300 · Sport".to_owned(),
+            "400 · Weather".to_owned(),
+            "500 · TV listings".to_owned(),
+            "600 · Finance".to_owned(),
+            "888 · Subtitles".to_owned(),
+        ];
+        let selected_page = common_pages.iter()
+            .find(|entry| entry.starts_with(&self.teletext_page))
+            .cloned();
+
+        widget::column()
+            .push(
+                widget::row()
+                    .push(widget::button::text("🟥 100").on_press(Message::SetTeletextPage(100)))
+                    .push(widget::button::text("🟩 200").on_press(Message::SetTeletextPage(200)))
+                    .push(widget::button::text("🟨 300").on_press(Message::SetTeletextPage(300)))
+                    .push(widget::button::text("🟦 400").on_press(Message::SetTeletextPage(400)))
+                    .push(widget::pick_list(
+                        common_pages,
+                        selected_page,
+                        |entry: String| {
+                            entry.get(..3).and_then(|page| page.parse::<u16>().ok())
+                                .map(Message::SetTeletextPage).unwrap_or(Message::Noop)
+                        },
+                    ).placeholder("Common pages").width(Length::Fixed(190.0)))
+                    .push(widget::button::text("Page −").on_press(Message::TeletextPreviousPage))
+                    .push(widget::button::text("Page +").on_press(Message::TeletextNextPage))
+                    .spacing(6)
+            )
+            .push(
+                widget::row()
+                    .push(widget::button::text("Live TV").on_press(Message::ToggleTeletext))
+                    .push(widget::text::body(format!("Page {}", self.teletext_page)))
+                    .push(widget::text_input("Subpage (optional)", &self.teletext_subpage)
+                        .on_input(Message::TeletextSubpageChanged).width(Length::Fixed(150.0)))
+                    .push(widget::button::text("Apply").on_press(Message::ApplyTeletextSubpage))
+                    .push(widget::button::text("All subpages").on_press(Message::TeletextAllSubpages))
+                    .spacing(6)
+            )
             .spacing(6)
             .into()
     }
