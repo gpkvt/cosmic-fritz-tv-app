@@ -455,8 +455,8 @@ impl Player {
         // Keep only a short, bounded transport cushion. This is a maximum,
         // not a startup delay; live freshness wins over retaining stale data.
         let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
-        prebuffer_queue.set_property("max-size-time", 500_000_000u64);
-        prebuffer_queue.set_property("max-size-bytes", 1024 * 1024u32);
+        prebuffer_queue.set_property("max-size-time", 2_000_000_000u64);
+        prebuffer_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
         prebuffer_queue.set_property_from_str("leaky", "no");
         // Never gate startup on queue occupancy: pass the first transport
@@ -466,12 +466,12 @@ impl Player {
         let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
         // RTP reordering is handled upstream. Keep only a small PCR/PTS
         // scheduling allowance here; do not add another large live delay.
-        demux.set_property("latency", 100i32);
+        demux.set_property("latency", 700i32);
         let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
         // Bound encoded backlog below one second. Do not make this queue leaky:
         // dropping compressed reference frames can break decoding until an IDR.
-        video_queue.set_property("max-size-time", 750_000_000u64);
-        video_queue.set_property("max-size-bytes", 4 * 1024 * 1024u32);
+        video_queue.set_property("max-size-time", 2_000_000_000u64);
+        video_queue.set_property("max-size-bytes", 8 * 1024 * 1024u32);
         video_queue.set_property("max-size-buffers", 0u32);
         // Do not discard encoded frames: a dropped reference frame can make
         // the decoder wait for the next random-access frame and rebuffer.
@@ -484,8 +484,8 @@ impl Player {
         let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
         video_decode_queue.set_property("max-size-time", 0u64);
         video_decode_queue.set_property("max-size-bytes", 0u32);
-        video_decode_queue.set_property("max-size-buffers", 3u32);
-        video_decode_queue.set_property_from_str("leaky", "no");
+        video_decode_queue.set_property("max-size-buffers", 2u32);
+        video_decode_queue.set_property_from_str("leaky", "downstream");
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
@@ -509,7 +509,7 @@ impl Player {
         let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
         video_output_queue.set_property("max-size-time", 0u64);
         video_output_queue.set_property("max-size-bytes", 0u32);
-        video_output_queue.set_property("max-size-buffers", 1u32);
+        video_output_queue.set_property("max-size-buffers", 2u32);
         video_output_queue.set_property_from_str("leaky", "downstream");
         // The appsink's NV12 caps drive negotiation directly; no extra capsfilter is needed.
         let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
@@ -524,8 +524,8 @@ impl Player {
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
         // Keep a short independent audio cushion; long stale audio queues are
         // worse than a recoverable underrun in a live stream.
-        audio_queue.set_property("max-size-time", 500_000_000u64);
-        audio_queue.set_property("max-size-bytes", 512 * 1024u32);
+        audio_queue.set_property("max-size-time", 2_000_000_000u64);
+        audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
         // Keep audio data instead of silently dropping it when the audio
         // sink is briefly delayed. The bounded queue absorbs short stalls.
@@ -575,8 +575,8 @@ impl Player {
         // to its reader thread instead, allowing it to pause until GStreamer
         // catches up without losing any transport-stream data.
         appsrc.set_property("block", !rtp_source);
-        appsrc.set_property("max-bytes", 512 * 1024u64);
-        appsrc.set_property("max-buffers", 512u64);
+        appsrc.set_property("max-bytes", 2 * 1024 * 1024u64);
+        appsrc.set_property("max-buffers", 2_048u64);
         appsrc.set_property("max-time", 0u64);
         appsrc.set_property_from_str("leaky-type", if rtp_source { "downstream" } else { "none" });
         let source_caps = if rtp_source {
