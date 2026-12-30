@@ -111,6 +111,7 @@ pub enum Message {
     TeletextNextSubpage,
     TeletextAllSubpages,
     SetTeletextEnabled(bool),
+    SetEpgScanDuringLive(bool),
     DiscoverFritzBox,
     FritzBoxAddressChanged(String),
     FritzBoxUsernameChanged(String),
@@ -209,6 +210,7 @@ pub struct TvApp {
     guide_time_offset_hours: i64,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     eit_persist_pending: bool,
+    epg_scan_during_live: bool,
     playback_active: bool,
     playback_paused: bool,
     prefer_hd: bool,
@@ -406,6 +408,7 @@ impl cosmic::Application for TvApp {
             guide_time_offset_hours: 0,
             eit_queue: Arc::new(Mutex::new(Vec::new())),
             eit_persist_pending: false,
+            epg_scan_during_live: load_bool_preference("epg-scan-during-live", false),
             playback_active: false,
             playback_paused: false,
             prefer_hd: true,
@@ -2558,6 +2561,19 @@ impl cosmic::Application for TvApp {
                 self.volume_indicator_until = Some(Instant::now() + Duration::from_secs(2));
                 self.status = format!("Volume: {}%", (self.volume * 100.0).round() as u32);
             }
+            Message::SetEpgScanDuringLive(enabled) => {
+                self.epg_scan_during_live = enabled;
+                if let Err(error) = save_bool_preference("epg-scan-during-live", enabled) {
+                    self.status = format!("Could not save background EPG preference: {error}");
+                } else {
+                    self.status = if enabled {
+                        "Background EPG scanning during live playback enabled (requires at least three tuners).".into()
+                    } else {
+                        "Background EPG scanning during live playback disabled.".into()
+                    };
+                }
+                self.start_background_epg_scan();
+            }
             Message::SetTeletextEnabled(enabled) => {
                 self.teletext_enabled = enabled;
                 if !enabled { self.teletext_visible = false; }
@@ -3254,8 +3270,9 @@ impl TvApp {
         let pools = self.tuner_pools.clone();
         let queue = self.eit_queue.clone();
         let live_playback_ready = self.satip_tuner_ready.clone();
+        let allow_during_live = self.epg_scan_during_live;
         self.epg_scan_task = Some(tokio::spawn(async move {
-            run_background_epg_scan(channels, channel_names, pools, queue, live_playback_ready).await;
+            run_background_epg_scan(channels, channel_names, pools, queue, live_playback_ready, allow_during_live).await;
         }));
     }
 
@@ -4712,7 +4729,11 @@ impl TvApp {
         let guide = widget::column::with_capacity(3)
             .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
-            .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.epg_scan_during_live).on_toggle(Message::SetEpgScanDuringLive))
+                .push(widget::text::body("Continue EPG scanning during live TV when enough spare tuners are available"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("When enabled, the scanner may use a separate tuner during playback only when the server reports at least three tuners. It always uses try_tune(), yields when no tuner is free, and never takes a tuner from live playback. This leaves capacity for live channel changes and another tuner task."))
             .spacing(8);
 
         let sections = widget::column::with_capacity(6)
@@ -6405,6 +6426,7 @@ async fn run_background_epg_scan(
     pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     live_playback_ready: Arc<AtomicBool>,
+    allow_during_live: bool,
 ) {
     let mut transponders: Vec<(SocketAddr, DvbCParams)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -6434,18 +6456,18 @@ async fn run_background_epg_scan(
     loop {
         let mut tuner_busy = false;
         for (server, params) in &transponders {
-            // EPG acquisition is background work. Never start another SAT>IP
-            // session while live playback owns a tuner: some SAT>IP servers
-            // share frontend/PID-filter state between sessions, which can
-            // silently replace the live service's PID selection.
-            if live_playback_ready.load(Ordering::Acquire) {
-                tuner_busy = true;
-                break;
-            }
+            // Concurrent EPG is opt-in. Require at least three independently
+            // discovered tuners while live TV is active: one for playback, one
+            // for EPG, and one left free for interactive/recording work.
+            let live_active = live_playback_ready.load(Ordering::Acquire);
             let pool = match crate::satip_pool::shared_tuner_pool(&pools, *server).await {
                 Ok(pool) => pool,
                 Err(_) => continue,
             };
+            if live_active && (!allow_during_live || pool.capacity() < 3) {
+                tuner_busy = true;
+                continue;
+            }
             let mut lease = match pool.try_tune(params).await {
                 Ok(Some(lease)) => lease,
                 Ok(None) => { tuner_busy = true; continue; }
@@ -6465,7 +6487,8 @@ async fn run_background_epg_scan(
             let mut last_keepalive = Instant::now();
 
             while tokio::time::Instant::now() < deadline
-                && !live_playback_ready.load(Ordering::Acquire)
+                && (!live_playback_ready.load(Ordering::Acquire)
+                    || (allow_during_live && pool.capacity() >= 3))
             {
                 match tokio::time::timeout(
                     Duration::from_secs(2),
