@@ -2807,11 +2807,12 @@ impl cosmic::Application for TvApp {
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
                     // A silent/unlocked tuner should not leave the user waiting for
-                    // the full decoder-stall timeout. Give initial tuning a short
-                    // grace period, then reconnect. Keep the longer allowance when
-                    // media is arriving so transient decoder/UI stalls do not retune.
+                    // FRITZ!Box frontend acquisition can take around nine seconds
+                    // on a cold transponder. Do not restart a healthy tune before
+                    // the tuner has had time to lock and begin sending media.
+                    // Once media is arriving, retain the longer decoder-stall grace.
                     let recovery_delay = if rtp_stalled {
-                        Duration::from_secs(8)
+                        Duration::from_secs(15)
                     } else {
                         Duration::from_secs(45)
                     };
@@ -2856,8 +2857,9 @@ impl cosmic::Application for TvApp {
                         .map(|age| format!("last RTP {:.1}s ago", age.as_secs_f64()))
                         .unwrap_or_else(|| "RTP activity not observed".into());
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for 45 seconds; {recovery_reason}; {rtp_age_text};{playback_snapshot}; reconnecting channel.",
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        "{}  Watching tuner: no decoded video for {} seconds; {recovery_reason}; {rtp_age_text};{playback_snapshot}; reconnecting channel.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        recovery_delay.as_secs()
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
