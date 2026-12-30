@@ -3,12 +3,7 @@ use std::{net::SocketAddr, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Dur
 use tokio::{io::AsyncWriteExt, sync::oneshot};
 
 pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String, String> {
-    let source_name = Path::new(filename).file_name()
-        .and_then(|value| value.to_str())
-        .ok_or("Invalid recording filename")?;
-    if source_name != filename || !source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") {
-        return Err("Only completed recording files can be renamed".into());
-    }
+    let source_name = completed_recording_name(filename)?;
     let title = safe_name(requested_title.trim());
     if requested_title.trim().is_empty() {
         return Err("Recording title cannot be empty".into());
@@ -52,6 +47,16 @@ pub fn list_recordings() -> Vec<(String, u64)> {
         }).collect::<Vec<_>>();
     files.sort_by_key(|(_, _, modified)| *modified);
     files.into_iter().rev().map(|(name, size, _)| (name, size)).collect()
+}
+
+fn completed_recording_name(filename: &str) -> Result<&str, &'static str> {
+    let source_name = Path::new(filename).file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Invalid recording filename")?;
+    if source_name != filename || !source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") {
+        return Err("Only completed recording files can be renamed");
+    }
+    Ok(source_name)
 }
 
 fn safe_name(value: &str) -> String {
@@ -260,12 +265,10 @@ mod regression_tests {
     }
 
     #[test]
-    fn recording_filename_rejects_paths_and_partial_files() {
-        assert!(Path::new("folder/recording.ts").file_name().is_some());
-        let invalid = ["folder/recording.ts", "recording.partial.ts", "recording.mp4"];
-        for filename in invalid {
-            let source_name = Path::new(filename).file_name().and_then(|value| value.to_str());
-            assert!(source_name != Some(filename) || filename.ends_with(".partial.ts") || !filename.ends_with(".ts"));
+    fn recording_filename_accepts_only_completed_ts_files_in_recordings_directory() {
+        assert_eq!(completed_recording_name("recording.ts"), Ok("recording.ts"));
+        for filename in ["folder/recording.ts", "../recording.ts", "recording.partial.ts", "recording.mp4"] {
+            assert!(completed_recording_name(filename).is_err(), "{filename}");
         }
     }
 }
