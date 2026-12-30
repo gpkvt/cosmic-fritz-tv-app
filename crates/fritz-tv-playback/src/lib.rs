@@ -47,8 +47,6 @@ pub enum PlaybackError {
     Stream(String),
 }
 
-// Decodebin uses GStreamer's normal decoder ranks, including hardware
-// decoders where installed, and falls back automatically when negotiation fails.
 /// Prefer PulseAudio compatibility: COSMIC desktops commonly route audio through
 /// PipeWire's PulseAudio server. autoaudiosink can otherwise select a hardware
 /// sink that bypasses the desktop's default output and remains silent.
@@ -358,7 +356,7 @@ impl Player {
         // Keep the live media graph deliberately small:
         //
         // RTP appsrc -> jitterbuffer -> depay -> selector -> TS demux
-        //   video: queue -> decodebin -> deinterlace -> convert -> appsink
+        //   video: queue -> codec decoder -> deinterlace -> convert -> appsink
         //   audio: queue -> decodebin -> convert/resample -> audio sink
         //
         // The selector exists only for disk-backed timeshift. EPG, recording
@@ -428,39 +426,13 @@ impl Player {
         video_queue.set_property("max-size-buffers", 4u32);
         video_queue.set_property("max-size-bytes", 0u32);
         video_queue.set_property("max-size-time", 0u64);
-        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
-        let video_decode_bin = video_decode.clone()
-            .downcast::<gst::Bin>()
-            .map_err(|_| PlaybackError::Pipeline("video decodebin is not a GStreamer bin".into()))?;
         let video_queue_sink = video_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
         let video_queue_src = video_queue.static_pad("src")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no source pad".into()))?;
-        let video_decode_sink = video_decode.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("video decodebin has no sink pad".into()))?;
         let decoder_diagnostics = self.diagnostics.clone();
         attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", decoder_diagnostics.clone());
         attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", decoder_diagnostics.clone());
-        attach_first_buffer_diagnostic(&video_decode_sink, "Compressed video entering decodebin", decoder_diagnostics.clone());
-        let no_more_pads_log = decoder_diagnostics.clone();
-        video_decode.connect_no_more_pads(move |_decode| {
-            if let Ok(mut entries) = no_more_pads_log.lock() {
-                entries.push("Video decodebin: no-more-pads emitted (autoplugging finished)".into());
-            }
-        });
-        let decoder_log = self.diagnostics.clone();
-        video_decode_bin.connect_element_added(move |_bin, element| {
-            let Some(factory) = element.factory() else { return; };
-            let klass = factory.metadata("klass").unwrap_or_default();
-            if klass.contains("Decoder") {
-                if let Ok(mut entries) = decoder_log.lock() {
-                    entries.push(format!(
-                        "Video decoder selected: {} ({klass})",
-                        factory.name()
-                    ));
-                }
-            }
-        });
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
@@ -513,7 +485,7 @@ impl Player {
             pipeline.add_many(&[jitter, depay])?;
         }
         pipeline.add_many(&[
-            &source_queue, &demux, &video_queue, &video_decode, &deinterlace,
+            &source_queue, &demux, &video_queue, &deinterlace,
             &video_convert, &video_sink_element, &audio_queue, &audio_decode,
             &audio_output_queue, &audio_convert, &audio_resample, &volume, &audio_sink,
             &teletext_queue, &teletext_decoder, &teletext_sink_element,
@@ -551,7 +523,6 @@ impl Player {
             appsrc.link(&source_queue)?;
         }
         source_queue.link(&demux)?;
-        video_queue.link(&video_decode)?;
         deinterlace.link(&video_convert)?;
         video_convert.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
@@ -569,6 +540,9 @@ impl Player {
         let teletext_target = teletext_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
         let pad_pipeline = pipeline.clone();
+        let video_queue_for_decoder = video_queue.clone();
+        let deinterlace_for_decoder = deinterlace.clone();
+        let decoder_count = self.decoder_frame_count.clone();
         let pad_log = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
@@ -581,7 +555,48 @@ impl Player {
                 Some(("teletext", &teletext_target))
             } else { None };
             if let Some((kind, target)) = target {
-                let result = if !target.is_linked() {
+                let result = if !target.is_linked() && kind == "video" {
+                    let structure = caps.structure(0);
+                    let decoder_factory = if media == "video/x-h264" {
+                        Some("avdec_h264")
+                    } else if media == "video/mpeg"
+                        && structure.and_then(|s| s.get::<i32>("mpegversion").ok()) == Some(2)
+                    {
+                        Some("avdec_mpeg2video")
+                    } else {
+                        None
+                    };
+                    match decoder_factory {
+                        Some(factory) => {
+                            let setup = (|| -> Result<(), String> {
+                                let decoder = gst::ElementFactory::make(factory)
+                                    .name("video_decoder").build()
+                                    .map_err(|error| error.to_string())?;
+                                pad_pipeline.add(&decoder).map_err(|error| error.to_string())?;
+                                video_queue_for_decoder.link(&decoder)
+                                    .map_err(|error| format!("queue-to-decoder link failed: {error:?}"))?;
+                                decoder.link(&deinterlace_for_decoder)
+                                    .map_err(|error| format!("decoder-to-deinterlacer link failed: {error:?}"))?;
+                                let decoder_src = decoder.static_pad("src")
+                                    .ok_or_else(|| "decoder has no source pad".to_string())?;
+                                let count = decoder_count.clone();
+                                decoder_src.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                                    count.fetch_add(1, Ordering::Relaxed);
+                                    gst::PadProbeReturn::Ok
+                                });
+                                decoder.sync_state_with_parent().map_err(|error| error.to_string())?;
+                                src_pad.link(target)
+                                    .map_err(|error| format!("demux-to-video-queue link failed: {error:?}"))?;
+                                Ok(())
+                            })();
+                            match setup {
+                                Ok(()) => format!("direct {factory} decoder started and linked"),
+                                Err(error) => format!("could not start {factory}: {error}"),
+                            }
+                        }
+                        None => format!("unsupported video caps; no decoder selected ({caps})"),
+                    }
+                } else if !target.is_linked() {
                     format!("{:?}", src_pad.link(target))
                 } else {
                     match gst::ElementFactory::make("fakesink").build() {
@@ -601,35 +616,6 @@ impl Player {
                 if let Ok(mut entries) = pad_log.lock() {
                     entries.push(format!("MPEG-TS {kind} pad {} ({caps}): {result}", src_pad.name()));
                 }
-            }
-        });
-
-        let video_pad = deinterlace.static_pad("sink")
-            .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no sink pad".into()))?;
-        let decoder_count = self.decoder_frame_count.clone();
-        let decoder_pad_log = self.diagnostics.clone();
-        video_decode.connect_pad_added(move |_decode, src_pad| {
-            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            let is_raw_video = caps.structure(0).is_some_and(|s| s.name().starts_with("video/x-raw"));
-            let link_result = if is_raw_video {
-                let count = decoder_count.clone();
-                src_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
-                    count.fetch_add(1, Ordering::Relaxed);
-                    gst::PadProbeReturn::Ok
-                });
-                if !video_pad.is_linked() {
-                    format!("{:?}", src_pad.link(&video_pad))
-                } else {
-                    "video target was already linked".to_string()
-                }
-            } else {
-                "not raw video; left unlinked".to_string()
-            };
-            if let Ok(mut entries) = decoder_pad_log.lock() {
-                entries.push(format!(
-                    "Video decodebin exposed pad {} ({caps}); raw_video={is_raw_video}; link: {link_result}",
-                    src_pad.name()
-                ));
             }
         });
         let audio_pad = audio_output_queue.static_pad("sink")
