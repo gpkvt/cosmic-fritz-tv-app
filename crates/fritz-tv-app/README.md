@@ -1,10 +1,7 @@
-# COSMIC application shell
+# COSMIC application
 
-This crate is the native libcosmic desktop application. It provides the TV,
-Radio, Guide and Recordings navigation areas and the initial channel/preview
-layout.
+This crate contains the native libcosmic desktop application and coordinates the TV, Radio, Guide, Recordings and Settings areas.
 
-The UI is intentionally separate from the core SAT>IP and playlist logic.
-Playlist import, EPG persistence, and an embedded GStreamer video surface are
-being added as separate layers; the current preview is a placeholder and does
-not claim to play video yet.
+It connects the user interface to the workspace's domain, persistence and playback crates. The embedded video surface displays frames delivered by the GStreamer playback layer; it is not an external media-player window.
+
+See the [project documentation](https://gpkvt.github.io/cosmic-fritz-tv-app/) for setup, feature details and architecture.

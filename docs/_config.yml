@@ -1,0 +1,14 @@
+title: COSMIC FRITZ! TV
+description: Native SAT>IP and playlist television for COSMIC Desktop
+url: https://gpkvt.github.io
+baseurl: /cosmic-fritz-tv-app
+theme: minima
+markdown: kramdown
+permalink: pretty
+header_pages:
+  - getting-started.md
+  - features.md
+  - sat-ip.md
+  - troubleshooting.md
+  - architecture.md
+  - development.md
