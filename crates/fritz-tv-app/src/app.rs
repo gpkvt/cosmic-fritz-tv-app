@@ -3959,6 +3959,28 @@ impl TvApp {
                 let is_drop_target = self.drag_target == Some((page, index)) && self.drag_source.is_some();
                 let is_drag_source = self.drag_source == Some((page, index));
                 let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_color().into();
+                let now = chrono::Utc::now().timestamp();
+                let current_programme = self.programme_candidates(channel).into_iter()
+                    .filter_map(|programme_index| self.programmes.get(programme_index))
+                    .filter(|programme| programme_matches_channel(programme, channel) && programme.contains(now))
+                    .max_by_key(|programme| {
+                        let description = programme.description.as_deref().unwrap_or_default().trim();
+                        let subtitle = programme.subtitle.as_deref().unwrap_or_default().trim();
+                        (!description.is_empty(), description.len(), !subtitle.is_empty(), subtitle.len())
+                    });
+                let programme_line = current_programme.map(|programme| {
+                    let clock = |timestamp: i64| {
+                        chrono::DateTime::from_timestamp(timestamp, 0)
+                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                            .unwrap_or_else(|| "--:--".into())
+                    };
+                    format!("Now: {} · {}–{}", programme.title, clock(programme.start), clock(programme.end))
+                }).unwrap_or_else(|| "Now: Programme information unavailable".into());
+                let tooltip_content = widget::column::with_capacity(3)
+                    .push(widget::text::caption(channel.name.clone()))
+                    .push(widget::text::body(programme_line))
+                    .push(widget::text::caption("Right-click and hold to toggle favourite"))
+                    .spacing(3);
                 let draggable_logo: Element<'_, Message> = widget::tooltip(
                     widget::mouse_area(logo)
                         .on_press(Message::StartChannelDrag(page, index))
@@ -3966,11 +3988,11 @@ impl TvApp {
                         .on_release(Message::DropChannel(page, index))
                         .on_right_press(Message::FavoriteRightPress(page, channel.url.clone()))
                         .on_right_release(Message::FavoriteRightRelease(page, channel.url.clone())),
-                    widget::container(widget::text::caption(channel.name.clone()))
-                    .padding([3, 6])
+                    widget::container(tooltip_content)
+                    .padding([6, 8])
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
-                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.82)
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.88)
                         ))
                         .border(cosmic::iced::Border {
                             color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
