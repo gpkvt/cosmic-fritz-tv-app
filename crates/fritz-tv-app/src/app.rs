@@ -1109,44 +1109,60 @@ impl cosmic::Application for TvApp {
         } else if self.page == Page::Tv && !self.recording_playback_active {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
-            let main = match self.page {
-                Page::Tv => self.recordings_page(),
-                Page::Guide => self.guide_page(),
-                Page::Recordings => self.recordings_page(),
-                Page::Settings => self.settings_page(),
-                Page::Log => self.log_page(),
-            };
-            // Anchor every workspace directly below the navigation bar.
-            let mut right = widget::column::with_capacity(3)
-                .push(toolbar);
-
-            // Keep the live picture at the top of every workspace, immediately
-            // below the page tabs. It remains visible while browsing the guide,
-            // recordings and settings, without creating a second playback session.
-            if self.playback_active
-                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
-            {
-                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true, self.video_edge_crop_px)
-                } else {
-                    widget::container(cosmic::iced::widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into()
+            // Workspaces adapt to available width: on wide screens keep live
+            // video beside the content; on compact screens stack it above.
+            // Reuse the current decoded frame and never create another session.
+            let workspace = widget::responsive(move |size| {
+                let main: Element<'_, Message> = match self.page {
+                    Page::Tv => self.recordings_page(),
+                    Page::Guide => self.guide_page(),
+                    Page::Recordings => self.recordings_page(),
+                    Page::Settings => self.settings_page(),
+                    Page::Log => self.log_page(),
                 };
-                right = right.push(widget::container(live_video)
-                    .width(Length::Fill)
-                    .height(Length::Fixed(260.0)));
-            }
-
-            let right = right
-                .push(widget::container(main)
+                let content = widget::container(main)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .padding([14, 16])
-                    .align_y(Alignment::Start))
-                // No vertical gap between the navigation tabs and the live
-                // video slot; the only horizontal inset is the channel rail.
+                    .align_y(Alignment::Start);
+                let has_live_video = self.playback_active
+                    && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active);
+                if has_live_video {
+                    let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                        video_shader_view(frame, true, self.video_edge_crop_px)
+                    } else {
+                        widget::container(cosmic::iced::widget::Space::new())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .into()
+                    };
+                    if size.width >= 1050.0 {
+                        widget::row::with_capacity(2)
+                            .push(widget::container(live_video)
+                                .width(Length::Fixed(size.width * 0.42))
+                                .height(Length::Fill))
+                            .push(content)
+                            .spacing(0)
+                            .height(Length::Fill)
+                            .into()
+                    } else {
+                        widget::column::with_capacity(2)
+                            .push(widget::container(live_video)
+                                .width(Length::Fill)
+                                .height(Length::Fixed(220.0)))
+                            .push(content)
+                            .spacing(0)
+                            .height(Length::Fill)
+                            .into()
+                    }
+                } else {
+                    content.into()
+                }
+            });
+            // Navigation remains above the adaptive workspace in every section.
+            let right = widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(workspace)
                 .spacing(0)
                 .align_x(Alignment::Start)
                 .height(Length::Fill);
