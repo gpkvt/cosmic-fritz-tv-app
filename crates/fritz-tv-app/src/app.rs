@@ -4579,8 +4579,6 @@ impl TvApp {
                 .push(widget::button::text(if self.guide_search_visible { "Hide search" } else { "Search" })
                     .on_press(Message::ToggleGuideSearch))
                 .spacing(8))
-            .push(time_axis)
-            .push(widget::scrollable(rows).height(Length::Fill))
             .spacing(8)
             .height(Length::Fill);
         if self.guide_search_visible {
@@ -4590,6 +4588,9 @@ impl TvApp {
                     .width(Length::Fill)
             );
         }
+        content = content
+            .push(time_axis)
+            .push(widget::scrollable(rows).height(Length::Fill));
         if shown == 0 {
             content = content.push(widget::text::body("No channels or programmes match this search in the selected time window."));
         }
