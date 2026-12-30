@@ -627,9 +627,6 @@ impl Player {
         let parser_input_count = self.h264_parser_input_count.clone();
         let parser_output_count = self.h264_parser_output_count.clone();
         let decoder_input_count = self.video_decoder_input_count.clone();
-        let demux_input_count = self.demux_input_count.clone();
-        let video_queue_input_count = self.video_queue_input_count.clone();
-        let video_queue_output_count = self.video_queue_output_count.clone();
         let pad_log = self.diagnostics.clone();
         demux.connect_pad_added(move |_demux, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
