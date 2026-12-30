@@ -1015,13 +1015,17 @@ impl cosmic::Application for TvApp {
                         .height(Length::Fill)
                         .into()
                 };
-            let backdrop = widget::Stack::with_capacity(2)
-                .push(widget::container(live_background)
+            // Iced exposes its layering widget through the stack! macro.
+            // Keep the live frame as the bottom layer and workspace controls
+            // interactive in the foreground.
+            let backdrop = cosmic::iced::widget::stack!(
+                widget::container(live_background)
                     .width(Length::Fill)
-                    .height(Length::Fill))
-                .push(widget::container(foreground)
+                    .height(Length::Fill),
+                widget::container(foreground)
                     .width(Length::Fill)
-                    .height(Length::Fill));
+                    .height(Length::Fill)
+            );
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
                     .width(Length::Fixed(196.0))
