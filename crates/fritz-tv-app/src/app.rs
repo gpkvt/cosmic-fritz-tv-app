@@ -3532,6 +3532,9 @@ impl TvApp {
             rows = rows.push(widget::text::body("No TV channels loaded. Import an M3U or M3U8 playlist in Settings."));
         } else {
             for (channel_index, channel) in self.tv_channels.iter().enumerate() {
+                if self.favorites_only && !self.favorite_urls.contains(&channel.url) {
+                    continue;
+                }
                 let candidate_indices = self.programme_candidates(channel);
                 let mut programmes: Vec<usize> = candidate_indices.into_iter().filter(|index| {
                     let p = &self.programmes[*index];
