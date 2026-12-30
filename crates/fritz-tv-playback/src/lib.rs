@@ -134,6 +134,14 @@ pub struct PlaybackStats {
     pub audio_muted: Option<bool>,
     pub audio_sink_sync: Option<bool>,
     pub audio_sink_caps: Option<String>,
+    /// Peak absolute S16 sample value in the most recent sink buffer.
+    pub audio_last_peak: u64,
+    /// Number of non-zero S16 samples in the most recent sink buffer.
+    pub audio_last_nonzero_samples: u64,
+    pub audio_last_sample_count: u64,
+    pub audio_last_pts_ns: Option<u64>,
+    pub audio_last_duration_ns: Option<u64>,
+    pub audio_sink_factory: Option<String>,
 }
 
 struct OutputRateState {
@@ -193,6 +201,11 @@ pub struct Player {
     audio_buffer_count: Arc<AtomicU64>,
     audio_byte_count: Arc<AtomicU64>,
     audio_last_buffer_ns: Arc<AtomicU64>,
+    audio_last_peak: Arc<AtomicU64>,
+    audio_last_nonzero_samples: Arc<AtomicU64>,
+    audio_last_sample_count: Arc<AtomicU64>,
+    audio_last_pts_ns: Arc<AtomicU64>,
+    audio_last_duration_ns: Arc<AtomicU64>,
     video_rate_state: Mutex<OutputRateState>,
     audio_rate_state: Mutex<OutputRateState>,
     diagnostics: Arc<Mutex<Vec<String>>>,
@@ -286,6 +299,11 @@ impl Player {
         let audio_output_count = Arc::new(AtomicU64::new(0));
         let audio_convert_count = Arc::new(AtomicU64::new(0));
         let audio_last_buffer_ns = Arc::new(AtomicU64::new(0));
+        let audio_last_peak = Arc::new(AtomicU64::new(0));
+        let audio_last_nonzero_samples = Arc::new(AtomicU64::new(0));
+        let audio_last_sample_count = Arc::new(AtomicU64::new(0));
+        let audio_last_pts_ns = Arc::new(AtomicU64::new(0));
+        let audio_last_duration_ns = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone(), stream_id);
 
@@ -327,6 +345,11 @@ impl Player {
             audio_buffer_count,
             audio_byte_count,
             audio_last_buffer_ns,
+            audio_last_peak,
+            audio_last_nonzero_samples,
+            audio_last_sample_count,
+            audio_last_pts_ns,
+            audio_last_duration_ns,
             video_rate_state: Mutex::new(OutputRateState {
                 last_sample_at: Instant::now(),
                 last_frame_count: 0,
@@ -411,6 +434,11 @@ impl Player {
         self.audio_buffer_count.store(0, Ordering::Relaxed);
         self.audio_byte_count.store(0, Ordering::Relaxed);
         self.audio_last_buffer_ns.store(0, Ordering::Relaxed);
+        self.audio_last_peak.store(0, Ordering::Relaxed);
+        self.audio_last_nonzero_samples.store(0, Ordering::Relaxed);
+        self.audio_last_sample_count.store(0, Ordering::Relaxed);
+        self.audio_last_pts_ns.store(0, Ordering::Relaxed);
+        self.audio_last_duration_ns.store(0, Ordering::Relaxed);
         if let Ok(mut rate) = self.video_rate_state.lock() {
             rate.last_sample_at = Instant::now();
             rate.last_frame_count = 0;
@@ -785,11 +813,33 @@ impl Player {
         let audio_count = self.audio_buffer_count.clone();
         let audio_bytes = self.audio_byte_count.clone();
         let audio_last = self.audio_last_buffer_ns.clone();
+        let audio_peak = self.audio_last_peak.clone();
+        let audio_nonzero = self.audio_last_nonzero_samples.clone();
+        let audio_samples = self.audio_last_sample_count.clone();
+        let audio_pts = self.audio_last_pts_ns.clone();
+        let audio_duration = self.audio_last_duration_ns.clone();
         audio_sink_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
             if let Some(buffer) = info.buffer() {
                 audio_count.fetch_add(1, Ordering::Relaxed);
                 audio_bytes.fetch_add(buffer.size() as u64, Ordering::Relaxed);
                 audio_last.store(monotonic_ns(), Ordering::Relaxed);
+                audio_pts.store(buffer.pts().map(|time| time.nseconds()).unwrap_or(0), Ordering::Relaxed);
+                audio_duration.store(buffer.duration().map(|time| time.nseconds()).unwrap_or(0), Ordering::Relaxed);
+                if let Ok(mapped) = buffer.map_readable() {
+                    let mut peak = 0u64;
+                    let mut nonzero = 0u64;
+                    let mut samples = 0u64;
+                    for chunk in mapped.as_slice().chunks_exact(2) {
+                        let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+                        let magnitude = sample.unsigned_abs() as u64;
+                        peak = peak.max(magnitude);
+                        nonzero += u64::from(magnitude != 0);
+                        samples += 1;
+                    }
+                    audio_peak.store(peak, Ordering::Relaxed);
+                    audio_nonzero.store(nonzero, Ordering::Relaxed);
+                    audio_samples.store(samples, Ordering::Relaxed);
+                }
             }
             gst::PadProbeReturn::Ok
         });
@@ -1009,6 +1059,12 @@ impl Player {
             audio_muted: audio_volume.as_ref().map(|volume| volume.property::<bool>("mute")),
             audio_sink_sync: audio_sink.as_ref().map(|sink| sink.property::<bool>("sync")),
             audio_sink_caps,
+            audio_last_peak: self.audio_last_peak.load(Ordering::Relaxed),
+            audio_last_nonzero_samples: self.audio_last_nonzero_samples.load(Ordering::Relaxed),
+            audio_last_sample_count: self.audio_last_sample_count.load(Ordering::Relaxed),
+            audio_last_pts_ns: { let value = self.audio_last_pts_ns.load(Ordering::Relaxed); (value > 0).then_some(value) },
+            audio_last_duration_ns: { let value = self.audio_last_duration_ns.load(Ordering::Relaxed); (value > 0).then_some(value) },
+            audio_sink_factory: audio_sink.as_ref().and_then(|sink| sink.factory()).map(|factory| factory.name().to_string()),
         })
     }
 
