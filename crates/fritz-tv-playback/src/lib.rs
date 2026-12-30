@@ -432,6 +432,12 @@ impl Player {
         let video_decode_bin = video_decode.clone()
             .downcast::<gst::Bin>()
             .map_err(|_| PlaybackError::Pipeline("video decodebin is not a GStreamer bin".into()))?;
+        let video_queue_sink = video_queue.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
+        let video_queue_src = video_queue.static_pad("src")
+            .ok_or_else(|| PlaybackError::Pipeline("video queue has no source pad".into()))?;
+        attach_first_buffer_diagnostic(&video_queue_sink, "Compressed video entering queue", self.diagnostics.clone());
+        attach_first_buffer_diagnostic(&video_queue_src, "Compressed video leaving queue", self.diagnostics.clone());
         let decoder_log = self.diagnostics.clone();
         video_decode_bin.connect_element_added(move |_bin, element| {
             let Some(factory) = element.factory() else { return; };
@@ -594,23 +600,26 @@ impl Player {
         let decoder_pad_log = self.diagnostics.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|s| s.name().starts_with("video/x-raw")) {
+            let is_raw_video = caps.structure(0).is_some_and(|s| s.name().starts_with("video/x-raw"));
+            let link_result = if is_raw_video {
                 let count = decoder_count.clone();
                 src_pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
                     count.fetch_add(1, Ordering::Relaxed);
                     gst::PadProbeReturn::Ok
                 });
-                let link_result = if !video_pad.is_linked() {
+                if !video_pad.is_linked() {
                     format!("{:?}", src_pad.link(&video_pad))
                 } else {
                     "video target was already linked".to_string()
-                };
-                if let Ok(mut entries) = decoder_pad_log.lock() {
-                    entries.push(format!(
-                        "Video decoder output {} ({caps}); link: {link_result}",
-                        src_pad.name()
-                    ));
                 }
+            } else {
+                "not raw video; left unlinked".to_string()
+            };
+            if let Ok(mut entries) = decoder_pad_log.lock() {
+                entries.push(format!(
+                    "Video decodebin exposed pad {} ({caps}); raw_video={is_raw_video}; link: {link_result}",
+                    src_pad.name()
+                ));
             }
         });
         let audio_pad = audio_output_queue.static_pad("sink")
@@ -845,14 +854,20 @@ impl Player {
         let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
         while let Some(message) = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
-            &[gst::MessageType::Warning],
+            &[gst::MessageType::Warning, gst::MessageType::Element],
         ) {
-            if let gst::MessageView::Warning(warning) = message.view() {
-                let source = message.src().map(|src| src.path_string()).unwrap_or_else(|| "unknown element".into());
-                let text = match warning.debug() {
+            let source = message.src().map(|src| src.path_string()).unwrap_or_else(|| "unknown element".into());
+            let text = match message.view() {
+                gst::MessageView::Warning(warning) => Some(match warning.debug() {
                     Some(debug) if !debug.is_empty() => format!("GStreamer warning from {source}: {} ({debug})", warning.error()),
                     _ => format!("GStreamer warning from {source}: {}", warning.error()),
-                };
+                }),
+                gst::MessageView::Element(_) => message.structure().map(|structure| {
+                    format!("GStreamer element message from {source}: {structure}")
+                }),
+                _ => None,
+            };
+            if let Some(text) = text {
                 if let Ok(mut entries) = self.diagnostics.lock() {
                     entries.push(text);
                 }
@@ -875,6 +890,23 @@ impl Drop for Player {
     }
 }
 
+
+fn attach_first_buffer_diagnostic(pad: &gst::Pad, label: &'static str, diagnostics: Arc<Mutex<Vec<String>>>) {
+    let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+        if !seen.swap(true, Ordering::Relaxed) {
+            let caps = pad.current_caps().map(|caps| caps.to_string()).unwrap_or_else(|| "not negotiated".into());
+            let details = info.buffer().map(|buffer| format!(
+                "size={} PTS={:?} DTS={:?}",
+                buffer.size(), buffer.pts(), buffer.dts()
+            )).unwrap_or_else(|| "buffer unavailable".into());
+            if let Ok(mut entries) = diagnostics.lock() {
+                entries.push(format!("{label}: caps={caps}; {details}"));
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
 
 fn monotonic_ns() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
