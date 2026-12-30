@@ -158,7 +158,6 @@ pub struct Player {
     last_pipeline_report: Mutex<Option<Instant>>,
 }
 
-/// Cloneable input handle for feeding MPEG-TS packets from a SAT>IP RTP receiver.
 /// Input topology for a SAT>IP channel session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SatIpInputMode {
@@ -185,6 +184,7 @@ enum TsInputMode {
     MpegTs,
 }
 
+/// Cloneable input handle for feeding SAT>IP RTP or timeshift MPEG-TS data.
 #[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
