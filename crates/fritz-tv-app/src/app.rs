@@ -953,7 +953,10 @@ impl cosmic::Application for TvApp {
                 else { "Live" };
             let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
-            let buffer_detail = stats.as_ref().map(format_playback_buffer)
+            // In disk-timeshift mode the useful buffer is the retained
+            // transport-stream window, not the normally shallow GStreamer queues.
+            let buffer_detail = self.timeshift_status_text()
+                .or_else(|| stats.as_ref().map(format_playback_buffer))
                 .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats.as_ref().map(format_playback_frame_stats)
                 .unwrap_or_else(|| "Frames: n/a".to_owned());
