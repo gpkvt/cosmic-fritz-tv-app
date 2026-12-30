@@ -3402,7 +3402,7 @@ impl TvApp {
                     .style(|_| widget::container::Style::default()
                         .background(cosmic::iced::Background::Color(
                             cosmic::iced::Color::from_rgba(0.10, 0.12, 0.14, 0.22)
-                        )))));
+                        ))));
             }
         }
 
