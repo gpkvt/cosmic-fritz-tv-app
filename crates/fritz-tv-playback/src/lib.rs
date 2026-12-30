@@ -174,6 +174,8 @@ impl OutputRateState {
 
 pub struct Player {
     stream_id: u64,
+    deinterlace_mode: String,
+    deinterlace_method: String,
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
@@ -318,6 +320,8 @@ impl Player {
 
         Ok(Self {
             stream_id,
+            deinterlace_mode: "interlaced".into(),
+            deinterlace_method: "yadif".into(),
             playbin,
             ts_pipeline: None,
             ts_appsrc: None,
@@ -385,6 +389,17 @@ impl Player {
         self.playbin.set_property("uri", uri);
         self.playbin.set_state(gst::State::Playing)?;
         Ok(())
+    }
+
+    /// Configure live DVB deinterlacing. Invalid values are ignored so a bad
+    /// preference can never prevent the playback pipeline from starting.
+    pub fn set_deinterlacing(&mut self, mode: &str, method: &str) {
+        if ["auto", "interlaced", "disabled"].contains(&mode) {
+            self.deinterlace_mode = mode.to_owned();
+        }
+        if ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&method) {
+            self.deinterlace_method = method.to_owned();
+        }
     }
 
     pub fn start_mpeg_ts(&mut self, network_buffer_ms: u32) -> Result<TsInput, PlaybackError> {
@@ -538,8 +553,8 @@ impl Player {
         let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
         // YADIF preserves fine edges and text better on interlaced broadcast video.
         // Only process interlaced input; progressive services pass through unchanged.
-        deinterlace.set_property_from_str("mode", "interlaced");
-        deinterlace.set_property_from_str("method", "yadif");
+        deinterlace.set_property_from_str("mode", &self.deinterlace_mode);
+        deinterlace.set_property_from_str("method", &self.deinterlace_method);
         let deinterlace_count = self.deinterlace_frame_count.clone();
         deinterlace.static_pad("src")
             .ok_or_else(|| PlaybackError::Pipeline("deinterlacer has no source pad".into()))?
