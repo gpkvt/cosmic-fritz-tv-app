@@ -165,6 +165,8 @@ pub struct TvApp {
     pip_task: Option<tokio::task::JoinHandle<()>>,
     pip_stop: Option<oneshot::Sender<()>>,
     pip_error: Option<Arc<Mutex<Option<String>>>>,
+    pip_ready: Option<Arc<AtomicBool>>,
+    pip_switch_pending: Option<usize>,
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
@@ -336,6 +338,8 @@ impl cosmic::Application for TvApp {
             pip_task: None,
             pip_stop: None,
             pip_error: None,
+            pip_ready: None,
+            pip_switch_pending: None,
             player,
             timeshift_store,
             timeshift_cursor: Arc::new(Mutex::new(None)),
@@ -1813,6 +1817,10 @@ impl cosmic::Application for TvApp {
                     self.status = "Start the main TV channel before opening PiP.".into();
                     return Task::none();
                 }
+                if self.pip_channel.is_some() {
+                    self.status = "Close the current PiP preview before opening another.".into();
+                    return Task::none();
+                }
                 if self.selected_channel == Some(index) {
                     self.status = "Choose a different channel to switch to.".into();
                     return Task::none();
@@ -1884,6 +1892,7 @@ impl cosmic::Application for TvApp {
                 let tuner_pools = self.tuner_pools.clone();
                 let cursor = Arc::new(Mutex::new(None));
                 let (stop_sender, stop_receiver) = oneshot::channel();
+                let pip_ready = watch_ready.clone();
                 let task_error = error_slot.clone();
                 self.pip_task = Some(tokio::spawn(async move {
                     let result = run_satip_stream(
@@ -1900,10 +1909,10 @@ impl cosmic::Application for TvApp {
                 self.pip_player = Some(pip_player);
                 self.pip_channel = Some(current_index);
                 self.pip_error = Some(error_slot);
-                self.status = format!("Keeping {} in PiP; switching to {}…",
-                    channel.name,
-                    self.tv_channels.get(index).map(|entry| entry.name.as_str()).unwrap_or("selected channel"));
-                return self.update(Message::GuideSelectChannel(index));
+                self.pip_ready = Some(pip_ready);
+                self.pip_switch_pending = Some(index);
+                self.status = format!("Starting PiP for {}; waiting for a spare tuner before switching…", channel.name);
+                return Task::none();
             }
             Message::StopPip => {
                 if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
@@ -1913,6 +1922,8 @@ impl cosmic::Application for TvApp {
                 self.pip_frame = None;
                 self.pip_last_frame_update = None;
                 self.pip_error = None;
+                self.pip_ready = None;
+                self.pip_switch_pending = None;
                 self.status = "PiP closed; main channel continues.".into();
             }
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
@@ -2440,6 +2451,15 @@ impl cosmic::Application for TvApp {
                     self.pip_frame = None;
                     self.pip_last_frame_update = None;
                     self.pip_error = None;
+                    self.pip_ready = None;
+                    self.pip_switch_pending = None;
+                }
+                if let Some(index) = self.pip_switch_pending {
+                    if self.pip_ready.as_ref().is_some_and(|ready| ready.load(Ordering::Acquire)) {
+                        self.pip_switch_pending = None;
+                        self.pip_ready = None;
+                        return self.update(Message::GuideSelectChannel(index));
+                    }
                 }
                 if let Some(player) = &self.pip_player {
                     if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
@@ -3306,11 +3326,11 @@ impl TvApp {
                     };
                     let satip_channel = Url::parse(pip_url).ok()
                         .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
-                    if pip_active || (satip_channel && self.selected_channel != Some(index)) {
+                    if pip_active || (self.pip_channel.is_none() && satip_channel && self.selected_channel != Some(index)) {
                         list = list.push(widget::row::with_capacity(2)
                             .push(channel_card)
                             .push(widget::button::text(if pip_active { "✓" } else { "+" })
-                                .on_press(Message::StartPip(index))
+                                .on_press(if pip_active { Message::StopPip } else { Message::StartPip(index) })
                                 .width(Length::Fixed(28.0))
                                 .height(Length::Fixed(CARD_HEIGHT)))
                             .spacing(4)
