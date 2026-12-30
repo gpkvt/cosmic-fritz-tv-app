@@ -176,6 +176,9 @@ pub struct Player {
     decoder_rate_state: Mutex<OutputRateState>,
     deinterlace_rate_state: Mutex<OutputRateState>,
     video_last_sample_ns: Arc<AtomicU64>,
+    audio_decode_input_count: Arc<AtomicU64>,
+    audio_output_count: Arc<AtomicU64>,
+    audio_convert_count: Arc<AtomicU64>,
     audio_buffer_count: Arc<AtomicU64>,
     audio_byte_count: Arc<AtomicU64>,
     audio_last_buffer_ns: Arc<AtomicU64>,
@@ -268,6 +271,9 @@ impl Player {
         let video_last_sample_ns = Arc::new(AtomicU64::new(0));
         let audio_buffer_count = Arc::new(AtomicU64::new(0));
         let audio_byte_count = Arc::new(AtomicU64::new(0));
+        let audio_decode_input_count = Arc::new(AtomicU64::new(0));
+        let audio_output_count = Arc::new(AtomicU64::new(0));
+        let audio_convert_count = Arc::new(AtomicU64::new(0));
         let audio_last_buffer_ns = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         let appsink = make_video_sink(latest_frame.clone(), video_frame_sequence.clone(), video_last_sample_ns.clone(), stream_id);
@@ -381,6 +387,10 @@ impl Player {
         self.demux_input_count.store(0, Ordering::Relaxed);
         self.video_queue_input_count.store(0, Ordering::Relaxed);
         self.video_queue_output_count.store(0, Ordering::Relaxed);
+        self.audio_decode_input_count.store(0, Ordering::Relaxed);
+        self.audio_output_count.store(0, Ordering::Relaxed);
+        self.audio_convert_count.store(0, Ordering::Relaxed);
+        self.audio_buffer_count.store(0, Ordering::Relaxed);
         self.decoder_frame_count.store(0, Ordering::Relaxed);
         self.deinterlace_frame_count.store(0, Ordering::Relaxed);
         self.video_last_sample_ns.store(0, Ordering::Relaxed);
@@ -729,12 +739,35 @@ impl Player {
         });
         let audio_pad = audio_output_queue.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio output queue has no sink pad".into()))?;
+        let audio_decode_log = self.diagnostics.clone();
         audio_decode.connect_pad_added(move |_decode, src_pad| {
             let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|s| s.name().starts_with("audio/x-raw")) {
-                if !audio_pad.is_linked() { let _ = src_pad.link(&audio_pad); }
+            let media = caps.structure(0).map_or("", |s| s.name().as_str());
+            if media.starts_with("audio/x-raw") {
+                let result = if !audio_pad.is_linked() {
+                    format!("{:?}", src_pad.link(&audio_pad))
+                } else {
+                    "audio output queue already linked".to_string()
+                };
+                if let Ok(mut entries) = audio_decode_log.lock() {
+                    entries.push(format!("Audio decoder output pad {} ({caps}): {result}", src_pad.name()));
+                }
+            } else if let Ok(mut entries) = audio_decode_log.lock() {
+                entries.push(format!("Audio decoder non-raw pad {} ({caps}) ignored", src_pad.name()));
             }
         });
+        let audio_decode_sink = audio_decode.static_pad("sink")
+            .ok_or_else(|| PlaybackError::Pipeline("audio decoder has no sink pad".into()))?;
+        let audio_decode_input_count = self.audio_decode_input_count.clone();
+        attach_buffer_counter(&audio_decode_sink, audio_decode_input_count);
+        let audio_output_src = audio_output_queue.static_pad("src")
+            .ok_or_else(|| PlaybackError::Pipeline("audio output queue has no source pad".into()))?;
+        let audio_output_count = self.audio_output_count.clone();
+        attach_buffer_counter(&audio_output_src, audio_output_count);
+        let audio_convert_src = audio_convert.static_pad("src")
+            .ok_or_else(|| PlaybackError::Pipeline("audio converter has no source pad".into()))?;
+        let audio_convert_count = self.audio_convert_count.clone();
+        attach_buffer_counter(&audio_convert_src, audio_convert_count);
 
         let audio_sink_pad = audio_sink.static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio sink has no input pad".into()))?;
