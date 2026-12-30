@@ -121,6 +121,8 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     NetworkBufferChanged(String),
+    DeinterlaceModeChanged(String),
+    DeinterlaceMethodChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
@@ -190,6 +192,8 @@ pub struct TvApp {
     teletext_visible: bool,
     teletext_enabled: bool,
     network_buffer_ms: String,
+    deinterlace_mode: String,
+    deinterlace_method: String,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -384,6 +388,8 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             network_buffer_ms: load_network_buffer_ms(),
+            deinterlace_mode: load_deinterlace_mode(),
+            deinterlace_method: load_deinterlace_method(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -1263,7 +1269,8 @@ impl cosmic::Application for TvApp {
                 match (params, Player::new()) {
                     (Ok(Some(Some(params))), Ok(mut pip_player)) => {
                         let buffer_ms = self.network_buffer_ms.parse::<u32>().ok()
-                            .filter(|ms| (200..=900).contains(ms)).unwrap_or(500);
+                            .filter(|ms| (200..=5_000).contains(ms)).unwrap_or(900);
+                        pip_player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
                         match pip_player.start_mpeg_ts(buffer_ms) {
                             Ok(input) => {
                                 pip_player.set_volume(0.0);
@@ -1497,6 +1504,24 @@ impl cosmic::Application for TvApp {
                                 self.status = format!("RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
+                    }
+                }
+            }
+            Message::DeinterlaceModeChanged(value) => {
+                if ["auto", "interlaced", "disabled"].contains(&value.as_str()) {
+                    self.deinterlace_mode = value.clone();
+                    match save_deinterlace_mode(&value) {
+                        Ok(()) => self.status = "Deinterlacing mode saved; it will apply on the next channel tune.".into(),
+                        Err(error) => self.status = format!("Could not save deinterlacing mode: {error}"),
+                    }
+                }
+            }
+            Message::DeinterlaceMethodChanged(value) => {
+                if ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&value.as_str()) {
+                    self.deinterlace_method = value.clone();
+                    match save_deinterlace_method(&value) {
+                        Ok(()) => self.status = "Deinterlacing method saved; it will apply on the next channel tune.".into(),
+                        Err(error) => self.status = format!("Could not save deinterlacing method: {error}"),
                     }
                 }
             }
@@ -2186,7 +2211,7 @@ impl cosmic::Application for TvApp {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
                                 let network_buffer_ms = self.network_buffer_ms.parse::<u32>()
-                                    .ok().filter(|ms| (200..=5_000).contains(ms)).unwrap_or(1500);
+                                    .ok().filter(|ms| (200..=5_000).contains(ms)).unwrap_or(900);
                                 if self.timeshift_enabled {
                                     if let Err(error) = configure_timeshift_store(
                                         &mut self.timeshift_store,
@@ -2215,6 +2240,7 @@ impl cosmic::Application for TvApp {
                                 // Live playback always consumes RTP directly. The
                                 // timeshift writer subscribes independently; disk is
                                 // read only after the user explicitly seeks backwards.
+                                player.set_deinterlacing(&self.deinterlace_mode, &self.deinterlace_method);
                                 let start_result = player.start_mpeg_ts(network_buffer_ms);
                                 match start_result {
                                     Ok(input) => {
@@ -4478,7 +4504,38 @@ impl TvApp {
                 .push(widget::button::text("Wi-Fi · 900 ms")
                     .on_press(Message::NetworkBufferChanged("900".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 900 ms on Wi-Fi. The live pipeline has a bounded latency budget; larger values can prevent GStreamer from scheduling audio/video. Changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::caption("SAT>IP RTP jitter delay. This is how long GStreamer can wait for reordered or delayed network packets before declaring them late. A larger value tolerates more Wi-Fi jitter but adds channel-start and live latency; a smaller value responds faster but is less forgiving of packet delay. Recommended starting points: 500 ms wired, 900 ms Wi-Fi. It does not change picture resolution or bitrate. Changes apply on the next channel tune."))
+            .push(widget::divider::horizontal::default())
+            .push(widget::text::title3("Deinterlacing"))
+            .push(widget::text::caption("Broadcast TV often sends interlaced pictures: alternating fields contain different moments in time. Deinterlacing reconstructs a progressive frame for the display. The choice affects fine horizontal detail, moving edges, combing and CPU use; it does not upscale the source or invent lost resolution."))
+            .push(widget::text::body("Processing mode"))
+            .push(widget::row::with_capacity(3)
+                .push(widget::button::text(if self.deinterlace_mode == "auto" { "✓ Automatic" } else { "Automatic" })
+                    .on_press(Message::DeinterlaceModeChanged("auto".into())))
+                .push(widget::button::text(if self.deinterlace_mode == "interlaced" { "✓ Interlaced only" } else { "Interlaced only" })
+                    .on_press(Message::DeinterlaceModeChanged("interlaced".into())))
+                .push(widget::button::text(if self.deinterlace_mode == "disabled" { "✓ Off" } else { "Off" })
+                    .on_press(Message::DeinterlaceModeChanged("disabled".into())))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::text::caption("Automatic follows the stream's interlace flags and is the safest general choice. Interlaced only runs the deinterlacer on fields marked interlaced; this is the current default for broadcast TV. Off bypasses deinterlacing and can look sharper on genuinely progressive channels, but interlaced channels may show comb-like horizontal lines and jagged motion."))
+            .push(widget::text::body("Deinterlacing method"))
+            .push(widget::row::with_capacity(3)
+                .push(widget::button::text(if self.deinterlace_method == "yadif" { "✓ YADIF" } else { "YADIF" })
+                    .on_press(Message::DeinterlaceMethodChanged("yadif".into())))
+                .push(widget::button::text(if self.deinterlace_method == "yadif2x" { "✓ YADIF 2×" } else { "YADIF 2×" })
+                    .on_press(Message::DeinterlaceMethodChanged("yadif2x".into())))
+                .push(widget::button::text(if self.deinterlace_method == "linear" { "✓ Linear" } else { "Linear" })
+                    .on_press(Message::DeinterlaceMethodChanged("linear".into())))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(3)
+                .push(widget::button::text(if self.deinterlace_method == "linearblend" { "✓ Linear blend" } else { "Linear blend" })
+                    .on_press(Message::DeinterlaceMethodChanged("linearblend".into())))
+                .push(widget::button::text(if self.deinterlace_method == "scalerbob" { "✓ Bob" } else { "Bob" })
+                    .on_press(Message::DeinterlaceMethodChanged("scalerbob".into())))
+                .push(widget::button::text(if self.deinterlace_method == "weave" { "✓ Weave" } else { "Weave" })
+                    .on_press(Message::DeinterlaceMethodChanged("weave".into())))
+                .spacing(6).align_y(Alignment::Center))
+            .push(widget::text::caption("YADIF is the recommended quality/motion balance and the current default; it uses neighbouring pixels and fields to preserve moving detail. YADIF 2× reconstructs each field separately for smoother motion, with more processing and potentially more output frames. Linear interpolates missing lines with relatively low cost but can soften small text. Linear blend averages neighbouring lines and is softer still, often reducing flicker at the expense of vertical detail. Bob scales each field to a full frame for fluid motion, but can look softer or show line twitter. Weave combines fields for maximum static detail; on moving interlaced content it can produce combing. If text looks too soft, try YADIF; if motion looks uneven, compare YADIF 2×. Changes apply on the next channel tune."))
             .push(widget::text::title3("Timeshift storage"))
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
@@ -6063,7 +6120,7 @@ fn load_network_buffer_ms() -> String {
         .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|milliseconds| (200..=5_000).contains(milliseconds))
-        .unwrap_or(1500)
+        .unwrap_or(900)
         .to_string()
 }
 
@@ -6075,6 +6132,40 @@ fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("network-buffer-ms"), milliseconds.to_string())
         .map_err(|error| error.to_string())
+}
+
+fn load_deinterlace_mode() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-mode")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| ["auto", "interlaced", "disabled"].contains(&value.as_str()))
+        .unwrap_or_else(|| "interlaced".into())
+}
+
+fn save_deinterlace_mode(mode: &str) -> Result<(), String> {
+    if !["auto", "interlaced", "disabled"].contains(&mode) {
+        return Err("Unsupported deinterlacing mode.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("deinterlace-mode"), mode).map_err(|error| error.to_string())
+}
+
+fn load_deinterlace_method() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("deinterlace-method")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| ["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&value.as_str()))
+        .unwrap_or_else(|| "yadif".into())
+}
+
+fn save_deinterlace_method(method: &str) -> Result<(), String> {
+    if !["yadif", "yadif2x", "linear", "linearblend", "scalerbob", "weave"].contains(&method) {
+        return Err("Unsupported deinterlacing method.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("deinterlace-method"), method).map_err(|error| error.to_string())
 }
 
 fn load_recording_bitrate_mbps() -> String {
