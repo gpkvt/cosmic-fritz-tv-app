@@ -2822,9 +2822,9 @@ impl cosmic::Application for TvApp {
                     let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
                     // Recover both transport loss and decoder stalls. RTP activity
                     // proves packets arrive, not that a picture is being decoded.
-                    if stale && cooled_down { Some((index, rtp_stalled)) } else { None }
+                    if stale && cooled_down { Some((index, rtp_stalled, recovery_delay)) } else { None }
                 });
-                if let Some((index, rtp_stalled)) = recovery_channel {
+                if let Some((index, rtp_stalled, recovery_delay)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
