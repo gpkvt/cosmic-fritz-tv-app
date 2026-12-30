@@ -5691,10 +5691,10 @@ async fn run_satip_stream(
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
                     let next = reader_cursor.lock().ok()
-                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(7 * 188)));
+                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(256 * 1024)));
                     match next {
                         Some(Ok(Some(bytes))) => {
-                            if reader_input.push_ts(&bytes).is_err() {
+                            if reader_input.push_ts_owned(bytes).is_err() {
                                 if reader_stop_thread.load(Ordering::Acquire) { break; }
                                 std::thread::sleep(Duration::from_millis(10));
                             }
