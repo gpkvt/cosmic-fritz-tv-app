@@ -201,7 +201,7 @@ impl TsInput {
         }
         let buffer = gst::Buffer::from_mut_slice(transport_bytes.to_vec());
         self.appsrc.push_buffer(buffer)
-            .map(|_| { self.counters.rtp_pushed.fetch_add(1, Ordering::Relaxed); })
+            .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 }
