@@ -1114,8 +1114,14 @@ fn timeshift_seek_target(
     bitrate_bits_per_second: u64,
 ) -> Option<u64> {
     let mandatory_delay = bitrate_bits_per_second.max(1).saturating_mul(3) / 8;
-    let delayed_live_edge = live_offset.checked_sub(mandatory_delay)?;
     let requested = stream_start_offset.saturating_add(logical_offset);
+    let Some(delayed_live_edge) = live_offset.checked_sub(mandatory_delay) else {
+        // Demuxers may probe/seek to byte zero immediately after opening the
+        // stream, before the initial three-second window has accumulated.
+        // Accept only that initial position; timeshift_read still blocks until
+        // both the wall-clock age and byte-distance requirements are met.
+        return (logical_offset == 0).then_some(stream_start_offset.max(oldest_offset));
+    };
     let target = requested.max(oldest_offset).min(delayed_live_edge);
     (live_offset.saturating_sub(target) >= mandatory_delay).then_some(target)
 }
@@ -1137,8 +1143,9 @@ mod timeshift_seek_tests {
     }
 
     #[test]
-    fn timeshift_seek_fails_until_mandatory_delay_is_available() {
-        assert_eq!(timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000), None);
+    fn initial_zero_seek_is_safe_while_mandatory_delay_accumulates() {
+        assert_eq!(timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000), Some(0));
+        assert_eq!(timeshift_seek_target(0, 188, 0, 2_000_000, 8_000_000), None);
     }
 }
 
