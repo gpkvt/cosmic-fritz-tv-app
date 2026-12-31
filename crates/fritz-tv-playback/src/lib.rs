@@ -136,6 +136,9 @@ struct PipelineCounters {
     video_convert_output: Arc<AtomicU64>,
     appsink_input: Arc<AtomicU64>,
     appsink_last_buffer_ns: Arc<AtomicU64>,
+    appsink_last_pts_ns: Arc<AtomicU64>,
+    appsink_last_duration_ns: Arc<AtomicU64>,
+    appsink_last_running_time_ns: Arc<AtomicU64>,
 }
 
 /// Lock-free RFC 3550 interarrival-jitter estimator for the single SAT>IP
@@ -247,10 +250,31 @@ fn count_appsink_buffers(
     pad: &gst::Pad,
     counter: Arc<AtomicU64>,
     last_buffer_ns: Arc<AtomicU64>,
+    last_pts_ns: Arc<AtomicU64>,
+    last_duration_ns: Arc<AtomicU64>,
+    last_running_time_ns: Arc<AtomicU64>,
+    pipeline: gst::Pipeline,
 ) {
-    let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+    let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
         counter.fetch_add(1, Ordering::Relaxed);
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
+        if let Some(buffer) = info.buffer() {
+            last_pts_ns.store(
+                buffer.pts().map_or(u64::MAX, |time| time.nseconds()),
+                Ordering::Relaxed,
+            );
+            last_duration_ns.store(
+                buffer.duration().map_or(u64::MAX, |time| time.nseconds()),
+                Ordering::Relaxed,
+            );
+        }
+        let running_time_ns = pipeline.clock().map_or(u64::MAX, |clock| {
+            clock
+                .time()
+                .nseconds()
+                .saturating_sub(pipeline.base_time().nseconds())
+        });
+        last_running_time_ns.store(running_time_ns, Ordering::Relaxed);
         gst::PadProbeReturn::Ok
     });
 }
@@ -992,6 +1016,10 @@ impl Player {
                 &pad,
                 pipeline_counters.appsink_input.clone(),
                 pipeline_counters.appsink_last_buffer_ns.clone(),
+                pipeline_counters.appsink_last_pts_ns.clone(),
+                pipeline_counters.appsink_last_duration_ns.clone(),
+                pipeline_counters.appsink_last_running_time_ns.clone(),
+                pipeline.clone(),
             );
         }
 
@@ -1388,8 +1416,14 @@ impl Player {
                     })
                     .unwrap_or((current, true));
                 let label = if first_report { "since pipeline start" } else { "last 5 s" };
+                let format_time = |ns: u64| {
+                    if ns == u64::MAX { "none".to_owned() } else { format!("{:.3}ms", ns as f64 / 1_000_000.0) }
+                };
+                let last_pts = format_time(c.appsink_last_pts_ns.load(Ordering::Relaxed));
+                let last_duration = format_time(c.appsink_last_duration_ns.load(Ordering::Relaxed));
+                let last_running_time = format_time(c.appsink_last_running_time_ns.load(Ordering::Relaxed));
                 entries.push(format!(
-                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; last sink buffer PTS={}; duration={}; pipeline running-time={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     counts[0],
                     counts[1],
                     counts[2],
@@ -1405,6 +1439,9 @@ impl Player {
                     counts[12],
                     counts[13],
                     counts[14],
+                    last_pts,
+                    last_duration,
+                    last_running_time,
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
