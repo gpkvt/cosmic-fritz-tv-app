@@ -309,7 +309,7 @@ pub struct Player {
     diagnostics: Arc<Mutex<Vec<String>>>,
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
-    last_pipeline_counts: Mutex<Option<[u64; 15]>>, 
+    last_pipeline_counts: Mutex<Option<[u64; 15]>>,
 }
 
 /// Input topology for a SAT>IP channel session.
