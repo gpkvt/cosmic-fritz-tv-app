@@ -343,6 +343,45 @@ impl VlcPlayer {
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
     }
 
+    /// Reposition the live timeshift stream without restarting libVLC.
+    /// The requested byte offset is clamped so it can never consume the
+    /// mandatory three-second live delay.
+    pub fn seek_timeshift_bytes(&self, requested: u64) -> Result<u64, VlcError> {
+        let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
+            VlcError::Timeshift("no active timeshift input".into())
+        })?;
+        let mut stream = stream.lock().map_err(|_| {
+            VlcError::Timeshift("timeshift input lock is poisoned".into())
+        })?;
+        let window = stream.cursor.window()
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+        let delayed_edge = window.live_offset.saturating_sub(delay);
+        let position = stream.cursor.seek_to(requested.min(delayed_edge))
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        if window.live_offset.saturating_sub(position) < delay {
+            return Err(VlcError::TimeshiftNotReady);
+        }
+        stream.pending.clear();
+        stream.pending_offset = 0;
+        stream.last_delivery = Instant::now();
+        Ok(position)
+    }
+
+    pub fn seek_ms(&self, position: u64) {
+        unsafe { (self.api.player_set_time)(self.player, position.min(i64::MAX as u64) as i64) };
+    }
+
+    pub fn position_ms(&self) -> Option<u64> {
+        let position = unsafe { (self.api.player_get_time)(self.player) };
+        (position >= 0).then_some(position as u64)
+    }
+
+    pub fn duration_ms(&self) -> Option<u64> {
+        let duration = unsafe { (self.api.player_get_length)(self.player) };
+        (duration >= 0).then_some(duration as u64)
+    }
+
     /// Match the application's normalized 0.0–1.0 volume scale.
     pub fn set_volume(&self, volume: f64) -> Result<(), VlcError> {
         let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as c_int;
