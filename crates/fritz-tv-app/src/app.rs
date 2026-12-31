@@ -506,7 +506,9 @@ impl cosmic::Application for TvApp {
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
-        let page_tab_model = build_page_tab_model(log_tab_visible);
+        let graphic_eq = load_graphic_eq_plugin();
+        let page_tab_model =
+            build_page_tab_model(log_tab_visible, graphic_eq.settings().enabled);
         let scheduled_recordings = app_data_dir()
             .ok()
             .and_then(|dir| {
@@ -551,7 +553,7 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             playback_engine: load_playback_engine(),
-            graphic_eq: load_graphic_eq_plugin(),
+            graphic_eq,
             video_brightness: load_f32_preference("video-brightness", 0.0, -0.5, 0.5),
             video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
             video_gamma: load_f32_preference("video-gamma", 1.0, 0.5, 2.0),
@@ -2121,6 +2123,16 @@ impl cosmic::Application for TvApp {
             }
             Message::GraphicEqEnabledChanged(enabled) => {
                 self.graphic_eq.set_enabled(enabled);
+                self.page_tab_model =
+                    build_page_tab_model(self.log_tab_visible, enabled);
+                if !enabled && self.page == Page::Equalizer {
+                    self.page = Page::Tv;
+                }
+                if let Some(active_entity) = self.page_tab_model.iter().find(|entity| {
+                    self.page_tab_model.data::<Page>(*entity) == Some(&self.page)
+                }) {
+                    self.page_tab_model.activate(active_entity);
+                }
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
                     self.status = format!("Could not save equalizer state: {error}");
                 }
@@ -2302,7 +2314,8 @@ impl cosmic::Application for TvApp {
             }
             Message::SetLogTabVisible(visible) => {
                 self.log_tab_visible = visible;
-                self.page_tab_model = build_page_tab_model(visible);
+                self.page_tab_model =
+                    build_page_tab_model(visible, self.graphic_eq.settings().enabled);
                 if !visible && self.page == Page::Log {
                     self.page = Page::Settings;
                 }
@@ -7928,16 +7941,21 @@ fn status_row(
         .into()
 }
 
-fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::SingleSelectModel {
+fn build_page_tab_model(
+    log_visible: bool,
+    graphic_eq_enabled: bool,
+) -> cosmic::widget::segmented_button::SingleSelectModel {
     let mut model = cosmic::widget::segmented_button::Model::builder();
     let mut pages = vec![
         ("video-display-symbolic", "Live TV", Page::Tv),
         ("x-office-calendar-symbolic", "Guide", Page::Guide),
         ("media-record-symbolic", "Recordings", Page::Recordings),
         ("text-x-generic-symbolic", "TXT", Page::Teletext),
-        ("audio-speakers-symbolic", "Graphic EQ", Page::Equalizer),
-        ("preferences-system-symbolic", "Settings", Page::Settings),
     ];
+    if graphic_eq_enabled {
+        pages.push(("audio-speakers-symbolic", "Graphic EQ", Page::Equalizer));
+    }
+    pages.push(("preferences-system-symbolic", "Settings", Page::Settings));
     if log_visible {
         pages.push(("utilities-terminal-symbolic", "Log", Page::Log));
     }
