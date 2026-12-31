@@ -8978,8 +8978,8 @@ mod xmltv_encoding_tests {
 }
 
 /// Distinguish a transport that stopped after working from a session that
-/// has not delivered any valid media RTP yet. The latter gets the longer
-/// startup grace period and must not be reported as a mid-stream transport loss.
+/// has not delivered any valid media RTP yet. The latter uses session age,
+/// not the decoder clock, so a missing VLC clock cannot suppress recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamRecoveryCause {
     RtpStopped,
@@ -9047,7 +9047,7 @@ mod stream_recovery_decision_tests {
         assert!(stream_recovery_decision(Duration::from_secs(7), None, Some(Duration::from_secs(19)), None).is_none());
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(8), None, Some(Duration::from_secs(20)), None),
-            Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)))
+            Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(20)))
         );
     }
 
