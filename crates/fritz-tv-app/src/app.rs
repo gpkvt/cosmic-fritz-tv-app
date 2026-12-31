@@ -6350,14 +6350,14 @@ impl TvApp {
                 .height(Length::Fill);
             if let Some(frame) = &self.video_frame {
                 teletext_stack =
-                    teletext_stack.push(video_shader_view(frame, false, self.video_adjustments()));
+                    teletext_stack.push(video_shader_view(frame, true, self.video_adjustments()));
             }
             if let Some(tiles) = &self.teletext_image {
                 teletext_stack = teletext_stack.push(video_image_view(tiles));
             }
             teletext_stack.into()
         } else if let Some(frame) = &self.video_frame {
-            video_shader_view(frame, false, self.video_adjustments())
+            video_shader_view(frame, true, self.video_adjustments())
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
