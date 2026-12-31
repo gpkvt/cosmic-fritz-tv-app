@@ -31,14 +31,39 @@ pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String,
     Ok(destination_name)
 }
 
+pub fn recording_path(filename: &str) -> Result<PathBuf, String> {
+    let source_name = Path::new(filename).file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Invalid recording filename")?;
+    if source_name != filename
+        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") || source_name.ends_with(".part"))
+        || source_name.is_empty()
+    {
+        return Err("Invalid recording filename".into());
+    }
+    let path = recordings_dir()?.join(source_name);
+    let metadata = std::fs::symlink_metadata(&path)
+        .map_err(|error| format!("Could not access recording: {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("Recording path is not a regular file".into());
+    }
+    Ok(path)
+}
+
+pub fn delete_recording(filename: &str) -> Result<(), String> {
+    let path = recording_path(filename)?;
+    std::fs::remove_file(&path)
+        .map_err(|error| format!("Could not delete recording: {error}"))
+}
+
 pub fn list_recordings() -> Vec<(String, u64)> {
     let Ok(directory) = recordings_dir() else { return Vec::new(); };
     let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new(); };
     let mut files = entries.filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("ts")
-                || path.file_name().and_then(|value| value.to_str()).is_some_and(|name| name.ends_with(".partial.ts")) {
+            let name = path.file_name()?.to_str()?;
+            if !(name.ends_with(".ts") || name.ends_with(".part")) {
                 return None;
             }
             let metadata = entry.metadata().ok()?;
