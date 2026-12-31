@@ -134,7 +134,7 @@ impl EngineOutput {
 /// A nonblocking fan-out router for composed engine pipelines.
 ///
 /// Multiple consumers can subscribe to the same output kind, so one decoded
-/// audio stream can feed VLC playback and an AI transcription plugin in
+/// audio stream can feed playback and independent processing plugins in
 /// parallel. Routing is by media type; the router never transforms payloads.
 /// Each target is responsible for bounded queues and dropping stale work.
 #[derive(Default)]
