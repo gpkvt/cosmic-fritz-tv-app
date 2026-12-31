@@ -808,22 +808,39 @@ unsafe extern "C" fn recording_open(
         return -1;
     }
     let stream = unsafe { &*(opaque as *const Mutex<RecordingStream>) };
-    let Ok(stream) = stream.lock() else { return -1; };
+    let Ok(stream) = stream.lock() else {
+        return -1;
+    };
     let length = stream.cursor.recorded_bytes().unwrap_or(0);
     unsafe {
         *data = opaque;
-        *size = if stream.growing.load(Ordering::Acquire) { u64::MAX } else { length };
+        *size = if stream.growing.load(Ordering::Acquire) {
+            u64::MAX
+        } else {
+            length
+        };
     }
     0
 }
 
-unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
-    if data.is_null() || output.is_null() { return -1; }
-    if length == 0 { return 0; }
+unsafe extern "C" fn recording_read(
+    data: *mut c_void,
+    output: *mut u8,
+    length: usize,
+) -> isize {
+    if data.is_null() || output.is_null() {
+        return -1;
+    }
+    if length == 0 {
+        return 0;
+    }
     let stream_mutex = unsafe { &*(data as *const Mutex<RecordingStream>) };
-    let Ok(mut stream) = stream_mutex.lock() else { return -1; };
+    let Ok(mut stream) = stream_mutex.lock() else {
+        return -1;
+    };
     let output = unsafe { std::slice::from_raw_parts_mut(output, length.min(64 * 1024)) };
     let mut copied = 0usize;
+
     while copied < output.len() {
         if stream.stop.load(Ordering::Acquire) {
             break;
@@ -867,9 +884,13 @@ unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: 
 }
 
 unsafe extern "C" fn recording_seek(data: *mut c_void, offset: u64) -> c_int {
-    if data.is_null() { return -1; }
+    if data.is_null() {
+        return -1;
+    }
     let stream = unsafe { &*(data as *const Mutex<RecordingStream>) };
-    let Ok(mut stream) = stream.lock() else { return -1; };
+    let Ok(mut stream) = stream.lock() else {
+        return -1;
+    };
     match stream.cursor.seek_to(offset) {
         Ok(_) => {
             stream.pending.clear();
@@ -882,29 +903,53 @@ unsafe extern "C" fn recording_seek(data: *mut c_void, offset: u64) -> c_int {
 
 unsafe extern "C" fn recording_close(_data: *mut c_void) {}
 
-unsafe extern "C" fn timeshift_open(opaque: *mut c_void, data: *mut *mut c_void, size: *mut u64) -> c_int {
-    if opaque.is_null() || data.is_null() || size.is_null() { return -1; }
-    unsafe { *data = opaque; *size = u64::MAX; }
+unsafe extern "C" fn timeshift_open(
+    opaque: *mut c_void,
+    data: *mut *mut c_void,
+    size: *mut u64,
+) -> c_int {
+    if opaque.is_null() || data.is_null() || size.is_null() {
+        return -1;
+    }
+    unsafe {
+        *data = opaque;
+        *size = u64::MAX;
+    }
     0
 }
 
-unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
-    if data.is_null() || output.is_null() { return -1; }
-    if length == 0 { return 0; }
+unsafe extern "C" fn timeshift_read(
+    data: *mut c_void,
+    output: *mut u8,
+    length: usize,
+) -> isize {
+    if data.is_null() || output.is_null() {
+        return -1;
+    }
+    if length == 0 {
+        return 0;
+    }
     let stream_mutex = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
-    let Ok(mut stream) = stream_mutex.lock() else { return -1; };
+    let Ok(mut stream) = stream_mutex.lock() else {
+        return -1;
+    };
     let output = unsafe { std::slice::from_raw_parts_mut(output, length.min(64 * 1024)) };
     let mut copied = 0usize;
+
     while copied < output.len() {
-        if stream.stop.load(Ordering::Acquire) { break; }
+        if stream.stop.load(Ordering::Acquire) {
+            break;
+        }
         if stream.pending_offset < stream.pending.len() {
             let take = (stream.pending.len() - stream.pending_offset).min(output.len() - copied);
             output[copied..copied + take].copy_from_slice(
-                &stream.pending[stream.pending_offset..stream.pending_offset + take]);
+                &stream.pending[stream.pending_offset..stream.pending_offset + take],
+            );
             stream.pending_offset += take;
             copied += take;
             continue;
         }
+
         let window = match stream.cursor.window() {
             Ok(window) => window,
             Err(_) => return if copied > 0 { copied as isize } else { -1 },
@@ -916,9 +961,11 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         let delay = bitrate.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
-        let capture_age_ready = stream.capture_started_at
+        let capture_age_ready = stream
+            .capture_started_at
             .is_some_and(|started| started.elapsed() >= Duration::from_secs(3));
         let aligned_readable = readable_bytes / 188 * 188;
+
         // Rate-limit data delivered to VLC to the measured transport bitrate.
         // This keeps VLC's own demux queues from consuming the mandatory
         // three-second delay in a burst, while leaving SAT>IP capture independent.
@@ -960,9 +1007,13 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
 }
 
 unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
-    if data.is_null() { return -1; }
+    if data.is_null() {
+        return -1;
+    }
     let stream = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
-    let Ok(mut stream) = stream.lock() else { return -1; };
+    let Ok(mut stream) = stream.lock() else {
+        return -1;
+    };
     let window = match stream.cursor.window() {
         Ok(window) => window,
         Err(_) => return -1,
