@@ -3562,7 +3562,12 @@ impl cosmic::Application for TvApp {
                                             None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
                                         }
                                     } else {
-                                        player.start_timeshift_ts().map(Some)
+                                        match timeshift_store.as_ref() {
+                                            Some(store) => TimeshiftCursor::at_live_edge(store.clone())
+                                                .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
+                                                .and_then(|cursor| player.play_timeshift_gstreamer(cursor, timeshift_bitrate_bps.clone()).map(|_| None)),
+                                            None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
+                                        }
                                     };
                                     match start_result {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
