@@ -28,13 +28,6 @@ pub struct VideoFrame {
     /// Pixel aspect ratio from negotiated video caps (display width / stored width).
     pub par_n: u32,
     pub par_d: u32,
-    /// Original GStreamer presentation timestamp and duration. These remain
-    /// optional because live sources may not provide valid timestamps.
-    pub pts: Option<gst::ClockTime>,
-    /// PTS translated through the sample's segment into pipeline running-time.
-    /// This is directly comparable with the clock pacing the audio sink.
-    pub running_time: Option<gst::ClockTime>,
-    pub duration: Option<gst::ClockTime>,
     /// Retain the GStreamer-owned frame buffer instead of copying every row
     /// into a newly allocated Vec on the streaming thread.
     pub buffer: gst::Buffer,
@@ -1307,15 +1300,6 @@ impl Player {
         })
     }
 
-    /// Current pipeline running-time, shared by the audio sink and video frames.
-    pub fn current_running_time_ns(&self) -> Option<u64> {
-        self.ts_pipeline
-            .as_ref()
-            .and_then(|pipeline| pipeline.current_running_time())
-            .or_else(|| self.playbin.current_running_time())
-            .map(|time| time.nseconds())
-    }
-
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         self.latest_frame.lock().ok()?.clone()
     }
@@ -1572,13 +1556,6 @@ fn configure_video_sink(
                 let info = gst_video::VideoInfo::from_caps(caps)
                     .map_err(|_| gst::FlowError::NotNegotiated)?;
                 let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                // Convert the media PTS into the same running-time domain used
-                // by the pipeline clock. Raw PTS alone may include a segment
-                // offset and must never be compared directly with clock time.
-                let running_time = sample
-                    .segment()
-                    .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
-                    .and_then(|segment| buffer.pts().and_then(|pts| segment.to_running_time(pts)));
                 let stride =
                     usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
                 let offset = info.offset()[0];
@@ -1603,9 +1580,6 @@ fn configure_video_sink(
                         fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
-                        pts: buffer.pts(),
-                        running_time,
-                        duration: buffer.duration(),
                         buffer: buffer.to_owned(),
                         stride,
                         offset,
