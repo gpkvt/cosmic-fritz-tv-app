@@ -63,8 +63,8 @@ struct CallbackFrame {
     stride: usize,
 }
 
-/// The pool owns one reference; the published frame may own another.
-/// Extra references mean the UI still holds a snapshot of this buffer.
+/// Reuse only when the pool is the sole owner. The current published frame
+/// is excluded separately, and extra references mean the UI still holds a snapshot.
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         let remainder = a % b;
