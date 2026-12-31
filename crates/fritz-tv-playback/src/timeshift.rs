@@ -375,10 +375,10 @@ fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
     state.current_length = 0;
     state.current_slot = 0;
     state.next_offset = 0;
-    state.segments.clear();
+    let retained_segments = std::mem::take(&mut state.segments);
     state.random_access_offsets.clear();
     if state.unlimited {
-        for segment in &state.segments {
+        for segment in retained_segments {
             let path = segment_path(&state.directory, segment.slot);
             if path.exists() {
                 fs::remove_file(path)?;
