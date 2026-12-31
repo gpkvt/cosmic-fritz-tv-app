@@ -1602,6 +1602,12 @@ impl Player {
     }
 
     pub fn set_teletext_page(&self, page: u16) {
+        if self.using_vlc {
+            if let Some(player) = &self.vlc_player {
+                player.set_teletext_page(page);
+            }
+            return;
+        }
         let subpage = self.teletext_page_cache.lock().map(|cache| cache.current_subpage).unwrap_or(-1);
         self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
@@ -1614,6 +1620,9 @@ impl Player {
     }
 
     pub fn set_teletext_subpage(&self, subpage: i32) {
+        if self.using_vlc {
+            return;
+        }
         let page = self.teletext_page_cache.lock().map(|cache| cache.current_page).unwrap_or(100);
         self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
