@@ -6,17 +6,22 @@
 //! Callers must align read offsets to MPEG-TS packet/random-access boundaries.
 use std::{
     collections::VecDeque,
+    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         mpsc::{SyncSender, TrySendError, sync_channel},
     },
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 
 const TS_PACKET_SIZE: u64 = 188;
+const UNLIMITED_FREE_SPACE_RESERVE_BYTES: u64 = 25 * 1024 * 1024 * 1024;
+const FREE_SPACE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Error)]
 pub enum TimeshiftError {
@@ -64,6 +69,7 @@ struct State {
     next_offset: u64,
     random_access_offsets: VecDeque<u64>,
     generation: u64,
+    last_space_check: Instant,
 }
 
 /// A cloneable handle to a segmented timeshift store.
@@ -119,6 +125,7 @@ impl TimeshiftStore {
             next_offset: 0,
             random_access_offsets: VecDeque::new(),
             generation: 0,
+            last_space_check: Instant::now(),
         };
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
@@ -201,6 +208,13 @@ impl TimeshiftStore {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         if state.generation != generation {
             return Err(TimeshiftError::StaleSession);
+        }
+        if state.unlimited && state.last_space_check.elapsed() >= FREE_SPACE_CHECK_INTERVAL {
+            state.last_space_check = Instant::now();
+            let free_bytes = available_bytes(&state.directory);
+            if free_bytes.is_none_or(|available| available <= UNLIMITED_FREE_SPACE_RESERVE_BYTES) {
+                switch_to_bounded(&mut state)?;
+            }
         }
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
@@ -289,6 +303,16 @@ impl TimeshiftStore {
         Ok(original)
     }
 
+    /// Whether append-only retention is still active. The store automatically
+    /// switches to its configured circular capacity when free space reaches
+    /// the 25 GiB safety reserve.
+    pub fn unlimited(&self) -> Result<bool, TimeshiftError> {
+        self.state
+            .lock()
+            .map(|state| state.unlimited)
+            .map_err(|_| TimeshiftError::Poisoned)
+    }
+
     pub fn window(&self) -> Result<TimeshiftWindow, TimeshiftError> {
         let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         let oldest_offset = state
@@ -373,6 +397,80 @@ impl TimeshiftStore {
         state.generation = state.generation.wrapping_add(1);
         reset_store_state(&mut state)
     }
+}
+
+fn available_bytes(directory: &Path) -> Option<u64> {
+    let path = CString::new(directory.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: path is a valid NUL-terminated C string and stats points to writable storage.
+    let result = unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) };
+    if result != 0 {
+        return None;
+    }
+    // SAFETY: statvfs initialized stats when it returned success.
+    let stats = unsafe { stats.assume_init() };
+    (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64)
+}
+
+fn switch_to_bounded(state: &mut State) -> Result<(), TimeshiftError> {
+    if !state.unlimited {
+        return Ok(());
+    }
+
+    let had_current = state.current.take().is_some();
+    let retain_from = state.segments.len().saturating_sub(state.max_segments);
+    let mut retained: Vec<Segment> = state.segments.drain(..).skip(retain_from).collect();
+
+    for segment in state.segments.drain(..) {
+        let path = segment_path(&state.directory, segment.slot);
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+
+    let mut temporary_paths = Vec::with_capacity(retained.len());
+    for (index, segment) in retained.iter().enumerate() {
+        let source = segment_path(&state.directory, segment.slot);
+        let temporary = state.directory.join(format!(
+            ".timeshift-reserve-{}-{index}.tmp",
+            std::process::id()
+        ));
+        if temporary.exists() {
+            fs::remove_file(&temporary)?;
+        }
+        fs::rename(source, &temporary)?;
+        temporary_paths.push(temporary);
+    }
+
+    for (index, (segment, temporary)) in retained.iter_mut().zip(temporary_paths).enumerate() {
+        let destination = segment_path(&state.directory, index);
+        if destination.exists() {
+            fs::remove_file(&destination)?;
+        }
+        fs::rename(temporary, destination)?;
+        segment.slot = index;
+    }
+
+    state.segments = retained.into();
+    state.current_slot = state.segments.back().map(|segment| segment.slot).unwrap_or(0);
+    state.unlimited = false;
+
+    if had_current {
+        let path = segment_path(&state.directory, state.current_slot);
+        state.current = Some(
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .read(true)
+                .open(path)?,
+        );
+    }
+
+    let oldest = state.segments.front().map(|segment| segment.start).unwrap_or(state.next_offset);
+    while state.random_access_offsets.front().is_some_and(|offset| *offset < oldest) {
+        state.random_access_offsets.pop_front();
+    }
+    Ok(())
 }
 
 fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
@@ -700,6 +798,36 @@ mod tests {
         for slot in 0..3 {
             assert!(!segment_path(&dir, slot).exists());
         }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unlimited_retention_switches_to_circular_before_free_space_reserve() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
+        store.append(&vec![1; 188 * 8]).unwrap();
+        assert!(store.unlimited().unwrap());
+        assert_eq!(store.window().unwrap().oldest_offset, 0);
+
+        {
+            let mut state = store.state.lock().unwrap();
+            switch_to_bounded(&mut state).unwrap();
+        }
+
+        let window = store.window().unwrap();
+        assert!(!store.unlimited().unwrap());
+        assert_eq!(window.oldest_offset, 188 * 4);
+        assert_eq!(window.live_offset, 188 * 8);
+        assert_eq!(window.capacity_bytes, 188 * 4);
+        assert!(segment_path(&dir, 0).exists());
+        assert!(segment_path(&dir, 1).exists());
+        assert!(!segment_path(&dir, 2).exists());
+        assert!(!segment_path(&dir, 3).exists());
+
+        store.append(&vec![2; 188 * 4]).unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, 188 * 8);
+        assert_eq!(window.live_offset, 188 * 12);
         let _ = fs::remove_dir_all(dir);
     }
 
