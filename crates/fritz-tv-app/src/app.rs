@@ -6696,16 +6696,21 @@ async fn run_satip_stream(
                     let next = reader_cursor.lock().ok().and_then(|mut slot| {
                         let cursor = slot.as_mut()?;
                         match cursor.read_next(256 * 1024) {
-                            Ok(Some(bytes)) => Some(reader_input.push_ts_owned(bytes)),
-                            Ok(None) => Some(Ok(())),
+                            Ok(Some(bytes)) => Some(
+                                reader_input.push_ts_owned(bytes)
+                                    .map(|_| true)
+                                    .map_err(|error| error.to_string())
+                            ),
+                            Ok(None) => Some(Ok(false)),
                             Err(error) => {
                                 *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
-                                Some(Err(fritz_tv_playback::PlaybackError::Stream(error.to_string())))
+                                Some(Err(error.to_string()))
                             }
                         }
                     });
                     match next {
-                        Some(Ok(())) => std::thread::sleep(Duration::from_millis(5)),
+                        Some(Ok(true)) => {}
+                        Some(Ok(false)) => std::thread::sleep(Duration::from_millis(5)),
                         Some(Err(_)) => {
                             if reader_stop_thread.load(Ordering::Acquire) { break; }
                             std::thread::sleep(Duration::from_millis(10));
