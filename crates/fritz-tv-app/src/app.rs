@@ -470,7 +470,7 @@ impl cosmic::Application for TvApp {
                 format!("GStreamer unavailable: {error}. Playlist management remains available."),
             ),
         };
-        let timeshift_enabled = load_timeshift_enabled();
+        let timeshift_enabled = true;
         let timeshift_ram = load_timeshift_ram();
         let timeshift_directory = if timeshift_ram {
             "/dev/shm/cosmic-fritz-tv-timeshift".to_owned()
@@ -478,11 +478,7 @@ impl cosmic::Application for TvApp {
             load_timeshift_directory()
         };
         let timeshift_capacity_gib = load_timeshift_capacity_gib();
-        let timeshift_store = if timeshift_enabled {
-            open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok()
-        } else {
-            None
-        };
+        let timeshift_store = open_timeshift_store(&timeshift_directory, &timeshift_capacity_gib).ok();
         let favorite_urls = load_favorite_urls();
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
@@ -2086,7 +2082,6 @@ impl cosmic::Application for TvApp {
                     self.timeshift_capacity_gib = value;
                 }
             }
-            Message::SetTimeshiftEnabled(enabled) => self.timeshift_enabled = enabled,
             Message::SetTimeshiftRam(ram) => {
                 self.timeshift_ram = ram;
                 self.timeshift_directory = if ram {
@@ -2099,8 +2094,7 @@ impl cosmic::Application for TvApp {
                 let capacity = self.timeshift_capacity_gib.parse::<u32>();
                 match capacity {
                     Ok(gib) if (1..=16).contains(&gib) => {
-                        let saved = save_timeshift_enabled(self.timeshift_enabled)
-                            .and_then(|_| save_timeshift_ram(self.timeshift_ram))
+                        let saved = save_timeshift_ram(self.timeshift_ram)
                             .and_then(|_| {
                                 if self.timeshift_ram {
                                     Ok(())
@@ -2118,27 +2112,22 @@ impl cosmic::Application for TvApp {
                                 self.status = "Timeshift storage settings saved. They will be applied safely on the next channel tune.".to_string();
                             }
                             Ok(()) => {
-                                if !self.timeshift_enabled {
-                                    self.timeshift_store = None;
-                                    self.status = "Timeshift disabled; live playback will bypass the timeshift writer.".into();
-                                } else {
-                                    match configure_timeshift_store(
-                                        &mut self.timeshift_store,
-                                        &self.timeshift_directory,
-                                        &self.timeshift_capacity_gib,
-                                    ) {
-                                        Ok(()) => {
-                                            self.status = format!(
-                                                "Timeshift enabled using {} with a {} GiB circular limit.",
-                                                if self.timeshift_ram { "RAM" } else { "disk" },
-                                                gib
-                                            )
-                                        }
-                                        Err(error) => {
-                                            self.status = format!(
-                                                "Could not apply timeshift storage settings: {error}"
-                                            )
-                                        }
+                                match configure_timeshift_store(
+                                    &mut self.timeshift_store,
+                                    &self.timeshift_directory,
+                                    &self.timeshift_capacity_gib,
+                                ) {
+                                    Ok(()) => {
+                                        self.status = format!(
+                                            "Mandatory timeshift configured using {} with a {} GiB circular limit and 3-second live delay.",
+                                            if self.timeshift_ram { "RAM" } else { "disk" },
+                                            gib
+                                        )
+                                    }
+                                    Err(error) => {
+                                        self.status = format!(
+                                            "Could not apply mandatory timeshift settings: {error}"
+                                        )
                                     }
                                 }
                             }
@@ -3352,59 +3341,34 @@ impl cosmic::Application for TvApp {
                                     .ok()
                                     .filter(|ms| (200..=15_000).contains(ms))
                                     .unwrap_or(500);
-                                if self.timeshift_enabled {
-                                    if let Err(error) = configure_timeshift_store(
-                                        &mut self.timeshift_store,
-                                        &self.timeshift_directory,
-                                        &self.timeshift_capacity_gib,
-                                    ) {
-                                        self.status = format!(
-                                            "Timeshift storage unavailable; using direct live playback: {error}"
-                                        );
-                                        self.timeshift_store = None;
-                                    }
-                                } else {
-                                    self.timeshift_store = None;
+                                if let Err(error) = configure_timeshift_store(
+                                    &mut self.timeshift_store,
+                                    &self.timeshift_directory,
+                                    &self.timeshift_capacity_gib,
+                                ) {
+                                    self.status = format!(
+                                        "Mandatory timeshift storage unavailable; DVB-C playback cannot start: {error}"
+                                    );
+                                    self.playback_active = false;
                                 }
                                 let timeshift_store = self.timeshift_store.clone();
-                                let timeshift_writer = match timeshift_store.as_ref() {
-                                    Some(store) => {
-                                        match TimeshiftWriter::spawn(store.clone(), 2048) {
-                                            Ok(writer) => Some(writer),
-                                            Err(error) => {
-                                                self.status = format!(
-                                                    "Timeshift storage unavailable; using direct live playback: {error}"
-                                                );
-                                                None
-                                            }
+                                let timeshift_writer = timeshift_store.as_ref().and_then(|store| {
+                                    match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                        Ok(writer) => Some(writer),
+                                        Err(error) => {
+                                            self.status = format!(
+                                                "Mandatory timeshift writer unavailable; DVB-C playback cannot start: {error}"
+                                            );
+                                            None
                                         }
                                     }
-                                    None => None,
-                                };
-                                // The rewind reader supplies MPEG-TS bytes, so it must
-                                // use the byte-stream appsrc. Keep the direct RTP path
-                                // when capture is unavailable; never feed TS into an RTP
-                                // jitterbuffer.
-                                let input_mode = fritz_tv_playback::select_satip_input_mode(
-                                    timeshift_store.is_some(),
-                                    timeshift_writer.is_some(),
-                                );
-                                let timeshift_store = match input_mode {
-                                    fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs => {
-                                        timeshift_store
-                                    }
-                                    fritz_tv_playback::SatIpInputMode::LiveRtp => None,
-                                };
-                                let start_result = match input_mode {
-                                    fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs => {
-                                        player.start_timeshift_ts()
-                                    }
-                                    fritz_tv_playback::SatIpInputMode::LiveRtp => {
-                                        player.start_mpeg_ts(network_buffer_ms)
-                                    }
-                                };
+                                });
+                                // DVB-C always uses the delayed MPEG-TS timeshift path.
+                                // Never silently fall back to direct RTP playback.
+                                let input_mode = fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs;
+                                let start_result = player.start_timeshift_ts();
                                 match start_result {
-                                    Ok(input) => {
+                                    Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
                                         if reconnecting {
@@ -3482,6 +3446,10 @@ impl cosmic::Application for TvApp {
                                             }
                                         }));
                                         self.playback_active = true;
+                                    }
+                                    Ok(_) => {
+                                        self.playback_active = false;
+                                        self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
                                     }
                                     Err(error) => {
                                         self.playback_active = false;
@@ -6673,10 +6641,7 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("DVB-C stream jitter tolerance. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift"))
-            .push(widget::row::with_capacity(2)
-                .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
-                .push(widget::text::body("Enable timeshift rewind"))
-                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
                 .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
@@ -6689,7 +6654,7 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::button::text("Apply timeshift storage settings")
                 .on_press(Message::ApplyTimeshiftSettings))
-            .push(widget::text::caption(if !self.timeshift_enabled { "Timeshift is disabled; live playback bypasses the timeshift store." } else if self.timeshift_ram { "RAM timeshift uses a bounded temporary cache in /dev/shm. It is lost when the app or system stops; actual rewind duration depends on channel bitrate. Ensure /dev/shm has enough free space." } else { "Disk timeshift uses a bounded circular cache. Capacity is 1–16 GiB; old transport data is overwritten as the ring fills. Changes apply to the next tuned channel." }))
+            .push(widget::text::caption(if self.timeshift_ram { "Every DVB-C channel starts after a 3-second capture delay. RAM timeshift uses a bounded temporary cache in /dev/shm; it is lost when the app or system stops. Ensure /dev/shm has enough free space." } else { "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a bounded circular cache; old transport data is overwritten as the ring fills. Changes apply on the next channel tune." }))
             .spacing(8);
 
         let recordings = widget::column::with_capacity(8)
@@ -9437,63 +9402,110 @@ async fn run_satip_stream(
     // and disk writing continue independently on this async receive task and
     // the writer worker.
     let reader_stop = Arc::new(AtomicBool::new(false));
-    if let Some(store) = timeshift_store.clone() {
-        let cursor = TimeshiftCursor::at_live_edge(store.clone())
-            .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
-        if let Ok(mut slot) = timeshift_cursor.lock() {
-            *slot = Some(cursor);
-        }
-        let reader_input = input.clone();
-        let reader_stop_thread = reader_stop.clone();
-        let reader_cursor = timeshift_cursor.clone();
-        std::thread::Builder::new()
-            .name("fritz-tv-timeshift-reader".into())
-            .spawn(move || {
-                while !reader_stop_thread.load(Ordering::Acquire) {
-                    // Do not advance the cursor unless the existing bounded
-                    // appsrc queue can accept a full read chunk without blocking.
-                    // This is especially important while playback is paused:
-                    // the reader must remain seekable even when downstream stops.
-                    if !reader_input.can_accept_ts_bytes(256 * 1024) {
-                        std::thread::sleep(Duration::from_millis(5));
+    let store = timeshift_store
+        .clone()
+        .ok_or_else(|| "Mandatory timeshift storage is unavailable; refusing direct playback".to_owned())?;
+    if timeshift_writer.is_none() {
+        return Err("Mandatory timeshift writer is unavailable; refusing direct playback".into());
+    }
+    let cursor = TimeshiftCursor::at_oldest(store.clone())
+        .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
+    if let Ok(mut slot) = timeshift_cursor.lock() {
+        *slot = Some(cursor);
+    }
+    let reader_input = input.clone();
+    let reader_stop_thread = reader_stop.clone();
+    let reader_cursor = timeshift_cursor.clone();
+    std::thread::Builder::new()
+        .name("fritz-tv-timeshift-reader".into())
+        .spawn(move || {
+            const START_DELAY: Duration = Duration::from_secs(3);
+            const READ_CHUNK_BYTES: usize = 64 * 1024;
+            let mut last_sample_at = Instant::now();
+            let mut last_sample_offset = 0u64;
+            let mut estimated_bytes_per_second = 0.0f64;
+            let mut started = false;
+            while !reader_stop_thread.load(Ordering::Acquire) {
+                let now = Instant::now();
+                let window = match store.window() {
+                    Ok(window) => window,
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(20));
                         continue;
                     }
-                    // Keep the cursor lock through the now-capacity-checked push.
-                    // Seek/restart takes this same lock, so READY cannot race a
-                    // cursor advance and an accepted TS chunk.
-                    let next = reader_cursor.lock().ok().and_then(|mut slot| {
-                        let cursor = slot.as_mut()?;
-                        match cursor.read_next(256 * 1024) {
-                            Ok(Some(bytes)) => Some(
-                                reader_input
-                                    .push_ts_owned(bytes)
-                                    .map(|_| true)
-                                    .map_err(|error| error.to_string()),
-                            ),
-                            Ok(None) => Some(Ok(false)),
-                            Err(error) => {
-                                *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
-                                Some(Err(error.to_string()))
-                            }
-                        }
-                    });
-                    match next {
-                        Some(Ok(true)) => {}
-                        Some(Ok(false)) => std::thread::sleep(Duration::from_millis(5)),
-                        Some(Err(_)) => {
-                            if reader_stop_thread.load(Ordering::Acquire) {
-                                break;
-                            }
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
-                        None => std::thread::sleep(Duration::from_millis(20)),
+                };
+                if now.duration_since(last_sample_at) >= Duration::from_millis(250) {
+                    let elapsed = now.duration_since(last_sample_at).as_secs_f64();
+                    let received = window.live_offset.saturating_sub(last_sample_offset);
+                    if received > 0 && elapsed > 0.0 {
+                        let sample_rate = received as f64 / elapsed;
+                        estimated_bytes_per_second = if estimated_bytes_per_second == 0.0 {
+                            sample_rate
+                        } else {
+                            estimated_bytes_per_second * 0.75 + sample_rate * 0.25
+                        };
                     }
+                    last_sample_offset = window.live_offset;
+                    last_sample_at = now;
                 }
-            })
-            .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
-    } else if let Ok(mut slot) = timeshift_cursor.lock() {
-        *slot = None;
-    }
+                if estimated_bytes_per_second <= 0.0 {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                let cursor_offset = reader_cursor
+                    .lock()
+                    .ok()
+                    .and_then(|slot| slot.as_ref().map(TimeshiftCursor::offset));
+                let Some(cursor_offset) = cursor_offset else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let buffered_bytes = window.live_offset.saturating_sub(cursor_offset);
+                let required_delay_bytes =
+                    (estimated_bytes_per_second * START_DELAY.as_secs_f64()) as u64;
+                if !started {
+                    if buffered_bytes < required_delay_bytes {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    started = true;
+                }
+                // Pace from the capture edge, not by draining disk as fast as
+                // possible. This keeps the decoder input approximately 3 seconds
+                // behind live while preserving the transport stream's native rate.
+                if buffered_bytes <= required_delay_bytes {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                if !reader_input.can_accept_ts_bytes(READ_CHUNK_BYTES) {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                let next = reader_cursor.lock().ok().and_then(|mut slot| {
+                    let cursor = slot.as_mut()?;
+                    match cursor.read_next(READ_CHUNK_BYTES) {
+                        Ok(Some(bytes)) => Some(
+                            reader_input
+                                .push_ts_owned(bytes)
+                                .map(|_| true)
+                                .map_err(|error| error.to_string()),
+                        ),
+                        Ok(None) => Some(Ok(false)),
+                        Err(error) => {
+                            *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
+                            Some(Err(error.to_string()))
+                        }
+                    }
+                });
+                match next {
+                    Some(Ok(true)) => {}
+                    Some(Ok(false)) => std::thread::sleep(Duration::from_millis(5)),
+                    Some(Err(_)) => std::thread::sleep(Duration::from_millis(10)),
+                    None => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        })
+        .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
     let mut rtp_reorder = RtpReorderBuffer::new(64);
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
