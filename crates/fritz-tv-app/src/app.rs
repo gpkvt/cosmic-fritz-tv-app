@@ -5586,12 +5586,20 @@ impl TvApp {
                         .and_then(|cursor| cursor.behind_live_seconds().ok())
                 })
                 .unwrap_or(0);
-            let delay = if behind == 0 {
+            let delay = if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active()) {
+                let position = player.media_position_ms().unwrap_or(0) / 1000;
+                let duration = player.media_duration_ms().unwrap_or(0) / 1000;
+                format!(
+                    "{} / {}",
+                    duration_label(position.min(i64::MAX as u64) as i64),
+                    duration_label(duration.min(i64::MAX as u64) as i64)
+                )
+            } else if behind == 0 {
                 "At the latest recorded data".to_owned()
             } else {
                 format!("Behind file end · {:02}:{:02}", behind / 60, behind % 60)
             };
-            let controls = widget::row::with_capacity(6)
+            let mut controls = widget::row::with_capacity(6)
                 .push(
                     widget::column::with_capacity(2)
                         .push(widget::text::body(filename))
@@ -5604,8 +5612,11 @@ impl TvApp {
                         .on_press(Message::TogglePlaybackPause),
                 )
                 .push(widget::button::text("−30s").on_press(Message::SeekRecording(-30)))
-                .push(widget::button::text("+30s").on_press(Message::SeekRecording(30)))
-                .push(widget::button::text("◉").on_press(Message::RecordingGoLive))
+                .push(widget::button::text("+30s").on_press(Message::SeekRecording(30)));
+            if self.recording_playback_growing.load(Ordering::Acquire) {
+                controls = controls.push(widget::button::text("◉").on_press(Message::RecordingGoLive));
+            }
+            controls = controls
                 .push(widget::button::text("⏹").on_press(Message::StopRecordingPlayback))
                 .spacing(6)
                 .align_y(Alignment::Center);
