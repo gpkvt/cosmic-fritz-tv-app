@@ -385,11 +385,18 @@ enum TsInputMode {
 #[derive(Clone)]
 pub struct TsInput {
     appsrc: gst_app::AppSrc,
+    pipeline: gst::Pipeline,
     mode: TsInputMode,
     counters: Arc<PipelineCounters>,
 }
 
 impl TsInput {
+    /// Start the delayed MPEG-TS pipeline when its initial timeshift window is ready.
+    pub fn start_playback(&self) -> Result<(), PlaybackError> {
+        self.pipeline.set_state(gst::State::Playing)?;
+        Ok(())
+    }
+
     /// Record a packet's arrival immediately after UDP receive, before the
     /// caller performs MPEG-TS inspection or timeshift bookkeeping.
     pub fn observe_rtp_arrival(&self, rtp_packet: &[u8]) {
@@ -1092,7 +1099,13 @@ impl Player {
             self.latest_teletext_frame.clone(),
             Arc::new(AtomicU64::new(0)),
         );
-        pipeline.set_state(gst::State::Playing)?;
+        // A timeshift pipeline must not start its clock while the reader is
+        // still collecting the initial delay. Start it with the first TS data.
+        pipeline.set_state(if rtp_source {
+            gst::State::Playing
+        } else {
+            gst::State::Paused
+        })?;
         let appsrc = appsrc
             .downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
@@ -1105,6 +1118,7 @@ impl Player {
         self.ts_video_sink = Some(video_sink);
         Ok(TsInput {
             appsrc,
+            pipeline: self.ts_pipeline.as_ref().expect("pipeline was just stored").clone(),
             mode: if rtp_source {
                 TsInputMode::Rtp
             } else {
