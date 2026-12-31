@@ -7040,7 +7040,7 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                 .frame
                 .offset
                 .checked_add(self.frame.stride.saturating_mul(height as usize))
-                .is_none_or(|end| end > self.frame.buffer.size())
+                .is_none_or(|end| end > self.frame.byte_len())
         {
             return;
         }
@@ -7090,40 +7090,41 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         // uploading the same multi-megabyte RGBA buffer on every redraw.
         if pipeline.last_uploaded_sequence != Some(self.frame.sequence) {
             if let Some(texture) = &pipeline.texture {
-                // Map the retained GStreamer buffer only while preparing the
-                // GPU upload. The streaming callback no longer allocates or
-                // copies a full RGBA frame before publishing it to the UI.
-                if let Ok(mapped) = self.frame.buffer.map_readable() {
-                    let required = self.frame.stride.saturating_mul(height as usize);
-                    if let Some(pixels) = mapped
-                        .as_slice()
-                        .get(self.frame.offset..self.frame.offset.saturating_add(required))
-                    {
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo {
-                                texture,
-                                mip_level: 0,
-                                origin: wgpu::Origin3d::ZERO,
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                            pixels,
-                            wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(self.frame.stride as u32),
-                                rows_per_image: Some(height),
-                            },
-                            wgpu::Extent3d {
-                                width,
-                                height,
-                                depth_or_array_layers: 1,
-                            },
-                        );
-                    } else {
-                        return;
-                    }
-                } else {
+                // Map GStreamer storage only during GPU upload; libVLC's
+                // callback-published RGBA storage is read directly.
+                let required = self.frame.stride.saturating_mul(height as usize);
+                let Some(uploaded) = self.frame.with_bytes(|bytes| {
+                    let Some(pixels) = bytes.get(
+                        self.frame.offset..self.frame.offset.saturating_add(required),
+                    ) else {
+                        return false;
+                    };
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        pixels,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(self.frame.stride as u32),
+                            rows_per_image: Some(height),
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    true
+                }) else {
                     return;
-                }
+                };
+                if !uploaded {
+                    return;
+                };
             }
             pipeline.last_uploaded_sequence = Some(self.frame.sequence);
         }
@@ -7381,22 +7382,22 @@ fn video_image_handle(
         || frame
             .offset
             .checked_add(frame.stride.saturating_mul(source_height))
-            .is_none_or(|end| end > frame.buffer.size())
+            .is_none_or(|end| end > frame.byte_len())
     {
         return None;
     }
 
-    // Teletext is an infrequent snapshot path. Do its crop and optional
-    // background keying here, away from the RTP receive and decoder threads.
-    let mapped = frame.buffer.map_readable().ok()?;
-    let mut packed =
-        Vec::with_capacity(source_width.saturating_mul(source_height).saturating_mul(4));
-    let bytes = mapped.as_slice();
-    for row in 0..source_height {
-        let start = frame.offset.checked_add(row.checked_mul(frame.stride)?)?;
-        let end = start.checked_add(source_width.checked_mul(4)?)?;
-        packed.extend_from_slice(bytes.get(start..end)?);
-    }
+    // Teletext is an infrequent snapshot path. Copy only on this path.
+    let packed = frame.with_bytes(|bytes| {
+        let mut packed =
+            Vec::with_capacity(source_width.saturating_mul(source_height).saturating_mul(4));
+        for row in 0..source_height {
+            let start = frame.offset.checked_add(row.checked_mul(frame.stride)?)?;
+            let end = start.checked_add(source_width.checked_mul(4)?)?;
+            packed.extend_from_slice(bytes.get(start..end)?);
+        }
+        Some(packed)
+    })??;
     if transparent_background {
         // Teletext's normal page background is opaque black. Key near-black
         // pixels to alpha zero so the live picture shows through behind text
