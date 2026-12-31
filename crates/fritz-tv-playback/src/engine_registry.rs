@@ -104,6 +104,9 @@ impl EnginePipelinePlan {
     }
 
     pub fn validate(&self, registry: &EngineRegistry) -> Result<(), String> {
+        if !self.connections.is_empty() {
+            return Err("processor registry is required to validate graph connections".into());
+        }
         for id in &self.plugins {
             if registry.get(id).is_none() {
                 return Err(format!("engine plugin not registered: {id}"));
@@ -172,7 +175,10 @@ impl EnginePipelinePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EngineInput, EngineOutputSink, EngineSession, PlaybackError};
+    use crate::{
+        EngineInput, EngineOutput, EngineOutputSink, EngineProcessorSession,
+        EngineSession, PlaybackError, PublishResult,
+    };
     use std::sync::atomic::AtomicBool;
 
     struct TestPlugin(&'static str, &'static [EngineOutputKind]);
@@ -181,13 +187,7 @@ mod tests {
         fn id(&self) -> &'static str { self.0 }
         fn display_name(&self) -> &'static str { self.0 }
         fn capabilities(&self) -> EngineCapabilities {
-            EngineCapabilities {
-                outputs: self.1,
-                live_input: true,
-                pause: false,
-                seek: false,
-                audio_only: true,
-            }
+            EngineCapabilities { outputs: self.1, live_input: true, pause: false, seek: false, audio_only: true }
         }
         fn start(
             &self,
@@ -199,47 +199,84 @@ mod tests {
         }
     }
 
-    fn registry() -> EngineRegistry {
-        let mut registry = EngineRegistry::new();
-        registry.register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio]))).unwrap();
-        registry.register(Arc::new(TestPlugin("consumer", &[EngineOutputKind::Audio]))).unwrap();
-        registry
+    struct TestProcessor {
+        id: &'static str,
+        accepts: &'static [EngineOutputKind],
+        outputs: &'static [EngineOutputKind],
+    }
+
+    struct TestSink;
+    impl EngineOutputSink for TestSink {
+        fn try_publish(&self, _output: EngineOutput) -> PublishResult { PublishResult::Accepted }
+    }
+
+    struct TestProcessorSession;
+    impl EngineProcessorSession for TestProcessorSession {
+        fn stop(&mut self) {}
+    }
+
+    impl EngineProcessorPlugin for TestProcessor {
+        fn id(&self) -> &'static str { self.id }
+        fn display_name(&self) -> &'static str { self.id }
+        fn accepts(&self) -> &'static [EngineOutputKind] { self.accepts }
+        fn outputs(&self) -> &'static [EngineOutputKind] { self.outputs }
+        fn start(
+            &self,
+            _output: Arc<dyn EngineOutputSink>,
+            _cancelled: Arc<AtomicBool>,
+        ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError> {
+            Ok((Arc::new(TestSink), Box::new(TestProcessorSession)))
+        }
+    }
+
+    fn registries() -> (EngineRegistry, EngineProcessorRegistry) {
+        let mut engines = EngineRegistry::new();
+        engines.register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio]))).unwrap();
+        let mut processors = EngineProcessorRegistry::new();
+        for id in ["first", "second"] {
+            processors.register(Arc::new(TestProcessor {
+                id,
+                accepts: &[EngineOutputKind::Audio],
+                outputs: &[EngineOutputKind::Audio],
+            })).unwrap();
+        }
+        (engines, processors)
     }
 
     #[test]
     fn validates_a_supported_connection() {
-        let registry = registry();
+        let (engines, processors) = registries();
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
-        plan.add_plugin("consumer");
-        plan.connect("source", EngineOutputKind::Audio, "consumer", EngineOutputKind::Audio);
-        assert!(plan.validate(&registry).is_ok());
+        plan.add_plugin("first");
+        plan.connect("source", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
+        assert!(plan.validate_with_processors(&engines, &processors).is_ok());
     }
 
     #[test]
     fn rejects_an_output_the_source_cannot_produce() {
-        let registry = registry();
+        let (engines, processors) = registries();
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
-        plan.add_plugin("consumer");
-        plan.connect("source", EngineOutputKind::Video, "consumer", EngineOutputKind::Video);
-        assert!(plan.validate(&registry).unwrap_err().contains("does not produce"));
+        plan.add_plugin("first");
+        plan.connect("source", EngineOutputKind::Video, "first", EngineOutputKind::Video);
+        assert!(plan.validate_with_processors(&engines, &processors).unwrap_err().contains("does not produce"));
     }
 
     #[test]
-    fn rejects_cycles() {
-        let registry = registry();
+    fn rejects_cycles_between_processing_stages() {
+        let (engines, processors) = registries();
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
-        plan.add_plugin("consumer");
-        plan.connect("source", EngineOutputKind::Audio, "consumer", EngineOutputKind::Audio);
-        plan.connect("consumer", EngineOutputKind::Audio, "source", EngineOutputKind::Audio);
-        assert!(plan.validate(&registry).unwrap_err().contains("cycle"));
+        plan.add_plugin("first");
+        plan.add_plugin("second");
+        plan.connect("source", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
+        plan.connect("first", EngineOutputKind::Audio, "second", EngineOutputKind::Audio);
+        plan.connect("second", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
+        assert!(plan.validate_with_processors(&engines, &processors).unwrap_err().contains("cycle"));
     }
 }
 
-
-#[derive(Default)]
 pub struct EngineProcessorRegistry {
     plugins: BTreeMap<&'static str, Arc<dyn EngineProcessorPlugin>>,
 }
