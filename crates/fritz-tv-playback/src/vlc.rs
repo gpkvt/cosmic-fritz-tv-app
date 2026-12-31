@@ -10,7 +10,7 @@ use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
 const WIDTH: u32 = 1920;
@@ -147,6 +147,7 @@ struct TimeshiftStream {
     pending: Vec<u8>,
     pending_offset: usize,
     stop: Arc<AtomicBool>,
+    last_delivery: Instant,
 }
 
 pub struct VlcPlayer {
@@ -241,7 +242,7 @@ impl VlcPlayer {
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
             cursor, bitrate_bits_per_second: bitrate, pending: Vec::new(),
-            pending_offset: 0, stop: stop.clone(),
+            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(),
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
         let media = unsafe {
@@ -396,9 +397,15 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
         let aligned_readable = readable_bytes / 188 * 188;
-        if aligned_readable == 0 {
-            // Do not hold the cursor mutex while waiting: a seek callback must
-            // remain able to reposition the stream at the live edge.
+        // Rate-limit data delivered to VLC to the measured transport bitrate.
+        // This keeps VLC's own demux queues from consuming the mandatory
+        // three-second delay in a burst, while leaving SAT>IP capture independent.
+        let elapsed = stream.last_delivery.elapsed().as_secs_f64();
+        let rate_budget = (elapsed * (stream.bitrate_bits_per_second as f64 / 8.0)) as usize;
+        let aligned_budget = rate_budget / 188 * 188;
+        if aligned_readable == 0 || aligned_budget == 0 {
+            // Never hold the cursor mutex while waiting; seek/stop callbacks
+            // must remain able to proceed.
             drop(stream);
             std::thread::sleep(Duration::from_millis(10));
             stream = match stream_mutex.lock() {
@@ -407,10 +414,23 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
             };
             continue;
         }
-        let read_limit = (64 * 1024).min(aligned_readable as usize);
+        let read_limit = (64 * 1024)
+            .min(aligned_readable as usize)
+            .min(aligned_budget);
         match stream.cursor.read_next(read_limit) {
-            Ok(Some(bytes)) => { stream.pending = bytes; stream.pending_offset = 0; }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(Some(bytes)) => {
+                stream.pending = bytes;
+                stream.pending_offset = 0;
+                stream.last_delivery = Instant::now();
+            }
+            Ok(None) => {
+                drop(stream);
+                std::thread::sleep(Duration::from_millis(10));
+                stream = match stream_mutex.lock() {
+                    Ok(stream) => stream,
+                    Err(_) => return if copied > 0 { copied as isize } else { -1 },
+                };
+            }
             Err(_) => return if copied > 0 { copied as isize } else { -1 },
         }
     }
@@ -421,9 +441,21 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
     if data.is_null() { return -1; }
     let stream = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
     let Ok(mut stream) = stream.lock() else { return -1; };
-    match stream.cursor.seek_to(offset) {
-        Ok(_) => { stream.pending.clear(); stream.pending_offset = 0; 0 }
-        Err(_) => -1,
+    let window = match stream.cursor.window() {
+        Ok(window) => window,
+        Err(_) => return -1,
+    };
+    let mandatory_delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+    let delayed_live_edge = window.live_offset.saturating_sub(mandatory_delay);
+    let bounded_target = offset.min(delayed_live_edge);
+    match stream.cursor.seek_to(bounded_target) {
+        Ok(position) if window.live_offset.saturating_sub(position) >= mandatory_delay => {
+            stream.pending.clear();
+            stream.pending_offset = 0;
+            stream.last_delivery = Instant::now();
+            0
+        }
+        Ok(_) | Err(_) => -1,
     }
 }
 
@@ -441,7 +473,9 @@ unsafe extern "C" fn video_lock(
     // no buffer is immediately reusable, drop this decoded video frame rather
     // than block libVLC's decoder thread or allocate another full frame.
     for buffer in &shared.buffers {
-        if Arc::strong_count(buffer) != 1 {
+        // One reference belongs to the pool and one may belong to the currently
+        // published frame. Additional references mean the UI still retains it.
+        if Arc::strong_count(buffer) > 2 {
             continue;
         }
         let guard = match buffer.try_write() {
