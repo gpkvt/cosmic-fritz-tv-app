@@ -631,6 +631,35 @@ impl Player {
         Ok(())
     }
 
+    /// Play a local recording through libVLC's native demux, decode and audio path.
+    pub fn play_path_vlc(&mut self, path: &std::path::Path) -> Result<(), PlaybackError> {
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
+        self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
+        self.playbin.set_state(gst::State::Null)?;
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        let player = match self.vlc_player.take() {
+            Some(mut player) => {
+                player.stop();
+                player
+            }
+            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
+        };
+        self.vlc_player = Some(player);
+        self.vlc_player.as_mut().expect("VLC player was stored")
+            .play_path(path).map_err(|error| PlaybackError::Vlc(error.to_string()))?;
+        self.using_vlc = true;
+        Ok(())
+    }
+
     /// Use libVLC to consume the existing bounded SAT>IP timeshift store.
     pub fn play_timeshift_vlc(
         &mut self,
@@ -1281,6 +1310,34 @@ impl Player {
 
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
     /// it does not create a rewindable timeshift buffer.
+    pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_player.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+            .seek_timeshift_bytes(offset)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    pub fn seek_media_ms(&self, position: u64) -> Result<(), PlaybackError> {
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_player.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+            .seek_ms(position);
+        Ok(())
+    }
+
+    pub fn media_position_ms(&self) -> Option<u64> {
+        self.using_vlc.then(|| self.vlc_player.as_ref()?.position_ms()).flatten()
+    }
+
+    pub fn media_duration_ms(&self) -> Option<u64> {
+        self.using_vlc.then(|| self.vlc_player.as_ref()?.duration_ms()).flatten()
+    }
+
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
         if self.using_vlc {
             if let Some(player) = &self.vlc_player {
