@@ -3648,6 +3648,7 @@ impl TvApp {
                         .and_then(|path| path.as_ref().and_then(|path| path.file_name())
                             .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
                         .unwrap_or(false);
+                    let renameable = filename.ends_with(".ts") && !filename.ends_with(".partial.ts");
                     let mut controls = widget::row::with_capacity(3)
                         .push(widget::column::with_capacity(2)
                             .push(widget::text::body(title.to_owned()))
@@ -3655,9 +3656,12 @@ impl TvApp {
                             .width(Length::Fill).spacing(2))
                         .push(widget::button::text("▶").on_press(Message::PlayRecording(filename.clone())));
                     if !active_capture {
-                        controls = controls
-                            .push(widget::button::text("✎").on_press(Message::EditRecording(filename.clone())))
-                            .push(widget::button::text("×").on_press(Message::DeleteRecording(filename.clone())));
+                        if renameable {
+                            controls = controls.push(widget::button::text("✎")
+                                .on_press(Message::EditRecording(filename.clone())));
+                        }
+                        controls = controls.push(widget::button::text("×")
+                            .on_press(Message::DeleteRecording(filename.clone())));
                     }
                     controls.align_y(Alignment::Center).into()
                 };
