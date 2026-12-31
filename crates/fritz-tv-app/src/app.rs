@@ -7772,10 +7772,20 @@ fn normalize_epg_channel_name(name: &str) -> String {
 }
 
 fn programme_matches_channel(programme: &Programme, channel: &ChannelEntry) -> bool {
-    programme.channel_id == channel.name
-        || channel.tvg_id.as_deref() == Some(programme.channel_id.as_str())
-        || normalize_epg_channel_name(&programme.channel_id)
+    let programme_id = &programme.channel_id;
+    programme_id == &channel.name
+        || channel.tvg_id.as_deref() == Some(programme_id.as_str())
+        || normalized_channel_identity(programme_id)
+            == normalized_channel_identity(&channel.name)
+        || normalize_epg_channel_name(programme_id)
             == normalize_epg_channel_name(&channel.name)
+        || channel.tvg_id.as_deref().is_some_and(|tvg_id| {
+            programme_id == tvg_id
+                || normalized_channel_identity(programme_id)
+                    == normalized_channel_identity(tvg_id)
+                || normalize_epg_channel_name(programme_id)
+                    == normalize_epg_channel_name(tvg_id)
+        })
 }
 
 fn normalized_channel_identity(name: &str) -> String {
