@@ -2,7 +2,7 @@ use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
-use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
+use fritz_tv_playback::{PlaybackStats, Player, RecordingCursor, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
@@ -108,6 +108,11 @@ pub enum Message {
     StopPlayback,
     StartRecording,
     StopRecording,
+    PlayRecording(String),
+    StopRecordingPlayback,
+    SeekRecording(i64),
+    RecordingGoLive,
+    DeleteRecording(String),
     EditRecording(String),
     RecordingEditTitleChanged(String),
     SaveRecordingTitle,
@@ -244,6 +249,15 @@ pub struct TvApp {
     recording_stop: Option<oneshot::Sender<()>>,
     recording_active: bool,
     recording_status: Arc<Mutex<String>>,
+    recording_playback_active: bool,
+    recording_playback_filename: Option<String>,
+    recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
+    recording_reader_stop: Option<Arc<AtomicBool>>,
+    recording_reader_paused: Arc<AtomicBool>,
+    recording_reader_task: Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
+    recording_playback_input: Option<TsInput>,
+    recording_playback_bitrate: u64,
+    recording_playback_growing: Arc<AtomicBool>,
     recording_editing: Option<String>,
     recording_edit_title: String,
     epg_scan_task: Option<tokio::task::JoinHandle<()>>,
@@ -426,6 +440,15 @@ impl cosmic::Application for TvApp {
             recording_stop: None,
             recording_active: false,
             recording_status: Arc::new(Mutex::new("No active recording".into())),
+            recording_playback_active: false,
+            recording_playback_filename: None,
+            recording_playback_cursor: Arc::new(Mutex::new(None)),
+            recording_reader_stop: None,
+            recording_reader_paused: Arc::new(AtomicBool::new(false)),
+            recording_reader_task: None,
+            recording_playback_input: None,
+            recording_playback_bitrate: 8_000_000,
+            recording_playback_growing: Arc::new(AtomicBool::new(false)),
             recording_editing: None,
             recording_edit_title: String::new(),
             epg_scan_task: None,
@@ -774,7 +797,7 @@ impl cosmic::Application for TvApp {
         .height(Length::Fixed(36.0))
         .align_y(Alignment::Start)
         .into();
-        let playbar: Option<Element<'_, Message>> = if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+        let playbar: Option<Element<'_, Message>> = if self.playback_active && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active) {
             let has_quality = self.selected_channel.and_then(|index| self.tv_channels.get(index))
                 .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
@@ -1222,8 +1245,17 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Playback pause failed: {error}");
                         self.playback_paused = !self.playback_paused;
                     } else {
+                        if self.recording_playback_active {
+                            self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                        }
                         self.status = if self.playback_paused {
-                            "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                            if self.recording_playback_active {
+                                "Recording playback paused.".into()
+                            } else {
+                                "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                            }
+                        } else if self.recording_playback_active {
+                            "Recording playback resumed.".into()
                         } else {
                             "Timeshift playback resumed.".into()
                         };
@@ -2352,6 +2384,100 @@ impl cosmic::Application for TvApp {
                     self.status = "Select a DVB-C TV channel before recording.".into();
                 }
             }
+            Message::PlayRecording(filename) => {
+                if self.playback_active && !self.recording_playback_active {
+                    let _ = self.update(Message::StopPlayback);
+                } else if self.recording_playback_active {
+                    self.stop_recording_playback();
+                }
+                let path = match crate::recording::recording_path(&filename) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.status = format!("Could not open recording: {error}");
+                        return Task::none();
+                    }
+                };
+                let bitrate = self.recording_bitrate_mbps.trim().parse::<f64>()
+                    .ok().filter(|rate| (0.5..=100.0).contains(rate))
+                    .map(|rate| (rate * 1_000_000.0) as u64).unwrap_or(8_000_000);
+                let cursor = match RecordingCursor::open(&path, bitrate) {
+                    Ok(cursor) => cursor,
+                    Err(error) => {
+                        self.status = format!("Could not read recording: {error}");
+                        return Task::none();
+                    }
+                };
+                if self.player.is_none() {
+                    self.player = Player::new().ok();
+                }
+                let Some(player) = self.player.as_mut() else {
+                    self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play recordings.".into();
+                    return Task::none();
+                };
+                let input = match player.start_timeshift_ts() {
+                    Ok(input) => input,
+                    Err(error) => {
+                        self.status = format!("Could not start recording playback: {error}");
+                        return Task::none();
+                    }
+                };
+                player.set_volume(self.volume);
+                player.set_muted(self.muted);
+                let cursor = Arc::new(Mutex::new(Some(cursor)));
+                let paused = Arc::new(AtomicBool::new(false));
+                let stop = Arc::new(AtomicBool::new(false));
+                let growing = Arc::new(AtomicBool::new(false));
+                let reader = match fritz_tv_playback::recording::spawn_recording_reader(
+                    cursor.clone(), input.clone(), growing.clone(), paused.clone(), stop.clone()
+                ) {
+                    Ok(reader) => reader,
+                    Err(error) => {
+                        let _ = player.stop();
+                        self.status = format!("Could not start recording reader: {error}");
+                        return Task::none();
+                    }
+                };
+                self.recording_playback_cursor = cursor;
+                self.recording_playback_input = Some(input);
+                self.recording_playback_bitrate = bitrate;
+                self.recording_playback_growing = growing;
+                self.recording_reader_paused = paused;
+                self.recording_reader_stop = Some(stop);
+                self.recording_reader_task = Some(reader);
+                self.recording_playback_filename = Some(filename.clone());
+                self.recording_playback_active = true;
+                self.playback_active = true;
+                self.playback_paused = false;
+                self.selected_channel = None;
+                self.selected_channel_page = None;
+                self.video_frame = None;
+                self.last_video_frame_at = None;
+                self.teletext_frame = None;
+                self.teletext_visible = false;
+                self.page = Page::Recordings;
+                self.status = format!("Playing recording: {filename}");
+            }
+            Message::StopRecordingPlayback => {
+                self.stop_recording_playback();
+                self.status = "Recording playback stopped.".into();
+            }
+            Message::SeekRecording(seconds) => self.seek_recording(seconds),
+            Message::RecordingGoLive => self.recording_go_live(),
+            Message::DeleteRecording(filename) => {
+                if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
+                    self.stop_recording_playback();
+                }
+                match crate::recording::delete_recording(&filename) {
+                    Ok(()) => {
+                        if self.recording_editing.as_deref() == Some(filename.as_str()) {
+                            self.recording_editing = None;
+                            self.recording_edit_title.clear();
+                        }
+                        self.status = format!("Deleted recording {filename}.");
+                    }
+                    Err(error) => self.status = format!("Could not delete recording: {error}"),
+                }
+            }
             Message::EditRecording(filename) => {
                 self.recording_edit_title = filename.strip_suffix(".ts").unwrap_or(&filename).to_owned();
                 self.recording_editing = Some(filename);
@@ -2383,6 +2509,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                self.stop_recording_playback();
                 if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
                 self.pip_task.take();
                 self.pip_player.take();
@@ -2775,6 +2902,111 @@ impl TvApp {
             };
             format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
         }))
+    }
+
+    fn stop_recording_playback(&mut self) {
+        if let Some(stop) = self.recording_reader_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        self.recording_reader_task.take();
+        self.recording_playback_input = None;
+        self.recording_playback_growing = Arc::new(AtomicBool::new(false));
+        self.recording_reader_paused.store(false, Ordering::Release);
+        if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
+            *cursor = None;
+        }
+        if self.recording_playback_active {
+            if let Some(player) = &mut self.player { let _ = player.stop(); }
+            self.recording_playback_active = false;
+            self.recording_playback_filename = None;
+            self.playback_active = false;
+            self.playback_paused = false;
+            self.video_frame = None;
+            self.last_video_frame_at = None;
+        }
+    }
+
+    fn restart_recording_reader_if_finished(&mut self) {
+        if self.recording_reader_task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+        if let Some(task) = self.recording_reader_task.take() {
+            match task.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => self.status = format!("Recording playback reader stopped: {error}"),
+                Err(_) => self.status = "Recording playback reader thread panicked.".into(),
+            }
+        }
+        let Some(input) = self.recording_playback_input.clone() else { return; };
+        let Some(stop) = self.recording_reader_stop.clone() else { return; };
+        let reader = fritz_tv_playback::recording::spawn_recording_reader(
+            self.recording_playback_cursor.clone(),
+            input,
+            self.recording_playback_growing.clone(),
+            self.recording_reader_paused.clone(),
+            stop,
+        );
+        match reader {
+            Ok(reader) => self.recording_reader_task = Some(reader),
+            Err(error) => self.status = format!("Could not resume recording reader: {error}"),
+        }
+    }
+
+    fn seek_recording(&mut self, seconds: i64) {
+        if !self.recording_playback_active { return; }
+        self.recording_reader_paused.store(true, Ordering::Release);
+        // Flush the bounded appsrc handoff before locking the cursor. This
+        // releases a reader blocked on downstream back-pressure and prevents
+        // stale pre-seek chunks from being published after the seek.
+        if let Some(player) = &self.player {
+            if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                self.status = format!("Could not prepare recording seek: {error}");
+                self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                return;
+            }
+        }
+        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
+            let cursor = slot.as_mut()?;
+            Some(cursor.seek_seconds(seconds).map(|offset| {
+                let behind = cursor.behind_live_seconds().unwrap_or(0);
+                (offset, behind)
+            }))
+        });
+        match result {
+            Some(Ok((offset, behind))) => {
+                self.restart_recording_reader_if_finished();
+                self.status = format!("Recording seek complete · position {} · {} seconds behind file end.",
+                    format_storage_size(offset), behind);
+            }
+            Some(Err(error)) => self.status = format!("Recording seek failed: {error}"),
+            None => self.status = "Recording playback cursor is unavailable.".into(),
+        }
+        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+    }
+
+    fn recording_go_live(&mut self) {
+        if !self.recording_playback_active { return; }
+        self.recording_reader_paused.store(true, Ordering::Release);
+        if let Some(player) = &self.player {
+            if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                self.status = format!("Could not prepare recording live-edge seek: {error}");
+                self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                return;
+            }
+        }
+        let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
+            slot.as_mut().map(|cursor| cursor.go_live().map(|offset| (offset, cursor.recorded_bytes().unwrap_or(offset))))
+        });
+        match result {
+            Some(Ok((offset, length))) => {
+                self.restart_recording_reader_if_finished();
+                self.status = format!("Moved to the latest recorded data · {} of {}.",
+                    format_storage_size(offset), format_storage_size(length));
+            }
+            Some(Err(error)) => self.status = format!("Could not jump to the recording's live edge: {error}"),
+            None => self.status = "Recording playback cursor is unavailable.".into(),
+        }
+        self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
