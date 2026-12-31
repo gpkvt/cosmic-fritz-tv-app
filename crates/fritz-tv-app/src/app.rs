@@ -4176,6 +4176,32 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
+                let vlc_satip_active = self
+                    .selected_channel
+                    .and_then(|index| self.tv_channels.get(index))
+                    .is_some_and(|channel| {
+                        Url::parse(&channel.url)
+                            .is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
+                    });
+                if self.playback_active
+                    && !vlc_satip_active
+                    && self.player.as_ref().is_some_and(Player::is_vlc_active)
+                    && let Some(error) = self.player.as_ref().and_then(Player::poll_vlc_error)
+                {
+                    self.playback_active = false;
+                    self.recording_playback_active = false;
+                    self.status = format!("Playback interrupted: {error}");
+                    self.log_entries.push(format!(
+                        "{}  VLC playback error: {error}",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                    ));
+                    if self.log_entries.len() > 500 {
+                        self.log_entries.drain(..self.log_entries.len() - 500);
+                    }
+                    if let Some(player) = self.player.as_mut() {
+                        let _ = player.stop();
+                    }
+                }
                 if let Some((_, url, started)) = self.favorite_right_press.clone()
                     && started.elapsed() >= Duration::from_millis(550)
                 {
