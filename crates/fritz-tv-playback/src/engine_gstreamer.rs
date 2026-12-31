@@ -224,7 +224,7 @@ fn spawn_reader(
                         match next {
                             Some(Ok(())) => {
                                 let at_end = cursor.try_lock().ok()
-                                    .and_then(|slot| slot.as_ref().map(|cursor| cursor.recorded_bytes().ok() == Some(cursor.offset())))
+                                    .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.reached_end().ok()))
                                     .unwrap_or(false);
                                 if at_end && !growing.load(Ordering::Acquire) {
                                     break input.end_of_stream();
