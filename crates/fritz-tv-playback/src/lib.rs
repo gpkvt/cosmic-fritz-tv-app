@@ -1,3 +1,5 @@
+pub mod recording;
+pub use recording::RecordingCursor;
 pub mod timeshift;
 pub use timeshift::{TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter};
 
@@ -309,6 +311,13 @@ impl TsInput {
     /// This mode is intended for data read from the disk-backed timeshift ring.
     pub fn push_ts(&self, transport_bytes: &[u8]) -> Result<(), PlaybackError> {
         self.push_ts_owned(transport_bytes.to_vec())
+    }
+
+    /// Signal end-of-stream for a completed recording after its final TS packet.
+    pub fn end_of_stream(&self) -> Result<(), PlaybackError> {
+        self.appsrc.end_of_stream()
+            .map(|_| ())
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
     /// Transfer an owned timeshift read buffer to GStreamer without copying it.
