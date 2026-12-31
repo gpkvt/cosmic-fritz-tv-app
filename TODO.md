@@ -8,8 +8,8 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ## Implemented; awaiting local build and runtime verification
 
-- [ ] Recording playback is ported: completed and actively-growing .part recordings stream through the MPEG-TS pipeline; pause/resume is independent of capture; seeking aligns to MPEG-TS random-access packets; Go Live jumps to the latest recorded data; stopping playback leaves capture running.
-- [ ] Recording library supports playback, rename of completed recordings, and deletion of completed/preserved partial files. Active capture files are protected. Stopping playback retunes the previously selected live channel when one existed.
+- [x] Recording playback is implemented through GStreamer and libVLC: completed and actively-growing `.part` recordings stream through their selected engine; pause/resume is independent of capture; seeking aligns to MPEG-TS random-access packets; Go Live jumps to the latest recorded data; stopping playback leaves capture running. Runtime acceptance remains pending.
+- [x] Recording library supports playback, rename of completed recordings, and deletion of completed/preserved partial files. Active capture files are protected. Stopping playback retunes the previously selected live channel when one existed.
 - [ ] Dedicated Teletext tab reuses the active decoder output, overlays decoded Teletext on the live picture, and exposes page/subpage, zoom and transparency controls without restarting playback.
 - [ ] Workspace navigation now uses the native COSMIC segmented-button control with joined tabs, icon-plus-label items, a persistent selected state and consistent sizing; verify appearance and narrow-window behavior locally. Non-TV pages place the shared live video surface in the same right-hand viewport as Live TV (below the toolbar and beside the channel rail), with page content on translucent COSMIC glass; playback reuses the active session.
 - [ ] Windowed playbar uses compact icon controls in one row by default. Both windowed and fullscreen timeshift controls include a ⏮ action to seek to the oldest retained point in the active buffer. The latest compiler-reported UI issues were corrected: `Message` again derives `Debug`/`Clone`, the tooltip helper converts to `Element`, and the timeshift status duration formatter is defined. Rebuild locally to confirm.
@@ -21,6 +21,18 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [x] Display the full SemVer + unique build identifier only in Settings → About; keep the main toolbar title version-free.
 - [x] CI is manual-only and runs the complete release gate (formatting, workspace checks, regression tests, Clippy and optimized build) at release checkpoints, not on development commits.
 
+## Playback engine parity
+
+- [x] Add an embedded libVLC backend loaded dynamically at runtime; GStreamer remains the default and does not require libVLC to be installed.
+- [x] Add persistent GStreamer / VLC / Automatic selection. Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C; explicit VLC uses the timeshift ring for DVB-C, PiP and recordings.
+- [x] Feed VLC DVB-C from the same independently captured bounded timeshift store. Enforce both a three-second capture-age gate and a bitrate-derived delayed live edge; pace callback reads using the measured SAT>IP bitrate.
+- [x] Share the COSMIC video-frame surface between engines. VLC publishes through a bounded reusable frame pool, uses source dimensions and pixel aspect ratio, and drops stale frames rather than blocking decoder callbacks. Audio remains on libVLC's native output.
+- [x] Route pause, volume, mute, teletext page, timeshift seek, recording seek and live-edge controls to VLC.
+- [x] Support growing recording playback through custom libVLC stream callbacks; seeking and live-edge jumps reposition the recording cursor without stopping capture.
+- [ ] Run `cargo fmt --check`, workspace tests, Clippy and optimized build at the next manual CI checkpoint. No build or test result has yet been confirmed for the VLC integration.
+- [ ] Runtime-verify VLC with the distribution `libvlc5` package on Pop!_OS: M3U streams, DVB-C channels, audio/video sync, interlaced MPEG-2, teletext pages, PiP, completed/growing recordings, pause/seek/Go Live and channel-switch recovery.
+- [ ] Verify libVLC hardware-decoding and deinterlacing behavior against the FRITZ!Box stream; tune only from measured playback results.
+- [ ] VLC teletext subpage selection is not exposed by the current libVLC API integration; GStreamer retains that control.
 ## Playback follow-up (deferred; investigate only if symptoms occur)
 
 - [ ] **Watchdog reliability:** Verify appsink-based progress tracking does not trigger unnecessary reconnects while decoded video is still flowing.
