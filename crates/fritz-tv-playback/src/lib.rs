@@ -942,13 +942,13 @@ impl Player {
         // to one relaxed atomic increment; it must never log or block media flow.
         let decode_overruns = pipeline_counters.decode_queue_overruns.clone();
         video_decode_queue
-            .connect_local("overrun", false, move |_| {
+            .connect("overrun", false, move |_| {
                 decode_overruns.fetch_add(1, Ordering::Relaxed);
                 None
             });
         let output_overruns = pipeline_counters.output_queue_overruns.clone();
         video_output_queue
-            .connect_local("overrun", false, move |_| {
+            .connect("overrun", false, move |_| {
                 output_overruns.fetch_add(1, Ordering::Relaxed);
                 None
             });
