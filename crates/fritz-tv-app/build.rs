@@ -25,7 +25,7 @@ fn main() {
                 .unwrap_or_default().as_nanos();
             format!("b{timestamp}")
         });
-    let build_id = env::var("COSMIC_TV_BUILD_ID").ok()
+    let build_id = env::var("COSMIC_TV_BUILD_ID").ok().filter(|value| !value.trim().is_empty())
         .or_else(|| source_revision().map(|revision| {
             format!("g{}.{}", &revision[..revision.len().min(12)], serial)
         }))
