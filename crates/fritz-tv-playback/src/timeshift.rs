@@ -20,7 +20,7 @@ use std::{
 use thiserror::Error;
 
 const TS_PACKET_SIZE: u64 = 188;
-const UNLIMITED_FREE_SPACE_RESERVE_BYTES: u64 = 25 * 1024 * 1024 * 1024;
+const UNLIMITED_FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
 const FREE_SPACE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Error)]
