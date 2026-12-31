@@ -9424,9 +9424,34 @@ fn open_timeshift_store(
 }
 
 fn load_playback_engine() -> String {
-    app_data_dir()
+    let Ok(dir) = app_data_dir() else {
+        return "VLC".to_owned();
+    };
+    let preference = dir.join("playback-engine");
+    let migration = dir.join("playback-engine-vlc-default-v1");
+
+    // GStreamer was the application's previous default. Migrate that legacy
+    // default once, while preserving explicit engine choices made afterwards.
+    if !migration.exists() {
+        let saved = std::fs::read_to_string(&preference)
+            .ok()
+            .map(|value| value.trim().to_owned());
+        let engine = match saved.as_deref() {
+            Some("VLC") => "VLC",
+            Some("Automatic") => "Automatic",
+            Some("GStreamer") | None => "VLC",
+            _ => "VLC",
+        };
+        if engine == "VLC" {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(&preference, engine);
+        }
+        let _ = std::fs::write(migration, "1");
+        return engine.to_owned();
+    }
+
+    std::fs::read_to_string(preference)
         .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("playback-engine")).ok())
         .map(|value| value.trim().to_owned())
         .filter(|value| matches!(value.as_str(), "GStreamer" | "VLC" | "Automatic"))
         .unwrap_or_else(|| "VLC".to_owned())
