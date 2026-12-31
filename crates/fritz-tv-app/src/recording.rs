@@ -1,5 +1,10 @@
 use fritz_tv_core::{DvbCParams, RtpPacket, TunerPool};
-use std::{net::SocketAddr, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio::{io::AsyncWriteExt, sync::oneshot};
 
 pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String, String> {
@@ -22,7 +27,8 @@ pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String,
     } else {
         requested_destination
     };
-    let destination_name = destination.file_name()
+    let destination_name = destination
+        .file_name()
         .and_then(|value| value.to_str())
         .ok_or("Could not construct recording filename")?
         .to_owned();
@@ -32,11 +38,14 @@ pub fn rename_recording(filename: &str, requested_title: &str) -> Result<String,
 }
 
 pub fn recording_path(filename: &str) -> Result<PathBuf, String> {
-    let source_name = Path::new(filename).file_name()
+    let source_name = Path::new(filename)
+        .file_name()
         .and_then(|value| value.to_str())
         .ok_or("Invalid recording filename")?;
     if source_name != filename
-        || !(source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") || source_name.ends_with(".part"))
+        || !(source_name.ends_with(".ts")
+            || source_name.ends_with(".partial.ts")
+            || source_name.ends_with(".part"))
         || source_name.is_empty()
     {
         return Err("Invalid recording filename".into());
@@ -52,14 +61,18 @@ pub fn recording_path(filename: &str) -> Result<PathBuf, String> {
 
 pub fn delete_recording(filename: &str) -> Result<(), String> {
     let path = recording_path(filename)?;
-    std::fs::remove_file(&path)
-        .map_err(|error| format!("Could not delete recording: {error}"))
+    std::fs::remove_file(&path).map_err(|error| format!("Could not delete recording: {error}"))
 }
 
 pub fn list_recordings() -> Vec<(String, u64)> {
-    let Ok(directory) = recordings_dir() else { return Vec::new(); };
-    let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new(); };
-    let mut files = entries.filter_map(Result::ok)
+    let Ok(directory) = recordings_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut files = entries
+        .filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
             let name = path.file_name()?.to_str()?;
@@ -67,18 +80,33 @@ pub fn list_recordings() -> Vec<(String, u64)> {
                 return None;
             }
             let metadata = entry.metadata().ok()?;
-            if !metadata.is_file() { return None; }
-            Some((path.file_name()?.to_string_lossy().into_owned(), metadata.len(), metadata.modified().ok()))
-        }).collect::<Vec<_>>();
+            if !metadata.is_file() {
+                return None;
+            }
+            Some((
+                path.file_name()?.to_string_lossy().into_owned(),
+                metadata.len(),
+                metadata.modified().ok(),
+            ))
+        })
+        .collect::<Vec<_>>();
     files.sort_by_key(|(_, _, modified)| *modified);
-    files.into_iter().rev().map(|(name, size, _)| (name, size)).collect()
+    files
+        .into_iter()
+        .rev()
+        .map(|(name, size, _)| (name, size))
+        .collect()
 }
 
 fn completed_recording_name(filename: &str) -> Result<&str, &'static str> {
-    let source_name = Path::new(filename).file_name()
+    let source_name = Path::new(filename)
+        .file_name()
         .and_then(|value| value.to_str())
         .ok_or("Invalid recording filename")?;
-    if source_name != filename || !source_name.ends_with(".ts") || source_name.ends_with(".partial.ts") {
+    if source_name != filename
+        || !source_name.ends_with(".ts")
+        || source_name.ends_with(".partial.ts")
+    {
         return Err("Only completed recording files can be renamed");
     }
     Ok(source_name)
@@ -91,7 +119,9 @@ fn safe_name(value: &str) -> String {
         let allowed = ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | ' ');
         let normalized = if allowed { ch } else { '_' };
         if normalized.is_whitespace() {
-            if !previous_space { name.push(' '); }
+            if !previous_space {
+                name.push(' ');
+            }
             previous_space = true;
         } else {
             name.push(normalized);
@@ -99,7 +129,11 @@ fn safe_name(value: &str) -> String {
         }
     }
     let name = name.trim_matches(|ch| matches!(ch, '.' | '_' | '-' | ' '));
-    if name.is_empty() { "Recording".into() } else { name.chars().take(100).collect() }
+    if name.is_empty() {
+        "Recording".into()
+    } else {
+        name.chars().take(100).collect()
+    }
 }
 
 fn recordings_dir() -> Result<PathBuf, String> {
@@ -111,7 +145,9 @@ fn recordings_dir() -> Result<PathBuf, String> {
 }
 
 fn negotiated_rtp_port(transport: &str) -> Option<u16> {
-    let value = transport.split(';').find_map(|part| part.trim().strip_prefix("server_port="))?;
+    let value = transport
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("server_port="))?;
     value.split('-').next()?.parse().ok()
 }
 
@@ -132,11 +168,16 @@ pub async fn record(
     // Teletext (including page 888) and DVB subtitle streams, even when the
     // imported channel URL only listed video/audio and EPG PIDs.
     params.pids = "all".into();
-    let host = url.host_str().ok_or("SAT>IP URL has no server host")?.to_owned();
+    let host = url
+        .host_str()
+        .ok_or("SAT>IP URL has no server host")?
+        .to_owned();
     let port = url.port().unwrap_or(554);
-    let mut addresses = tokio::net::lookup_host((host.as_str(), port)).await
+    let mut addresses = tokio::net::lookup_host((host.as_str(), port))
+        .await
         .map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
-    let server = addresses.find(SocketAddr::is_ipv4)
+    let server = addresses
+        .find(SocketAddr::is_ipv4)
         .ok_or("SAT>IP server has no IPv4 address")?;
     let pool = crate::app::shared_tuner_pool(&pools, server).await?;
     // Live viewing holds its own lease in this same pool. try_tune only
@@ -148,7 +189,11 @@ pub async fn record(
             .ok_or("No spare FRITZ!Box tuner is available; recording was not started so live viewing can continue")?,
         _ = &mut stop => return Err("Recording cancelled before tuner allocation".into()),
     };
-    let transport = lease.session().negotiated_transport.as_deref().unwrap_or("");
+    let transport = lease
+        .session()
+        .negotiated_transport
+        .as_deref()
+        .unwrap_or("");
     let Some(server_rtp_port) = negotiated_rtp_port(transport) else {
         let error = format!("SAT>IP did not negotiate a server RTP port: {transport}");
         let _ = lease.teardown().await;
@@ -157,11 +202,17 @@ pub async fn record(
     let expected_rtp = SocketAddr::new(server.ip(), server_rtp_port);
     let directory = match recordings_dir() {
         Ok(directory) => directory,
-        Err(error) => { let _ = lease.teardown().await; return Err(error); }
+        Err(error) => {
+            let _ = lease.teardown().await;
+            return Err(error);
+        }
     };
     if let Err(error) = std::fs::create_dir_all(&directory) {
         let _ = lease.teardown().await;
-        return Err(format!("Cannot create recording directory {}: {error}", directory.display()));
+        return Err(format!(
+            "Cannot create recording directory {}: {error}",
+            directory.display()
+        ));
     }
     let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let stem = format!("{}-{timestamp}", safe_name(&title));
@@ -248,37 +299,63 @@ pub async fn record(
         }
     }
 
-    file.flush().await.map_err(|error| format!("Could not flush recording: {error}"))?;
-    file.sync_all().await.map_err(|error| format!("Could not sync recording: {error}"))?;
+    file.flush()
+        .await
+        .map_err(|error| format!("Could not flush recording: {error}"))?;
+    file.sync_all()
+        .await
+        .map_err(|error| format!("Could not sync recording: {error}"))?;
     drop(file);
     let _ = lease.teardown().await;
     if bytes_written == 0 {
         let _ = tokio::fs::remove_file(&temporary).await;
         growing.store(false, std::sync::atomic::Ordering::Release);
-        if let Ok(mut path) = current_path.lock() { *path = None; }
-        return Err(failure.unwrap_or_else(|| "No valid MPEG-TS data was received; empty recording discarded".into()));
+        if let Ok(mut path) = current_path.lock() {
+            *path = None;
+        }
+        return Err(failure.unwrap_or_else(|| {
+            "No valid MPEG-TS data was received; empty recording discarded".into()
+        }));
     }
     if let Some(error) = failure {
         let partial = temporary.with_extension("partial.ts");
-        tokio::fs::rename(&temporary, &partial).await
+        tokio::fs::rename(&temporary, &partial)
+            .await
             .map_err(|rename| format!("{error}; could not preserve partial file: {rename}"))?;
         growing.store(false, std::sync::atomic::Ordering::Release);
-        if let Ok(mut path) = current_path.lock() { *path = Some(partial.clone()); }
-        return Err(format!("{error}; partial recording saved to {}", partial.display()));
+        if let Ok(mut path) = current_path.lock() {
+            *path = Some(partial.clone());
+        }
+        return Err(format!(
+            "{error}; partial recording saved to {}",
+            partial.display()
+        ));
     }
-    tokio::fs::rename(&temporary, &final_path).await
-        .map_err(|error| format!("Could not finalize recording {}: {error}", final_path.display()))?;
+    tokio::fs::rename(&temporary, &final_path)
+        .await
+        .map_err(|error| {
+            format!(
+                "Could not finalize recording {}: {error}",
+                final_path.display()
+            )
+        })?;
     growing.store(false, std::sync::atomic::Ordering::Release);
-    if let Ok(mut path) = current_path.lock() { *path = Some(final_path.clone()); }
+    if let Ok(mut path) = current_path.lock() {
+        *path = Some(final_path.clone());
+    }
     Ok(final_path)
 }
 
 fn unique_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
     let first = directory.join(format!("{stem}.{extension}"));
-    if !first.exists() { return first; }
+    if !first.exists() {
+        return first;
+    }
     for suffix in 1..10_000 {
         let candidate = directory.join(format!("{stem}-{suffix}.{extension}"));
-        if !candidate.exists() { return candidate; }
+        if !candidate.exists() {
+            return candidate;
+        }
     }
     directory.join(format!("{stem}-{}.{}", std::process::id(), extension))
 }
@@ -296,15 +373,29 @@ mod regression_tests {
 
     #[test]
     fn negotiated_rtp_port_uses_server_port_not_client_port() {
-        assert_eq!(negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005;server_port=5006-5007"), Some(5006));
-        assert_eq!(negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005"), None);
-        assert_eq!(negotiated_rtp_port("RTP/AVP;server_port=invalid-5007"), None);
+        assert_eq!(
+            negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005;server_port=5006-5007"),
+            Some(5006)
+        );
+        assert_eq!(
+            negotiated_rtp_port("RTP/AVP;unicast;client_port=15004-15005"),
+            None
+        );
+        assert_eq!(
+            negotiated_rtp_port("RTP/AVP;server_port=invalid-5007"),
+            None
+        );
     }
 
     #[test]
     fn recording_filename_accepts_only_completed_ts_files_in_recordings_directory() {
         assert_eq!(completed_recording_name("recording.ts"), Ok("recording.ts"));
-        for filename in ["folder/recording.ts", "../recording.ts", "recording.partial.ts", "recording.mp4"] {
+        for filename in [
+            "folder/recording.ts",
+            "../recording.ts",
+            "recording.partial.ts",
+            "recording.mp4",
+        ] {
             assert!(completed_recording_name(filename).is_err(), "{filename}");
         }
     }

@@ -71,23 +71,40 @@ impl Playlist {
             let url = match Url::parse(line) {
                 Ok(url) => url,
                 Err(_) => base.and_then(|base| base.join(line).ok()).ok_or_else(|| {
-                    PlaylistError::InvalidUrl { line: line_no, value: line.to_owned() }
+                    PlaylistError::InvalidUrl {
+                        line: line_no,
+                        value: line.to_owned(),
+                    }
                 })?,
             };
 
             let (name, attrs) = pending.take().unwrap_or_else(|| {
-                (url.host_str().unwrap_or("Unnamed channel").to_owned(), BTreeMap::new())
+                (
+                    url.host_str().unwrap_or("Unnamed channel").to_owned(),
+                    BTreeMap::new(),
+                )
             });
             let ext_group = pending_group.take();
             let options = std::mem::take(&mut pending_options);
 
             let group = attrs.get("group-title").cloned().or(ext_group);
-            let logo = attrs.get("tvg-logo").or_else(|| attrs.get("logo")).or_else(|| attrs.get("tvg-logo-url"))
-                .and_then(|value| Url::parse(value).ok().or_else(|| base.and_then(|base| base.join(value).ok())));
+            let logo = attrs
+                .get("tvg-logo")
+                .or_else(|| attrs.get("logo"))
+                .or_else(|| attrs.get("tvg-logo-url"))
+                .and_then(|value| {
+                    Url::parse(value)
+                        .ok()
+                        .or_else(|| base.and_then(|base| base.join(value).ok()))
+                });
             let tvg_id = attrs.get("tvg-id").cloned();
 
             channels.push(Channel {
-                name: if name.is_empty() { "Unnamed channel".into() } else { name },
+                name: if name.is_empty() {
+                    "Unnamed channel".into()
+                } else {
+                    name
+                },
                 url,
                 group,
                 logo,
@@ -102,7 +119,6 @@ impl Playlist {
         }
         Ok(Self { channels })
     }
-
 }
 
 fn parse_attributes(meta: &str) -> BTreeMap<String, String> {
@@ -136,14 +152,18 @@ fn parse_attributes(meta: &str) -> BTreeMap<String, String> {
             chars.next();
             let mut value = String::new();
             for next in chars.by_ref() {
-                if next == '"' { break; }
+                if next == '"' {
+                    break;
+                }
                 value.push(next);
             }
             value
         } else {
             let mut value = String::new();
             while let Some(&next) = chars.peek() {
-                if next.is_whitespace() { break; }
+                if next.is_whitespace() {
+                    break;
+                }
                 value.push(chars.next().unwrap());
             }
             value
@@ -174,15 +194,27 @@ rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc
         let base = Url::parse("https://example.com/playlists/main.m3u").unwrap();
         let input = "#EXTM3U\n#EXTINF:-1,Local Channel\n#EXTGRP:Local\n#EXTVLCOPT:http-user-agent=TestAgent\n../streams/local.ts\n";
         let list = Playlist::parse_with_base(input, Some(&base)).unwrap();
-        assert_eq!(list.channels[0].url.as_str(), "https://example.com/streams/local.ts");
+        assert_eq!(
+            list.channels[0].url.as_str(),
+            "https://example.com/streams/local.ts"
+        );
         assert_eq!(list.channels[0].group.as_deref(), Some("Local"));
-        assert_eq!(list.channels[0].options.get("http-user-agent").map(String::as_str), Some("TestAgent"));
+        assert_eq!(
+            list.channels[0]
+                .options
+                .get("http-user-agent")
+                .map(String::as_str),
+            Some("TestAgent")
+        );
     }
 
     #[test]
     fn parses_attributes_with_spaces() {
         let attrs = parse_attributes(r#"-1 tvg-name="News One" group-title="Local News""#);
         assert_eq!(attrs.get("tvg-name").map(String::as_str), Some("News One"));
-        assert_eq!(attrs.get("group-title").map(String::as_str), Some("Local News"));
+        assert_eq!(
+            attrs.get("group-title").map(String::as_str),
+            Some("Local News")
+        );
     }
 }

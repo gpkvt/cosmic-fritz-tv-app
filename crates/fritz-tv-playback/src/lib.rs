@@ -1,17 +1,19 @@
 pub mod recording;
 pub use recording::RecordingCursor;
 pub mod timeshift;
-pub use timeshift::{TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter};
-
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+pub use timeshift::{
+    TimeshiftCursor, TimeshiftError, TimeshiftStore, TimeshiftWindow, TimeshiftWriter,
 };
-use std::time::Instant;
-use gstreamer as gst;
+
 use gst::prelude::*;
+use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::Instant;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -59,14 +61,22 @@ fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
     // or memory format of a DVB service. decodebin's normal autoplugging and
     // factory ranks provide the safest hardware/software selection.
     let hardware = [
-        "vah264dec", "vah265dec", "vavp9dec",
-        "vaapih264dec", "vaapih265dec",
-        "nvh264dec", "nvh265dec",
-        "v4l2h264dec", "v4l2h265dec",
-        "qsvh264dec", "qsvh265dec",
-        "amfh264dec", "amfh265dec",
+        "vah264dec",
+        "vah265dec",
+        "vavp9dec",
+        "vaapih264dec",
+        "vaapih265dec",
+        "nvh264dec",
+        "nvh265dec",
+        "v4l2h264dec",
+        "v4l2h265dec",
+        "qsvh264dec",
+        "qsvh265dec",
+        "amfh264dec",
+        "amfh265dec",
     ];
-    let available: Vec<&str> = hardware.iter()
+    let available: Vec<&str> = hardware
+        .iter()
         .copied()
         .filter(|name| gst::ElementFactory::find(name).is_some())
         .collect();
@@ -89,7 +99,11 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
     let sink = gst::ElementFactory::make("pulsesink")
         .name(name)
         .build()
-        .or_else(|_| gst::ElementFactory::make("autoaudiosink").name(name).build())?;
+        .or_else(|_| {
+            gst::ElementFactory::make("autoaudiosink")
+                .name(name)
+                .build()
+        })?;
     // A live TV pipeline must not wait for the audio branch to preroll before
     // presenting video. Some services deliver their first decodable audio
     // later than video; an asynchronously prerolling audio sink can hold the
@@ -97,7 +111,6 @@ fn make_audio_sink(name: &str) -> Result<gst::Element, PlaybackError> {
     sink.set_property("async", false);
     Ok(sink)
 }
-
 
 #[derive(Default)]
 struct PipelineCounters {
@@ -127,7 +140,9 @@ struct RtpJitterEstimator {
 
 impl RtpJitterEstimator {
     fn observe(&self, packet: &[u8], arrival_ns: u64) {
-        let Some((sequence, timestamp)) = rtp_sequence_and_timestamp(packet) else { return; };
+        let Some((sequence, timestamp)) = rtp_sequence_and_timestamp(packet) else {
+            return;
+        };
         if !self.initialized.load(Ordering::Relaxed) {
             self.last_sequence.store(sequence as u32, Ordering::Relaxed);
             self.last_timestamp.store(timestamp, Ordering::Relaxed);
@@ -150,7 +165,9 @@ impl RtpJitterEstimator {
         let timestamp_delta = timestamp.wrapping_sub(previous_timestamp) as i32 as i128;
         const RTP_CLOCK_HZ: i128 = 90_000;
         let media_delta_ns = timestamp_delta * 1_000_000_000 / RTP_CLOCK_HZ;
-        let transit_delta_ns = (arrival_delta_ns - media_delta_ns).unsigned_abs().min(u64::MAX as u128) as u64;
+        let transit_delta_ns = (arrival_delta_ns - media_delta_ns)
+            .unsigned_abs()
+            .min(u64::MAX as u128) as u64;
 
         // RFC 3550: J <- J + (|D| - J) / 16. Integer arithmetic avoids
         // floating-point work on the packet receive path.
@@ -171,15 +188,26 @@ impl RtpJitterEstimator {
 /// Read the RTP sequence number and timestamp, validating CSRC and extension
 /// lengths before accessing the fixed header fields.
 fn rtp_sequence_and_timestamp(packet: &[u8]) -> Option<(u16, u32)> {
-    if packet.len() < 12 || packet[0] >> 6 != 2 { return None; }
+    if packet.len() < 12 || packet[0] >> 6 != 2 {
+        return None;
+    }
     let csrc_count = (packet[0] & 0x0f) as usize;
     let mut header_len = 12usize.checked_add(csrc_count.checked_mul(4)?)?;
-    if packet.len() < header_len { return None; }
+    if packet.len() < header_len {
+        return None;
+    }
     if packet[0] & 0x10 != 0 {
-        if packet.len() < header_len + 4 { return None; }
-        let extension_words = u16::from_be_bytes([packet[header_len + 2], packet[header_len + 3]]) as usize;
-        header_len = header_len.checked_add(4)?.checked_add(extension_words.checked_mul(4)?)?;
-        if packet.len() < header_len { return None; }
+        if packet.len() < header_len + 4 {
+            return None;
+        }
+        let extension_words =
+            u16::from_be_bytes([packet[header_len + 2], packet[header_len + 3]]) as usize;
+        header_len = header_len
+            .checked_add(4)?
+            .checked_add(extension_words.checked_mul(4)?)?;
+        if packet.len() < header_len {
+            return None;
+        }
     }
     Some((
         u16::from_be_bytes([packet[2], packet[3]]),
@@ -189,7 +217,11 @@ fn rtp_sequence_and_timestamp(packet: &[u8]) -> Option<(u16, u32)> {
 
 fn monotonic_arrival_ns() -> u64 {
     static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    EPOCH.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
+    EPOCH
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_nanos()
+        .min(u64::MAX as u128) as u64
 }
 
 fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
@@ -289,21 +321,28 @@ impl TsInput {
     /// caller performs MPEG-TS inspection or timeshift bookkeeping.
     pub fn observe_rtp_arrival(&self, rtp_packet: &[u8]) {
         if self.mode == TsInputMode::Rtp {
-            self.counters.rtp_jitter.observe(rtp_packet, monotonic_arrival_ns());
+            self.counters
+                .rtp_jitter
+                .observe(rtp_packet, monotonic_arrival_ns());
         }
     }
 
     /// Push a complete SAT>IP RTP datagram into the RTP/jitterbuffer source.
     pub fn push_rtp(&self, rtp_packet: &[u8]) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::Rtp {
-            return Err(PlaybackError::Stream("RTP input is not enabled for this pipeline".into()));
+            return Err(PlaybackError::Stream(
+                "RTP input is not enabled for this pipeline".into(),
+            ));
         }
         if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
             return Err(PlaybackError::Stream("invalid RTP packet header".into()));
         }
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
-        self.appsrc.push_buffer(buffer)
-            .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
+        self.appsrc
+            .push_buffer(buffer)
+            .map(|_| {
+                self.counters.input_pushed.fetch_add(1, Ordering::Relaxed);
+            })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
@@ -315,7 +354,8 @@ impl TsInput {
 
     /// Signal end-of-stream for a completed recording after its final TS packet.
     pub fn end_of_stream(&self) -> Result<(), PlaybackError> {
-        self.appsrc.end_of_stream()
+        self.appsrc
+            .end_of_stream()
             .map(|_| ())
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
@@ -324,7 +364,9 @@ impl TsInput {
     /// The timeshift reader checks this before advancing its cursor; this keeps
     /// a paused pipeline from blocking the reader while it holds the cursor lock.
     pub fn can_accept_ts_bytes(&self, bytes: usize) -> bool {
-        if self.mode != TsInputMode::MpegTs { return false; }
+        if self.mode != TsInputMode::MpegTs {
+            return false;
+        }
         let queued_bytes = self.appsrc.property::<u64>("current-level-bytes");
         let byte_limit = self.appsrc.property::<u64>("max-bytes");
         let queued_buffers = self.appsrc.property::<u64>("current-level-buffers");
@@ -339,17 +381,26 @@ impl TsInput {
     /// Transfer an owned timeshift read buffer to GStreamer without copying it.
     pub fn push_ts_owned(&self, transport_bytes: Vec<u8>) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::MpegTs {
-            return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
+            return Err(PlaybackError::Stream(
+                "MPEG-TS input is not enabled for this pipeline".into(),
+            ));
         }
         if transport_bytes.is_empty()
             || !transport_bytes.len().is_multiple_of(188)
-            || transport_bytes.chunks_exact(188).any(|packet| packet[0] != 0x47)
+            || transport_bytes
+                .chunks_exact(188)
+                .any(|packet| packet[0] != 0x47)
         {
-            return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));
+            return Err(PlaybackError::Stream(
+                "input is not a sequence of complete MPEG-TS packets".into(),
+            ));
         }
         let buffer = gst::Buffer::from_mut_slice(transport_bytes);
-        self.appsrc.push_buffer(buffer)
-            .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
+        self.appsrc
+            .push_buffer(buffer)
+            .map(|_| {
+                self.counters.input_pushed.fetch_add(1, Ordering::Relaxed);
+            })
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 }
@@ -390,7 +441,9 @@ impl Player {
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
@@ -398,7 +451,9 @@ impl Player {
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
         self.playbin.set_state(gst::State::Null)?;
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
         self.playbin.set_property("uri", uri);
         self.playbin.set_state(gst::State::Playing)?;
         Ok(())
@@ -429,19 +484,29 @@ impl Player {
         // Rebuilding guarantees that the next channel starts with a fresh
         // demuxer and decoder graph.
         self.playbin.set_state(gst::State::Null)?;
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
-        if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
-        if let Ok(mut entries) = self.diagnostics.lock() { entries.clear(); }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        if let Ok(mut frame) = self.latest_teletext_frame.lock() {
+            *frame = None;
+        }
+        if let Ok(mut entries) = self.diagnostics.lock() {
+            entries.clear();
+        }
         let pipeline_counters = Arc::new(PipelineCounters::default());
         self.pipeline_counters = pipeline_counters.clone();
-        if let Ok(mut last) = self.last_pipeline_report.lock() { *last = None; }
+        if let Ok(mut last) = self.last_pipeline_report.lock() {
+            *last = None;
+        }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
         prefer_hardware_video_decoders(&self.diagnostics);
@@ -449,13 +514,16 @@ impl Player {
         // Route dynamic transport-stream pads by media type. Unconstrained
         // parse-launch demux links can send an audio stream to the video branch.
         let pipeline = gst::Pipeline::new();
-        let appsrc = gst::ElementFactory::make("appsrc").name("ts_source").build()?;
+        let appsrc = gst::ElementFactory::make("appsrc")
+            .name("ts_source")
+            .build()?;
         // Let GStreamer handle RTP packet ordering, duplicate detection,
         // loss timing and 90 kHz timestamp reconstruction instead of feeding
         // arrival-ordered MPEG-TS payloads directly into appsrc.
         let rtp_jitterbuffer = if rtp_source {
             let jitter = gst::ElementFactory::make("rtpjitterbuffer")
-                .name("rtp_jitterbuffer").build()?;
+                .name("rtp_jitterbuffer")
+                .build()?;
             // Keep a full second of RTP reordering headroom. The receiver
             // timestamps arrival; the RTP clock restores media timing.
             jitter.set_property("latency", network_buffer_ms.clamp(200, 15_000));
@@ -463,16 +531,25 @@ impl Player {
             jitter.set_property("max-misorder-time", 5_000u32);
             jitter.set_property("max-dropout-time", 60_000u32);
             Some(jitter)
-        } else { None };
+        } else {
+            None
+        };
         let rtp_depay = if rtp_source {
-            Some(gst::ElementFactory::make("rtpmp2tdepay")
-                .name("rtp_mpegts_depay").build()?)
-        } else { None };
+            Some(
+                gst::ElementFactory::make("rtpmp2tdepay")
+                    .name("rtp_mpegts_depay")
+                    .build()?,
+            )
+        } else {
+            None
+        };
         // Retain transport data across short decoder/UI scheduling stalls.
         // These are maximum queue capacities, not startup delays: in healthy
         // playback the queues drain immediately. Never discard transport data
         // here; losing PAT/PMT, codec headers or an IDR can force a full rebuffer.
-        let prebuffer_queue = gst::ElementFactory::make("queue").name("prebuffer_queue").build()?;
+        let prebuffer_queue = gst::ElementFactory::make("queue")
+            .name("prebuffer_queue")
+            .build()?;
         prebuffer_queue.set_property("max-size-time", 10_000_000_000u64);
         prebuffer_queue.set_property("max-size-bytes", 16 * 1024 * 1024u32);
         prebuffer_queue.set_property("max-size-buffers", 0u32);
@@ -481,11 +558,15 @@ impl Player {
         // packets straight through so tsdemux can discover PAT/PMT immediately.
         prebuffer_queue.set_property("min-threshold-time", 0u64);
         prebuffer_queue.set_property("min-threshold-bytes", 0u32);
-        let demux = gst::ElementFactory::make("tsdemux").name("ts_demux").build()?;
+        let demux = gst::ElementFactory::make("tsdemux")
+            .name("ts_demux")
+            .build()?;
         // Give PCR/PTS scheduling enough headroom to absorb short bursts
         // without repeatedly starving the decoder on transient packet jitter.
         demux.set_property("latency", 700i32);
-        let video_queue = gst::ElementFactory::make("queue").name("video_queue").build()?;
+        let video_queue = gst::ElementFactory::make("queue")
+            .name("video_queue")
+            .build()?;
         // Retain up to ten seconds of encoded video through short decoder
         // scheduling stalls. This is capacity only; it adds no fixed latency.
         video_queue.set_property("max-size-time", 10_000_000_000u64);
@@ -495,11 +576,15 @@ impl Player {
         // the decoder wait for the next random-access frame and rebuffer.
         // Bounded back-pressure is preferable to silently losing A/V data.
         video_queue.set_property_from_str("leaky", "no");
-        let video_decode = gst::ElementFactory::make("decodebin").name("video_decode").build()?;
+        let video_decode = gst::ElementFactory::make("decodebin")
+            .name("video_decode")
+            .build()?;
         // Decoded frames are no longer codec reference data. Keep only a tiny
         // newest-frame queue here: if deinterlacing falls behind, discard stale
         // decoded frames rather than back-pressuring the decoder and RTP input.
-        let video_decode_queue = gst::ElementFactory::make("queue").name("video_decode_queue").build()?;
+        let video_decode_queue = gst::ElementFactory::make("queue")
+            .name("video_decode_queue")
+            .build()?;
         video_decode_queue.set_property("max-size-time", 0u64);
         video_decode_queue.set_property("max-size-bytes", 0u32);
         video_decode_queue.set_property("max-size-buffers", 2u32);
@@ -507,10 +592,14 @@ impl Player {
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
         // combing/flicker, so deinterlace before conversion and capture.
-        let deinterlace = gst::ElementFactory::make("deinterlace").name("video_deinterlace").build()?;
+        let deinterlace = gst::ElementFactory::make("deinterlace")
+            .name("video_deinterlace")
+            .build()?;
         // Separate deinterlacing from colour conversion and the CPU frame copy
         // performed by appsink. Only the newest two decoded frames are retained.
-        let video_output_queue = gst::ElementFactory::make("queue").name("video_output_queue").build()?;
+        let video_output_queue = gst::ElementFactory::make("queue")
+            .name("video_output_queue")
+            .build()?;
         video_output_queue.set_property("max-size-time", 0u64);
         video_output_queue.set_property("max-size-bytes", 0u32);
         video_output_queue.set_property("max-size-buffers", 2u32);
@@ -520,17 +609,31 @@ impl Player {
         // itself create combing, flicker and unstable output.
         deinterlace.set_property_from_str("mode", "auto");
         deinterlace.set_property_from_str("method", "linear");
-        let video_convert = gst::ElementFactory::make("videoconvert").name("video_convert").build()?;
-        let video_caps = gst::ElementFactory::make("capsfilter").name("video_caps").build()?;
-        let video_sink = gst_app::AppSink::builder().name("video_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
+        let video_convert = gst::ElementFactory::make("videoconvert")
+            .name("video_convert")
+            .build()?;
+        let video_caps = gst::ElementFactory::make("capsfilter")
+            .name("video_caps")
+            .build()?;
+        let video_sink = gst_app::AppSink::builder()
+            .name("video_sink")
+            .caps(
+                &gst::Caps::builder("video/x-raw")
+                    .field("format", "RGBA")
+                    .build(),
+            )
             // Frames are copied out of appsink and presented by the COSMIC
             // UI, not rendered by a clocked GStreamer video sink. Do not let
             // potentially discontinuous SAT>IP RTP/PCR timestamps hold decoded
             // frames in appsink: audio remains clocked by its own audio sink,
             // while the UI displays the newest decoded video frame.
-            .max_buffers(1).drop(true).sync(false).build();
-        let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
+            .max_buffers(1)
+            .drop(true)
+            .sync(false)
+            .build();
+        let audio_queue = gst::ElementFactory::make("queue")
+            .name("audio_queue")
+            .build()?;
         // Keep a short audio handoff independent from the video decoder. If the
         // audio decoder/sink stops consuming, a ten-second non-leaky queue can
         // fill and back-pressure tsdemux, stalling both live branches. Keep the
@@ -540,25 +643,52 @@ impl Player {
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
         audio_queue.set_property_from_str("leaky", "downstream");
-        let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
-        let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
-        let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
-        let volume = gst::ElementFactory::make("volume").name("audio_volume").build()?;
+        let audio_decode = gst::ElementFactory::make("decodebin")
+            .name("audio_decode")
+            .build()?;
+        let audio_convert = gst::ElementFactory::make("audioconvert")
+            .name("audio_convert")
+            .build()?;
+        let audio_resample = gst::ElementFactory::make("audioresample")
+            .name("audio_resample")
+            .build()?;
+        let volume = gst::ElementFactory::make("volume")
+            .name("audio_volume")
+            .build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
-        let teletext_queue = gst::ElementFactory::make("queue").name("teletext_queue").build()?;
+        let teletext_queue = gst::ElementFactory::make("queue")
+            .name("teletext_queue")
+            .build()?;
         // Teletext is auxiliary: a slow page decoder must not block live A/V.
         teletext_queue.set_property_from_str("leaky", "downstream");
-        let teletext_decoder = gst::ElementFactory::make("teletextdec").name("teletext_decoder").build()?;
-        let teletext_sink = gst_app::AppSink::builder().name("teletext_sink")
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGBA").build())
-            .max_buffers(1).drop(true).sync(false).build();
+        let teletext_decoder = gst::ElementFactory::make("teletextdec")
+            .name("teletext_decoder")
+            .build()?;
+        let teletext_sink = gst_app::AppSink::builder()
+            .name("teletext_sink")
+            .caps(
+                &gst::Caps::builder("video/x-raw")
+                    .field("format", "RGBA")
+                    .build(),
+            )
+            .max_buffers(1)
+            .drop(true)
+            .sync(false)
+            .build();
         teletext_decoder.set_property("page", 100i32);
         teletext_decoder.set_property("subpage", -1i32);
 
         appsrc.set_property("is-live", true);
         // RTP is timestamped in running-time; raw MPEG-TS is a byte stream
         // whose PCR/PTS values are recovered by tsdemux.
-        appsrc.set_property("format", if rtp_source { gst::Format::Time } else { gst::Format::Bytes });
+        appsrc.set_property(
+            "format",
+            if rtp_source {
+                gst::Format::Time
+            } else {
+                gst::Format::Bytes
+            },
+        );
         // Timestamp each incoming RTP datagram with its arrival running-time.
         // rtpjitterbuffer uses these PTS values to measure network jitter and
         // the RTP header's 90 kHz timestamps to reconstruct media presentation
@@ -601,8 +731,12 @@ impl Player {
                 .build()
         };
         appsrc.set_property("caps", &source_caps);
-        video_caps.set_property("caps", &gst::Caps::builder("video/x-raw")
-            .field("format", "RGBA").build());
+        video_caps.set_property(
+            "caps",
+            &gst::Caps::builder("video/x-raw")
+                .field("format", "RGBA")
+                .build(),
+        );
 
         let video_sink_element: gst::Element = video_sink.clone().upcast();
         let teletext_sink_element: gst::Element = teletext_sink.clone().upcast();
@@ -611,11 +745,25 @@ impl Player {
             pipeline.add_many(&[jitter, depay])?;
         }
         pipeline.add_many(&[
-            &prebuffer_queue, &demux, &video_queue, &video_decode,
-            &video_decode_queue, &deinterlace, &video_output_queue, &video_convert, &video_caps,
-            &video_sink_element, &audio_queue, &audio_decode,
-            &audio_convert, &audio_resample, &volume, &audio_sink,
-            &teletext_queue, &teletext_decoder, &teletext_sink_element,
+            &prebuffer_queue,
+            &demux,
+            &video_queue,
+            &video_decode,
+            &video_decode_queue,
+            &deinterlace,
+            &video_output_queue,
+            &video_convert,
+            &video_caps,
+            &video_sink_element,
+            &audio_queue,
+            &audio_decode,
+            &audio_convert,
+            &audio_resample,
+            &volume,
+            &audio_sink,
+            &teletext_queue,
+            &teletext_decoder,
+            &teletext_sink_element,
         ])?;
 
         if let (Some(jitter), Some(depay)) = (&rtp_jitterbuffer, &rtp_depay) {
@@ -626,12 +774,18 @@ impl Player {
             appsrc.link(&prebuffer_queue)?;
         }
         prebuffer_queue.link(&demux)?;
-        if let Some(pad) = appsrc.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.appsrc_output.clone()); }
+        if let Some(pad) = appsrc.static_pad("src") {
+            count_pad_buffers(&pad, pipeline_counters.appsrc_output.clone());
+        }
         if let Some(jitter) = &rtp_jitterbuffer {
-            if let Some(pad) = jitter.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.jitter_output.clone()); }
+            if let Some(pad) = jitter.static_pad("src") {
+                count_pad_buffers(&pad, pipeline_counters.jitter_output.clone());
+            }
         }
         if let Some(depay) = &rtp_depay {
-            if let Some(pad) = depay.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.depay_output.clone()); }
+            if let Some(pad) = depay.static_pad("src") {
+                count_pad_buffers(&pad, pipeline_counters.depay_output.clone());
+            }
         }
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
@@ -645,11 +799,14 @@ impl Player {
         volume.link(&audio_sink)?;
         teletext_queue.link(&teletext_decoder)?;
 
-        let video_queue_sink = video_queue.static_pad("sink")
+        let video_queue_sink = video_queue
+            .static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("video queue has no sink pad".into()))?;
-        let audio_queue_sink = audio_queue.static_pad("sink")
+        let audio_queue_sink = audio_queue
+            .static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio queue has no sink pad".into()))?;
-        let teletext_queue_sink = teletext_queue.static_pad("sink")
+        let teletext_queue_sink = teletext_queue
+            .static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("teletext queue has no sink pad".into()))?;
         let pad_diagnostics = self.diagnostics.clone();
         let pad_pipeline = pipeline.clone();
@@ -706,14 +863,19 @@ impl Player {
         // possible to verify hardware acceleration from the in-app activity log
         // rather than assuming that an installed plugin is being used.
         let decoder_diagnostics = self.diagnostics.clone();
-        let video_decode_bin = video_decode.clone()
+        let video_decode_bin = video_decode
+            .clone()
             .downcast::<gst::Bin>()
             .expect("decodebin factory must create a GstBin");
         video_decode_bin.connect_element_added(move |_decode, element| {
             if let Some(factory) = element.factory() {
                 let klass = factory.metadata("klass").unwrap_or("");
                 if klass.contains("Decoder") {
-                    let kind = if klass.contains("Hardware") { "hardware" } else { "software" };
+                    let kind = if klass.contains("Hardware") {
+                        "hardware"
+                    } else {
+                        "software"
+                    };
                     if let Ok(mut entries) = decoder_diagnostics.lock() {
                         entries.push(format!(
                             "Video decoder selected: {} ({kind}; {klass})",
@@ -724,17 +886,29 @@ impl Player {
             }
         });
 
-        if let Some(pad) = video_queue.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.encoded_video.clone()); }
-        if let Some(pad) = deinterlace.static_pad("src") { count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone()); }
-        if let Some(pad) = video_sink_element.static_pad("sink") { count_pad_buffers(&pad, pipeline_counters.appsink_input.clone()); }
+        if let Some(pad) = video_queue.static_pad("src") {
+            count_pad_buffers(&pad, pipeline_counters.encoded_video.clone());
+        }
+        if let Some(pad) = deinterlace.static_pad("src") {
+            count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone());
+        }
+        if let Some(pad) = video_sink_element.static_pad("sink") {
+            count_pad_buffers(&pad, pipeline_counters.appsink_input.clone());
+        }
 
-        let video_target = video_decode_queue.static_pad("sink")
+        let video_target = video_decode_queue
+            .static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("decoded video queue has no sink pad".into()))?;
         let video_pad_diagnostics = self.diagnostics.clone();
         let decoded_video_counter = pipeline_counters.decoded_video.clone();
         video_decode.connect_pad_added(move |_decode, src_pad| {
-            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("video/")) {
+            let caps = src_pad
+                .current_caps()
+                .unwrap_or_else(|| src_pad.query_caps(None));
+            if caps
+                .structure(0)
+                .is_some_and(|structure| structure.name().starts_with("video/"))
+            {
                 count_pad_buffers(src_pad, decoded_video_counter.clone());
                 let result = if !video_target.is_linked() {
                     format!("{:?}", src_pad.link(&video_target))
@@ -742,33 +916,54 @@ impl Player {
                     "video output already linked".to_owned()
                 };
                 if let Ok(mut entries) = video_pad_diagnostics.lock() {
-                    entries.push(format!("Decoded video pad {} ({caps}) -> newest-frame queue: {result}", src_pad.name()));
+                    entries.push(format!(
+                        "Decoded video pad {} ({caps}) -> newest-frame queue: {result}",
+                        src_pad.name()
+                    ));
                 }
             }
         });
 
-        let audio_target = audio_convert.static_pad("sink")
+        let audio_target = audio_convert
+            .static_pad("sink")
             .ok_or_else(|| PlaybackError::Pipeline("audio converter has no sink pad".into()))?;
         let audio_diagnostics = self.diagnostics.clone();
         audio_decode.connect_pad_added(move |_decode, src_pad| {
-            let caps = src_pad.current_caps().unwrap_or_else(|| src_pad.query_caps(None));
-            if caps.structure(0).is_some_and(|structure| structure.name().starts_with("audio/")) {
+            let caps = src_pad
+                .current_caps()
+                .unwrap_or_else(|| src_pad.query_caps(None));
+            if caps
+                .structure(0)
+                .is_some_and(|structure| structure.name().starts_with("audio/"))
+            {
                 let result = if !audio_target.is_linked() {
                     format!("{:?}", src_pad.link(&audio_target))
                 } else {
                     "already linked".to_owned()
                 };
                 if let Ok(mut entries) = audio_diagnostics.lock() {
-                    entries.push(format!("Decoded audio pad {} ({caps}): {result}", src_pad.name()));
+                    entries.push(format!(
+                        "Decoded audio pad {} ({caps}): {result}",
+                        src_pad.name()
+                    ));
                 }
             }
         });
 
         teletext_decoder.link(&teletext_sink_element)?;
-        configure_video_sink(&video_sink, self.latest_frame.clone(), Arc::new(AtomicU64::new(0)));
-        configure_video_sink(&teletext_sink, self.latest_teletext_frame.clone(), Arc::new(AtomicU64::new(0)));
+        configure_video_sink(
+            &video_sink,
+            self.latest_frame.clone(),
+            Arc::new(AtomicU64::new(0)),
+        );
+        configure_video_sink(
+            &teletext_sink,
+            self.latest_teletext_frame.clone(),
+            Arc::new(AtomicU64::new(0)),
+        );
         pipeline.set_state(gst::State::Playing)?;
-        let appsrc = appsrc.downcast::<gst_app::AppSrc>()
+        let appsrc = appsrc
+            .downcast::<gst_app::AppSrc>()
             .map_err(|_| PlaybackError::Pipeline("ts_source is not an appsrc".into()))?;
         self.ts_pipeline = Some(pipeline);
         self.ts_appsrc = Some(appsrc.clone());
@@ -779,7 +974,11 @@ impl Player {
         self.ts_video_sink = Some(video_sink);
         Ok(TsInput {
             appsrc,
-            mode: if rtp_source { TsInputMode::Rtp } else { TsInputMode::MpegTs },
+            mode: if rtp_source {
+                TsInputMode::Rtp
+            } else {
+                TsInputMode::MpegTs
+            },
             counters: pipeline_counters,
         })
     }
@@ -787,7 +986,11 @@ impl Player {
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
     /// it does not create a rewindable timeshift buffer.
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
-        let state = if paused { gst::State::Paused } else { gst::State::Playing };
+        let state = if paused {
+            gst::State::Paused
+        } else {
+            gst::State::Playing
+        };
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(state)?;
         } else {
@@ -807,7 +1010,11 @@ impl Player {
         }
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(gst::State::Ready)?;
-            pipeline.set_state(if remain_paused { gst::State::Paused } else { gst::State::Playing })?;
+            pipeline.set_state(if remain_paused {
+                gst::State::Paused
+            } else {
+                gst::State::Playing
+            })?;
         } else {
             return Err(PlaybackError::Stream("no active timeshift pipeline".into()));
         }
@@ -815,7 +1022,9 @@ impl Player {
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
@@ -829,7 +1038,9 @@ impl Player {
     pub fn set_volume(&self, volume: f64) {
         let value = volume.clamp(0.0, 1.0);
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("volume", value); }
+            if let Some(element) = pipeline.by_name("audio_volume") {
+                element.set_property("volume", value);
+            }
         } else {
             self.playbin.set_property("volume", value);
         }
@@ -837,7 +1048,9 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("mute", muted); }
+            if let Some(element) = pipeline.by_name("audio_volume") {
+                element.set_property("mute", muted);
+            }
         } else {
             self.playbin.set_property("mute", muted);
         }
@@ -862,7 +1075,8 @@ impl Player {
             prebuffer_queue_ns: prebuffer_queue.property::<u64>("current-level-time"),
             prebuffer_queue_capacity_ns: prebuffer_queue.property::<u64>("max-size-time"),
             prebuffer_queue_bytes: prebuffer_queue.property::<u32>("current-level-bytes") as u64,
-            prebuffer_queue_capacity_bytes: prebuffer_queue.property::<u32>("max-size-bytes") as u64,
+            prebuffer_queue_capacity_bytes: prebuffer_queue.property::<u32>("max-size-bytes")
+                as u64,
             input_buffer_bytes: appsrc.property::<u64>("current-level-bytes"),
             input_buffer_capacity_bytes: appsrc.property::<u64>("max-bytes"),
             input_buffer_buffers: appsrc.property::<u64>("current-level-buffers"),
@@ -871,20 +1085,38 @@ impl Player {
             video_queue_capacity_ns: video_queue.property::<u64>("max-size-time"),
             audio_queue_ns: audio_queue.property::<u64>("current-level-time"),
             audio_queue_capacity_ns: audio_queue.property::<u64>("max-size-time"),
-            jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
-            jitter_late: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-late").ok()).unwrap_or(0),
-            jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
+            jitter_lost: jitter_stats
+                .as_ref()
+                .and_then(|stats| stats.get::<u64>("num-lost").ok())
+                .unwrap_or(0),
+            jitter_late: jitter_stats
+                .as_ref()
+                .and_then(|stats| stats.get::<u64>("num-late").ok())
+                .unwrap_or(0),
+            jitter_duplicates: jitter_stats
+                .as_ref()
+                .and_then(|stats| stats.get::<u64>("num-duplicates").ok())
+                .unwrap_or(0),
             // Our ingress estimator is reliable across GStreamer versions;
             // retain the plugin statistic as a fallback if no RTP sample has
             // established a non-zero measurement yet.
             jitter_avg_ns: {
                 let measured = self.pipeline_counters.rtp_jitter.value_ns();
-                if measured > 0 { measured }
-                else { jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0) }
+                if measured > 0 {
+                    measured
+                } else {
+                    jitter_stats
+                        .as_ref()
+                        .and_then(|stats| stats.get::<u64>("avg-jitter").ok())
+                        .unwrap_or(0)
+                }
             },
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
-            video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
+            video_average_fps: sink_stats
+                .get::<f64>("average-rate")
+                .ok()
+                .filter(|fps| fps.is_finite() && *fps > 0.0),
             rtp_pushed: self.pipeline_counters.input_pushed.load(Ordering::Relaxed),
             appsrc_output: self.pipeline_counters.appsrc_output.load(Ordering::Relaxed),
             jitter_output: self.pipeline_counters.jitter_output.load(Ordering::Relaxed),
@@ -892,7 +1124,10 @@ impl Player {
             demux_video: self.pipeline_counters.demux_video.load(Ordering::Relaxed),
             encoded_video: self.pipeline_counters.encoded_video.load(Ordering::Relaxed),
             decoded_video: self.pipeline_counters.decoded_video.load(Ordering::Relaxed),
-            deinterlace_output: self.pipeline_counters.deinterlace_output.load(Ordering::Relaxed),
+            deinterlace_output: self
+                .pipeline_counters
+                .deinterlace_output
+                .load(Ordering::Relaxed),
             appsink_input: self.pipeline_counters.appsink_input.load(Ordering::Relaxed),
         })
     }
@@ -906,26 +1141,44 @@ impl Player {
     }
 
     pub fn set_teletext_page(&self, page: u16) {
-        if let Some(decoder) = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("teletext_decoder")) {
+        if let Some(decoder) = self
+            .ts_pipeline
+            .as_ref()
+            .and_then(|pipeline| pipeline.by_name("teletext_decoder"))
+        {
             decoder.set_property("page", page as i32);
         }
     }
 
     pub fn set_teletext_subpage(&self, subpage: i32) {
-        if let Some(decoder) = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.by_name("teletext_decoder")) {
+        if let Some(decoder) = self
+            .ts_pipeline
+            .as_ref()
+            .and_then(|pipeline| pipeline.by_name("teletext_decoder"))
+        {
             decoder.set_property("subpage", subpage);
         }
     }
 
     #[allow(clippy::collapsible_if)]
     pub fn take_diagnostics(&self) -> Vec<String> {
-        let mut entries = self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default();
-        let report_due = self.last_pipeline_report.lock().map(|mut last| {
-            if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
-                *last = Some(Instant::now());
-                true
-            } else { false }
-        }).unwrap_or(false);
+        let mut entries = self
+            .diagnostics
+            .lock()
+            .map(|mut entries| std::mem::take(&mut *entries))
+            .unwrap_or_default();
+        let report_due = self
+            .last_pipeline_report
+            .lock()
+            .map(|mut last| {
+                if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
+                    *last = Some(Instant::now());
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
         if report_due {
             if let Some(pipeline) = &self.ts_pipeline {
                 let c = &self.pipeline_counters;
@@ -946,13 +1199,25 @@ impl Player {
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
                 ));
-                for name in ["ts_source", "rtp_jitterbuffer", "rtp_mpegts_depay", "ts_demux", "video_decode", "video_deinterlace", "video_sink"] {
+                for name in [
+                    "ts_source",
+                    "rtp_jitterbuffer",
+                    "rtp_mpegts_depay",
+                    "ts_demux",
+                    "video_decode",
+                    "video_deinterlace",
+                    "video_sink",
+                ] {
                     if let Some(element) = pipeline.by_name(name) {
                         for pad_name in ["sink", "src"] {
                             if let Some(pad) = element.static_pad(pad_name) {
-                                let caps = pad.current_caps().map(|caps| caps.to_string()).unwrap_or_else(|| "<not negotiated>".into());
+                                let caps = pad
+                                    .current_caps()
+                                    .map(|caps| caps.to_string())
+                                    .unwrap_or_else(|| "<not negotiated>".into());
                                 if pad_name == "sink" || !caps.is_empty() {
-                                    entries.push(format!("Pipeline caps {name}.{pad_name}: {caps}"));
+                                    entries
+                                        .push(format!("Pipeline caps {name}.{pad_name}: {caps}"));
                                 }
                             }
                         }
@@ -964,14 +1229,20 @@ impl Player {
     }
 
     pub fn poll_error(&self) -> Option<String> {
-        let bus = self.ts_pipeline.as_ref().and_then(|pipeline| pipeline.bus()).or_else(|| self.playbin.bus())?;
+        let bus = self
+            .ts_pipeline
+            .as_ref()
+            .and_then(|pipeline| pipeline.bus())
+            .or_else(|| self.playbin.bus())?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
             &[gst::MessageType::Error, gst::MessageType::Warning],
         )?;
         let (kind, error, debug) = match message.view() {
             gst::MessageView::Error(error) => ("error", error.error().to_string(), error.debug()),
-            gst::MessageView::Warning(warning) => ("warning", warning.error().to_string(), warning.debug()),
+            gst::MessageView::Warning(warning) => {
+                ("warning", warning.error().to_string(), warning.debug())
+            }
             _ => return None,
         };
         Some(match debug {
@@ -984,16 +1255,19 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.playbin.set_state(gst::State::Null);
-        if let Some(pipeline) = self.ts_pipeline.take() { let _ = pipeline.set_state(gst::State::Null); }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            let _ = pipeline.set_state(gst::State::Null);
+        }
     }
 }
-
 
 fn make_video_sink(
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     sequence: Arc<AtomicU64>,
 ) -> gst_app::AppSink {
-    let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
+    let caps = gst::Caps::builder("video/x-raw")
+        .field("format", "RGBA")
+        .build();
     let appsink = gst_app::AppSink::builder().caps(&caps).build();
     configure_video_sink(&appsink, latest_frame, sequence);
     appsink
@@ -1016,13 +1290,15 @@ fn configure_video_sink(
                 let info = gst_video::VideoInfo::from_caps(caps)
                     .map_err(|_| gst::FlowError::NotNegotiated)?;
                 let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                let stride = usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
+                let stride =
+                    usize::try_from(info.stride()[0]).map_err(|_| gst::FlowError::Error)?;
                 let offset = info.offset()[0];
                 let width = info.width();
                 let height = info.height();
                 let row_bytes = width as usize * 4;
                 if stride < row_bytes
-                    || offset.checked_add(stride.saturating_mul(height as usize))
+                    || offset
+                        .checked_add(stride.saturating_mul(height as usize))
                         .is_none_or(|end| end > buffer.size())
                 {
                     return Err(gst::FlowError::Error);
@@ -1031,8 +1307,11 @@ fn configure_video_sink(
                 let pixel_aspect = info.par();
                 if let Ok(mut latest) = frame_target.lock() {
                     *latest = Some(VideoFrame {
-                        width, height, sequence: id,
-                        fps_n: info.fps().numer().max(0) as u32, fps_d: info.fps().denom().max(0) as u32,
+                        width,
+                        height,
+                        sequence: id,
+                        fps_n: info.fps().numer().max(0) as u32,
+                        fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
                         buffer: buffer.to_owned(),
@@ -1045,8 +1324,6 @@ fn configure_video_sink(
             .build(),
     );
 }
-
-
 
 #[cfg(test)]
 mod regression_tests {
@@ -1096,7 +1373,10 @@ mod rtp_jitter_tests {
 
     #[test]
     fn parses_rtp_sequence_and_timestamp() {
-        assert_eq!(rtp_sequence_and_timestamp(&packet(7, 90_000)), Some((7, 90_000)));
+        assert_eq!(
+            rtp_sequence_and_timestamp(&packet(7, 90_000)),
+            Some((7, 90_000))
+        );
     }
 
     #[test]

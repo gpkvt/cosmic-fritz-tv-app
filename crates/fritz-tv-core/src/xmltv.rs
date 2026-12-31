@@ -4,10 +4,16 @@ use roxmltree::Document;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XmltvChannel { pub id: String, pub display_name: String }
+pub struct XmltvChannel {
+    pub id: String,
+    pub display_name: String,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct XmltvGuide { pub channels: Vec<XmltvChannel>, pub programmes: Vec<Programme> }
+pub struct XmltvGuide {
+    pub channels: Vec<XmltvChannel>,
+    pub programmes: Vec<Programme>,
+}
 
 #[derive(Debug, Error)]
 pub enum XmltvError {
@@ -20,22 +26,39 @@ pub enum XmltvError {
 impl XmltvGuide {
     pub fn parse(input: &str) -> Result<Self, XmltvError> {
         let doc = Document::parse(input)?;
-        let channels = doc.descendants().filter(|n| n.has_tag_name("channel"))
+        let channels = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("channel"))
             .filter_map(|n| {
                 let id = n.attribute("id")?.trim();
-                if id.is_empty() { return None; }
-                let display_name = n.children().find(|c| c.has_tag_name("display-name"))
-                    .and_then(|c| c.text()).unwrap_or(id).trim().to_owned();
-                Some(XmltvChannel { id: id.to_owned(), display_name })
-            }).collect::<Vec<_>>();
+                if id.is_empty() {
+                    return None;
+                }
+                let display_name = n
+                    .children()
+                    .find(|c| c.has_tag_name("display-name"))
+                    .and_then(|c| c.text())
+                    .unwrap_or(id)
+                    .trim()
+                    .to_owned();
+                Some(XmltvChannel {
+                    id: id.to_owned(),
+                    display_name,
+                })
+            })
+            .collect::<Vec<_>>();
         let mut programmes = Vec::new();
         for n in doc.descendants().filter(|n| n.has_tag_name("programme")) {
             let channel_id = n.attribute("channel").unwrap_or("").trim();
             let start = n.attribute("start").and_then(parse_time);
             let end = n.attribute("stop").and_then(parse_time);
             let title = text_child(n, "title").unwrap_or_default();
-            let (Some(start), Some(end)) = (start, end) else { continue };
-            if channel_id.is_empty() || title.is_empty() || end <= start { continue; }
+            let (Some(start), Some(end)) = (start, end) else {
+                continue;
+            };
+            if channel_id.is_empty() || title.is_empty() || end <= start {
+                continue;
+            }
             programmes.push(Programme {
                 id: format!("{channel_id}:{start}:{title}"),
                 channel_id: channel_id.to_owned(),
@@ -43,17 +66,27 @@ impl XmltvGuide {
                 subtitle: text_child(n, "sub-title"),
                 description: text_child(n, "desc"),
                 category: text_child(n, "category"),
-                start, end,
+                start,
+                end,
             });
         }
-        if programmes.is_empty() { return Err(XmltvError::NoProgrammes); }
-        Ok(Self { channels, programmes })
+        if programmes.is_empty() {
+            return Err(XmltvError::NoProgrammes);
+        }
+        Ok(Self {
+            channels,
+            programmes,
+        })
     }
 }
 
 fn text_child(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
-    node.children().find(|c| c.has_tag_name(name)).and_then(|c| c.text())
-        .map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    node.children()
+        .find(|c| c.has_tag_name(name))
+        .and_then(|c| c.text())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn parse_time(value: &str) -> Option<i64> {
@@ -64,7 +97,8 @@ fn parse_time(value: &str) -> Option<i64> {
         }
     }
     NaiveDateTime::parse_from_str(value, "%Y%m%d%H%M%S")
-        .ok().or_else(|| NaiveDateTime::parse_from_str(value, "%Y%m%d%H%M").ok())
+        .ok()
+        .or_else(|| NaiveDateTime::parse_from_str(value, "%Y%m%d%H%M").ok())
         .map(|dt| dt.and_utc().timestamp())
 }
 

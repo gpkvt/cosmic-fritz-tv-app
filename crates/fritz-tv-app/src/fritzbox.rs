@@ -1,9 +1,17 @@
-use std::{collections::BTreeMap, net::IpAddr, sync::{Arc, Mutex}, time::Duration};
-use tokio::{net::{lookup_host, UdpSocket}, time::{timeout, sleep}};
+use fritz_tv_core::Playlist;
+use md5::{Digest, Md5};
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha256;
-use md5::{Digest, Md5};
-use fritz_tv_core::Playlist;
+use std::{
+    collections::BTreeMap,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    net::{UdpSocket, lookup_host},
+    time::{sleep, timeout},
+};
 use url::Url;
 
 const SSDP_ADDR: &str = "239.255.255.250:1900";
@@ -11,8 +19,9 @@ const SSDP_ADDR: &str = "239.255.255.250:1900";
 /// Validate a manually entered FRITZ!Box LAN address.
 pub fn validate_manual_address(value: &str) -> Result<String, String> {
     let value = value.trim();
-    let address = value.parse::<std::net::Ipv4Addr>()
-        .map_err(|_| "Enter a valid FRITZ!Box IPv4 address, for example 192.168.178.1.".to_owned())?;
+    let address = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
+        "Enter a valid FRITZ!Box IPv4 address, for example 192.168.178.1.".to_owned()
+    })?;
     if !address.is_private() {
         return Err("The FRITZ!Box address must be a private LAN IPv4 address.".into());
     }
@@ -20,10 +29,14 @@ pub fn validate_manual_address(value: &str) -> Result<String, String> {
 }
 
 /// Discover the FRITZ!Box SAT>IP endpoint using SSDP and the fritz.box DNS fallback.
-pub async fn discover_server_with_progress(progress: Arc<Mutex<Option<String>>>) -> Result<String, String> {
+pub async fn discover_server_with_progress(
+    progress: Arc<Mutex<Option<String>>>,
+) -> Result<String, String> {
     set_progress(&progress, "Opening a UDP socket for SSDP discovery…");
     let locations = discover_satip_locations(progress.clone()).await?;
-    let (base, server_name) = locations.into_iter().next()
+    let (base, server_name) = locations
+        .into_iter()
+        .next()
         .ok_or_else(|| "No FRITZ!Box SAT>IP server was discovered.".to_owned())?;
     let host = base.host_str().unwrap_or("unknown").to_owned();
     // Return the actual IPv4 address, not a display string. Settings can use it directly.
@@ -31,9 +44,15 @@ pub async fn discover_server_with_progress(progress: Arc<Mutex<Option<String>>>)
     Ok(host)
 }
 
-async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Result<Vec<(Url, Option<String>)>, String> {
-    let socket = UdpSocket::bind("0.0.0.0:0").await.map_err(|error| error.to_string())?;
-    socket.set_broadcast(true).map_err(|error| error.to_string())?;
+async fn discover_satip_locations(
+    progress: Arc<Mutex<Option<String>>>,
+) -> Result<Vec<(Url, Option<String>)>, String> {
+    let socket = UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|error| error.to_string())?;
+    socket
+        .set_broadcast(true)
+        .map_err(|error| error.to_string())?;
     let targets = [
         "urn:ses-com:device:SatIPServer:1",
         "upnp:rootdevice",
@@ -47,18 +66,28 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
         let _ = socket.send_to(request.as_bytes(), SSDP_ADDR).await;
     }
 
-    set_progress(&progress, "SSDP queries sent · listening for SAT>IP and FRITZ!Box replies (up to 3 seconds)…");
+    set_progress(
+        &progress,
+        "SSDP queries sent · listening for SAT>IP and FRITZ!Box replies (up to 3 seconds)…",
+    );
     let mut found = BTreeMap::<String, Option<String>>::new();
     let mut replies = 0usize;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     let mut buffer = [0u8; 8192];
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() { break; }
+        if remaining.is_zero() {
+            break;
+        }
         match timeout(remaining, socket.recv_from(&mut buffer)).await {
             Ok(Ok((length, peer))) => {
                 replies += 1;
-                set_progress(&progress, &format!("SSDP listening · {replies} response(s) received · checking for a private-LAN SAT>IP server…"));
+                set_progress(
+                    &progress,
+                    &format!(
+                        "SSDP listening · {replies} response(s) received · checking for a private-LAN SAT>IP server…"
+                    ),
+                );
                 let response = String::from_utf8_lossy(&buffer[..length]);
                 let location = header(&response, "LOCATION");
                 let server = header(&response, "SERVER");
@@ -67,16 +96,19 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
                 let is_satip = response.to_ascii_lowercase().contains("satipserver")
                     || st.to_ascii_lowercase().contains("satipserver")
                     || usn.to_ascii_lowercase().contains("satipserver")
-                    || server.as_deref().is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
+                    || server
+                        .as_deref()
+                        .is_some_and(|value| value.to_ascii_lowercase().contains("fritz"));
                 if location.is_some() && is_satip {
                     // LOCATION is untrusted. Only use the private IPv4 address
                     // of the SSDP responder, never a hostname/IP from the header.
                     if let IpAddr::V4(peer_ip) = peer.ip()
-                        && peer_ip.is_private() {
-                            let base = Url::parse(&format!("http://{peer_ip}/"))
-                                .map_err(|error| error.to_string())?;
-                            found.entry(base.to_string()).or_insert(server);
-                        }
+                        && peer_ip.is_private()
+                    {
+                        let base = Url::parse(&format!("http://{peer_ip}/"))
+                            .map_err(|error| error.to_string())?;
+                        found.entry(base.to_string()).or_insert(server);
+                    }
                 }
             }
             Ok(Err(error)) => return Err(error.to_string()),
@@ -85,33 +117,55 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
     }
 
     if found.is_empty() {
-        set_progress(&progress, "No SAT>IP SSDP response found · resolving fritz.box as a fallback…");
+        set_progress(
+            &progress,
+            "No SAT>IP SSDP response found · resolving fritz.box as a fallback…",
+        );
         if let Ok(addresses) = lookup_host(("fritz.box", 80)).await
             && let Some(address) = addresses.into_iter().find(|address| {
-                address.is_ipv4() && match address.ip() {
-                    IpAddr::V4(ip) => ip.is_private(),
-                    IpAddr::V6(_) => false,
-                }
-            }) {
-                let base = Url::parse(&format!("http://{}/", address.ip()))
-                    .map_err(|error| error.to_string())?;
-                found.insert(base.to_string(), Some("FRITZ!Box via fritz.box DNS".into()));
-            }
+                address.is_ipv4()
+                    && match address.ip() {
+                        IpAddr::V4(ip) => ip.is_private(),
+                        IpAddr::V6(_) => false,
+                    }
+            })
+        {
+            let base = Url::parse(&format!("http://{}/", address.ip()))
+                .map_err(|error| error.to_string())?;
+            found.insert(base.to_string(), Some("FRITZ!Box via fritz.box DNS".into()));
+        }
     }
 
     if found.is_empty() {
-        set_progress(&progress, "Discovery finished · no private-LAN FRITZ!Box SAT>IP server found.");
-        return Err("No private-LAN FRITZ!Box SAT>IP responder was found through SSDP or fritz.box DNS.".into());
+        set_progress(
+            &progress,
+            "Discovery finished · no private-LAN FRITZ!Box SAT>IP server found.",
+        );
+        return Err(
+            "No private-LAN FRITZ!Box SAT>IP responder was found through SSDP or fritz.box DNS."
+                .into(),
+        );
     }
-    set_progress(&progress, &format!("Discovery complete · {} candidate server(s) found.", found.len()));
-    Ok(found.into_iter().filter_map(|(base, name)| {
-        Url::parse(&base).ok().map(|url| (url, name))
-    }).collect())
+    set_progress(
+        &progress,
+        &format!(
+            "Discovery complete · {} candidate server(s) found.",
+            found.len()
+        ),
+    );
+    Ok(found
+        .into_iter()
+        .filter_map(|(base, name)| Url::parse(&base).ok().map(|url| (url, name)))
+        .collect())
 }
 
 /// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed
 /// by FRITZ!OS but are not part of AVM's documented public API.
-pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
+pub async fn fetch_channel_playlist(
+    address: &str,
+    username: &str,
+    password: &str,
+) -> Result<Playlist, String> {
     let address = validate_manual_address(address)?;
     let base = format!("http://{address}");
     let client = reqwest::Client::builder()
@@ -124,7 +178,9 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         .map_err(|error| error.to_string())?;
     let sid = if !username.trim().is_empty() || !password.is_empty() {
         Some(login(&client, &base, username.trim(), password).await?)
-    } else { None };
+    } else {
+        None
+    };
 
     let mut combined = Playlist::default();
     let mut successes = Vec::new();
@@ -132,26 +188,40 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
     for name in ["tvhd.m3u", "tvsd.m3u"] {
         let url = format!("{base}/dvb/m3u/{name}");
         let mut request = client.get(&url);
-        if let Some(sid) = sid.as_deref() { request = request.query(&[("sid", sid)]); }
+        if let Some(sid) = sid.as_deref() {
+            request = request.query(&[("sid", sid)]);
+        }
         // Retry only transient transport/server failures. A 4xx response is
         // an endpoint/authentication issue and should not be hidden by retries.
         let mut response_result = None;
         let mut last_error = String::new();
         for attempt in 0..3 {
-            match request.try_clone().ok_or_else(|| "FRITZ!Box request could not be cloned".to_owned()) {
+            match request
+                .try_clone()
+                .ok_or_else(|| "FRITZ!Box request could not be cloned".to_owned())
+            {
                 Ok(retry) => match retry.send().await {
                     Ok(response) if response.status().is_server_error() && attempt < 2 => {
                         last_error = format!("HTTP {}", response.status());
                         sleep(Duration::from_millis(250 * (attempt + 1))).await;
                     }
-                    Ok(response) => { response_result = Some(Ok(response)); break; }
+                    Ok(response) => {
+                        response_result = Some(Ok(response));
+                        break;
+                    }
                     Err(error) if attempt < 2 => {
                         last_error = error.to_string();
                         sleep(Duration::from_millis(250 * (attempt + 1))).await;
                     }
-                    Err(error) => { response_result = Some(Err(error.to_string())); break; }
+                    Err(error) => {
+                        response_result = Some(Err(error.to_string()));
+                        break;
+                    }
                 },
-                Err(error) => { response_result = Some(Err(error)); break; }
+                Err(error) => {
+                    response_result = Some(Err(error));
+                    break;
+                }
             }
         }
         let response = match response_result {
@@ -161,7 +231,9 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                 continue;
             }
             None => {
-                failures.push(format!("{name}: server kept returning errors after retries: {last_error}"));
+                failures.push(format!(
+                    "{name}: server kept returning errors after retries: {last_error}"
+                ));
                 continue;
             }
         };
@@ -177,7 +249,11 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                 continue;
             }
         };
-        if !body.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+        if !body
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with("#EXTM3U")
+        {
             failures.push(format!("{name}: response was not an M3U playlist"));
             continue;
         }
@@ -187,11 +263,15 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                 for channel in &mut playlist.channels {
                     let quality = match name {
                         "tvhd.m3u" => {
-                            channel.attributes.insert("cosmic-fritz-tv-quality".into(), "hd".into());
+                            channel
+                                .attributes
+                                .insert("cosmic-fritz-tv-quality".into(), "hd".into());
                             "hd"
                         }
                         _ => {
-                            channel.attributes.insert("cosmic-fritz-tv-quality".into(), "sd".into());
+                            channel
+                                .attributes
+                                .insert("cosmic-fritz-tv-quality".into(), "sd".into());
                             "sd"
                         }
                     };
@@ -200,12 +280,19 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                     // so construct AVM's conventional logo path from the
                     // station name unless an explicit logo was supplied.
                     if channel.logo.is_none()
-                        && let Some(filename) = avm_logo_filename(&channel.name) {
-                            let path = if quality == "hd" { format!("hd/{filename}") } else { filename };
-                            if let Ok(logo) = Url::parse(&format!("https://download.avm.de/tv/logos/{path}")) {
-                                channel.logo = Some(logo);
-                            }
+                        && let Some(filename) = avm_logo_filename(&channel.name)
+                    {
+                        let path = if quality == "hd" {
+                            format!("hd/{filename}")
+                        } else {
+                            filename
+                        };
+                        if let Ok(logo) =
+                            Url::parse(&format!("https://download.avm.de/tv/logos/{path}"))
+                        {
+                            channel.logo = Some(logo);
                         }
+                    }
                 }
                 successes.push(format!("{name} ({} channels)", playlist.channels.len()));
                 combined.channels.append(&mut playlist.channels);
@@ -214,14 +301,20 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         }
     }
     if combined.channels.is_empty() {
-        if sid.is_none() && failures.iter().any(|failure| failure.contains("401") || failure.contains("403") || failure.contains("not an M3U")) {
+        if sid.is_none()
+            && failures.iter().any(|failure| {
+                failure.contains("401") || failure.contains("403") || failure.contains("not an M3U")
+            })
+        {
             return Err("No channel list was readable without login. Enter an optional FRITZ!Box username and password, then try again. Details: ".to_owned() + &failures.join("; "));
         }
-        return Err(format!("No channel lists could be imported. {}", failures.join("; ")));
+        return Err(format!(
+            "No channel lists could be imported. {}",
+            failures.join("; ")
+        ));
     }
     Ok(combined)
 }
-
 
 /// Build the conventional AVM DVB-C logo filename from a station name.
 /// Examples from AVM logo collections use names such as das_erste_hd.png
@@ -240,42 +333,77 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
     } else {
         lower.as_str()
     };
-    let compact: String = base_name.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect();
-    if compact.is_empty() { return None; }
+    let compact: String = base_name
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect();
+    if compact.is_empty() {
+        return None;
+    }
 
     // AVM's archive is a curated catalogue, not a mechanical transliteration
     // of DVB service labels. These aliases cover its published names.
     let aliases = [
-        ("one", "ard_one"), ("ardone", "ard_one"),
-        ("123tv", "einszweidrei_tv"), ("123tvhd", "einszweidrei_tv"),
-        ("bbcworldnews", "bbc_world"), ("bbcworld", "bbc_world"),
-        ("aljazeeraenglish", "aljazeera"), ("aljazeera", "aljazeera"),
-        ("deutschewelle", "deutsche_welle"), ("dw", "deutsche_welle"),
-        ("tv5monde", "tv5_monde"), ("euronews", "euronews"),
-        ("qvcbeautyandstyle", "qvc"), ("qvcbeautystyle", "qvc"), ("qvc", "qvc"),
-        ("qvcplus", "qvc_plus"), ("hse24extra", "hse24_extra"),
-        ("hse24", "hse24"), ("channel21", "channel21"),
-        ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
-        ("sonnenklartv", "sonnenklar"), ("welt", "n24"), ("n24doku", "n24"),
-        ("rtl", "rtl"), ("sat1", "sat1"),
-        ("kabel1", "kabel1"), ("kabel1doku", "kabel1_doku"), ("kabeleinsdoku", "kabel1_doku"),
-        ("ntv", "ntv"), ("cnn", "cnn"), ("bloomberg", "bloomberg"),
-        ("ardalpha", "ard_alpha"), ("zdfneo", "zdf_neo"), ("zdfinfo", "zdf_info"),
+        ("one", "ard_one"),
+        ("ardone", "ard_one"),
+        ("123tv", "einszweidrei_tv"),
+        ("123tvhd", "einszweidrei_tv"),
+        ("bbcworldnews", "bbc_world"),
+        ("bbcworld", "bbc_world"),
+        ("aljazeeraenglish", "aljazeera"),
+        ("aljazeera", "aljazeera"),
+        ("deutschewelle", "deutsche_welle"),
+        ("dw", "deutsche_welle"),
+        ("tv5monde", "tv5_monde"),
+        ("euronews", "euronews"),
+        ("qvcbeautyandstyle", "qvc"),
+        ("qvcbeautystyle", "qvc"),
+        ("qvc", "qvc"),
+        ("qvcplus", "qvc_plus"),
+        ("hse24extra", "hse24_extra"),
+        ("hse24", "hse24"),
+        ("channel21", "channel21"),
+        ("juwelo", "juwelo"),
+        ("sonnenklar", "sonnenklar"),
+        ("sonnenklartv", "sonnenklar"),
+        ("welt", "n24"),
+        ("n24doku", "n24"),
+        ("rtl", "rtl"),
+        ("sat1", "sat1"),
+        ("kabel1", "kabel1"),
+        ("kabel1doku", "kabel1_doku"),
+        ("kabeleinsdoku", "kabel1_doku"),
+        ("ntv", "ntv"),
+        ("cnn", "cnn"),
+        ("bloomberg", "bloomberg"),
+        ("ardalpha", "ard_alpha"),
+        ("zdfneo", "zdf_neo"),
+        ("zdfinfo", "zdf_info"),
         // These names are used by FRITZ!Box's legacy compact logo endpoint;
         // the public archive does not currently list corresponding flat assets.
-        ("df1", "df1"), ("kbsworld", "kbsworld"), ("shoplc", "shoplc"),
+        ("df1", "df1"),
+        ("kbsworld", "kbsworld"),
+        ("shoplc", "shoplc"),
         ("tunisia1", "tunisia1"),
-        ("dokusat", "dokusat"), ("france2", "france2"), ("france3", "france3"),
-        ("france5", "france5"), ("11international", "11international"),
-        ("tvr", "tvr"), ("deluxemusic", "deluxemusic"),
-        ("schlagerdeluxe", "schlagerdeluxe"), ("spirittv", "spirittv"),
+        ("dokusat", "dokusat"),
+        ("france2", "france2"),
+        ("france3", "france3"),
+        ("france5", "france5"),
+        ("11international", "11international"),
+        ("tvr", "tvr"),
+        ("deluxemusic", "deluxemusic"),
+        ("schlagerdeluxe", "schlagerdeluxe"),
+        ("spirittv", "spirittv"),
         ("ewtntv", "ewtn"),
     ];
-    let canonical = aliases.iter().find(|(alias, _)| compact == *alias)
+    let canonical = aliases
+        .iter()
+        .find(|(alias, _)| compact == *alias)
         .map(|(_, filename)| *filename)
         .or_else(|| {
             ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
-                .into_iter().find(|brand| compact.starts_with(brand))
+                .into_iter()
+                .find(|brand| compact.starts_with(brand))
         })
         .map(str::to_owned)
         .unwrap_or_else(|| {
@@ -293,9 +421,19 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
             }
             value.trim_matches('_').to_owned()
         });
-    if canonical.is_empty() { return None; }
-    let filename = if is_hd { format!("{canonical}_hd.png") } else { format!("{canonical}.png") };
-    let path = if is_hd { format!("hd/{filename}") } else { filename };
+    if canonical.is_empty() {
+        return None;
+    }
+    let filename = if is_hd {
+        format!("{canonical}_hd.png")
+    } else {
+        format!("{canonical}.png")
+    };
+    let path = if is_hd {
+        format!("hd/{filename}")
+    } else {
+        filename
+    };
     Url::parse(&format!("https://download.avm.de/tv/logos/{path}")).ok()
 }
 
@@ -315,8 +453,14 @@ pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
         // AVM's legacy naming omits spaces, punctuation and non-ASCII
         // characters rather than transliterating them.
     }
-    if filename.is_empty() { return None; }
-    if quality == "hd" && !["hd", "uhd", "fhd"].iter().any(|suffix| filename.ends_with(suffix)) {
+    if filename.is_empty() {
+        return None;
+    }
+    if quality == "hd"
+        && !["hd", "uhd", "fhd"]
+            .iter()
+            .any(|suffix| filename.ends_with(suffix))
+    {
         filename.push_str("hd");
     }
     filename.push_str(".png");
@@ -329,32 +473,72 @@ pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
 }
 
 fn avm_logo_filename(name: &str) -> Option<String> {
-    avm_logo_url(name, if name.to_ascii_lowercase().ends_with(" hd") { "hd" } else { "sd" })
-        .and_then(|url| url.path_segments()?.next_back().map(str::to_owned))
+    avm_logo_url(
+        name,
+        if name.to_ascii_lowercase().ends_with(" hd") {
+            "hd"
+        } else {
+            "sd"
+        },
+    )
+    .and_then(|url| url.path_segments()?.next_back().map(str::to_owned))
 }
 
-async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
-    if password.is_empty() { return Err("Enter a password when supplying a FRITZ!Box username.".into()); }
+async fn login(
+    client: &reqwest::Client,
+    base: &str,
+    username: &str,
+    password: &str,
+) -> Result<String, String> {
+    if password.is_empty() {
+        return Err("Enter a password when supplying a FRITZ!Box username.".into());
+    }
     let challenge_url = format!("{base}/login_sid.lua?version=2");
-    let challenge_response = client.get(&challenge_url).send().await
+    let challenge_response = client
+        .get(&challenge_url)
+        .send()
+        .await
         .map_err(|error| format!("Could not request FRITZ!Box login challenge: {error}"))?;
     if !challenge_response.status().is_success() {
-        return Err(format!("FRITZ!Box login challenge returned HTTP {}.", challenge_response.status()));
+        return Err(format!(
+            "FRITZ!Box login challenge returned HTTP {}.",
+            challenge_response.status()
+        ));
     }
-    let xml = challenge_response.text().await.map_err(|error| error.to_string())?;
-    let challenge = xml_tag(&xml, "Challenge").ok_or("FRITZ!Box did not return a login challenge.")?;
-    let block_time = xml_tag(&xml, "BlockTime").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
-    if block_time > 0 { sleep(Duration::from_secs(block_time.min(30))).await; }
+    let xml = challenge_response
+        .text()
+        .await
+        .map_err(|error| error.to_string())?;
+    let challenge =
+        xml_tag(&xml, "Challenge").ok_or("FRITZ!Box did not return a login challenge.")?;
+    let block_time = xml_tag(&xml, "BlockTime")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if block_time > 0 {
+        sleep(Duration::from_secs(block_time.min(30))).await;
+    }
     let response = challenge_response_value(&challenge, password)?;
-    let login_response = client.post(&challenge_url)
+    let login_response = client
+        .post(&challenge_url)
         .form(&[("username", username), ("response", response.as_str())])
-        .send().await.map_err(|error| format!("FRITZ!Box login request failed: {error}"))?;
+        .send()
+        .await
+        .map_err(|error| format!("FRITZ!Box login request failed: {error}"))?;
     if !login_response.status().is_success() {
-        return Err(format!("FRITZ!Box login returned HTTP {}.", login_response.status()));
+        return Err(format!(
+            "FRITZ!Box login returned HTTP {}.",
+            login_response.status()
+        ));
     }
-    let xml = login_response.text().await.map_err(|error| error.to_string())?;
-    let sid = xml_tag(&xml, "SID").ok_or("FRITZ!Box login response did not contain a session ID.")?;
-    if sid == "0000000000000000" { return Err("FRITZ!Box rejected the username or password.".into()); }
+    let xml = login_response
+        .text()
+        .await
+        .map_err(|error| error.to_string())?;
+    let sid =
+        xml_tag(&xml, "SID").ok_or("FRITZ!Box login response did not contain a session ID.")?;
+    if sid == "0000000000000000" {
+        return Err("FRITZ!Box rejected the username or password.".into());
+    }
     Ok(sid)
 }
 
@@ -369,12 +553,22 @@ fn xml_tag(xml: &str, tag: &str) -> Option<String> {
 fn challenge_response_value(challenge: &str, password: &str) -> Result<String, String> {
     if let Some(rest) = challenge.strip_prefix("2$") {
         let parts: Vec<_> = rest.split('$').collect();
-        if parts.len() != 4 { return Err("FRITZ!Box returned an unsupported PBKDF2 challenge.".into()); }
-        let iterations1 = parts[0].parse::<u32>().map_err(|_| "Invalid PBKDF2 iteration count.")?;
+        if parts.len() != 4 {
+            return Err("FRITZ!Box returned an unsupported PBKDF2 challenge.".into());
+        }
+        let iterations1 = parts[0]
+            .parse::<u32>()
+            .map_err(|_| "Invalid PBKDF2 iteration count.")?;
         let salt1 = decode_hex(parts[1])?;
-        let iterations2 = parts[2].parse::<u32>().map_err(|_| "Invalid PBKDF2 iteration count.")?;
+        let iterations2 = parts[2]
+            .parse::<u32>()
+            .map_err(|_| "Invalid PBKDF2 iteration count.")?;
         let salt2 = decode_hex(parts[3])?;
-        if iterations1 == 0 || iterations2 == 0 || iterations1 > 1_000_000 || iterations2 > 1_000_000 {
+        if iterations1 == 0
+            || iterations2 == 0
+            || iterations1 > 1_000_000
+            || iterations2 > 1_000_000
+        {
             return Err("FRITZ!Box PBKDF2 iteration count is outside the supported range.".into());
         }
         let mut first = [0u8; 32];
@@ -398,11 +592,16 @@ fn challenge_response_value(challenge: &str, password: &str) -> Result<String, S
 }
 
 fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
-    if !value.len().is_multiple_of(2) { return Err("Invalid hexadecimal salt in FRITZ!Box challenge.".into()); }
-    (0..value.len()).step_by(2).map(|index| {
-        u8::from_str_radix(&value[index..index + 2], 16)
-            .map_err(|_| "Invalid hexadecimal salt in FRITZ!Box challenge.".to_owned())
-    }).collect()
+    if !value.len().is_multiple_of(2) {
+        return Err("Invalid hexadecimal salt in FRITZ!Box challenge.".into());
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|index| {
+            u8::from_str_radix(&value[index..index + 2], 16)
+                .map_err(|_| "Invalid hexadecimal salt in FRITZ!Box challenge.".to_owned())
+        })
+        .collect()
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -424,7 +623,9 @@ fn set_progress(progress: &Arc<Mutex<Option<String>>>, message: &str) {
 fn header(response: &str, name: &str) -> Option<String> {
     response.lines().find_map(|line| {
         let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
+        key.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_owned())
     })
 }
 
@@ -434,12 +635,22 @@ mod tests {
 
     #[test]
     fn builds_the_same_compact_logo_paths_as_the_fritzbox_tv_ui() {
-        assert_eq!(fritzbox_logo_url("Kabel Eins Doku HD", "hd").unwrap().as_str(),
-            "http://tv.avm.de/tvapp/logos/hd/kabeleinsdokuhd.png");
-        assert_eq!(fritzbox_logo_url("WDR Köln HD", "hd").unwrap().as_str(),
-            "http://tv.avm.de/tvapp/logos/hd/wdrklnhd.png");
-        assert_eq!(fritzbox_logo_url("QVC Beauty & Style HD", "hd").unwrap().as_str(),
-            "http://tv.avm.de/tvapp/logos/hd/qvcbeautyandstylehd.png");
+        assert_eq!(
+            fritzbox_logo_url("Kabel Eins Doku HD", "hd")
+                .unwrap()
+                .as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/kabeleinsdokuhd.png"
+        );
+        assert_eq!(
+            fritzbox_logo_url("WDR Köln HD", "hd").unwrap().as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/wdrklnhd.png"
+        );
+        assert_eq!(
+            fritzbox_logo_url("QVC Beauty & Style HD", "hd")
+                .unwrap()
+                .as_str(),
+            "http://tv.avm.de/tvapp/logos/hd/qvcbeautyandstylehd.png"
+        );
     }
 
     #[test]
@@ -485,7 +696,10 @@ mod tests {
 
     #[test]
     fn validates_private_manual_addresses() {
-        assert_eq!(validate_manual_address("192.168.42.1").unwrap(), "192.168.42.1");
+        assert_eq!(
+            validate_manual_address("192.168.42.1").unwrap(),
+            "192.168.42.1"
+        );
         assert!(validate_manual_address("example.com").is_err());
         assert!(validate_manual_address("8.8.8.8").is_err());
     }
@@ -494,7 +708,10 @@ mod tests {
     fn calculates_avm_pbkdf2_challenge_response() {
         let challenge = "2$10000$5A1711$2000$5A1722";
         let response = challenge_response_value(challenge, "1example!").unwrap();
-        assert_eq!(response, "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb");
+        assert_eq!(
+            response,
+            "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb"
+        );
     }
 
     #[test]
@@ -507,7 +724,10 @@ mod tests {
     #[test]
     fn parses_ssdp_headers_case_insensitively() {
         let response = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.42.1:49000/igddesc.xml\r\nSERVER: FRITZ!Box\r\n\r\n";
-        assert_eq!(header(response, "location").as_deref(), Some("http://192.168.42.1:49000/igddesc.xml"));
+        assert_eq!(
+            header(response, "location").as_deref(),
+            Some("http://192.168.42.1:49000/igddesc.xml")
+        );
         assert_eq!(header(response, "server").as_deref(), Some("FRITZ!Box"));
     }
 }

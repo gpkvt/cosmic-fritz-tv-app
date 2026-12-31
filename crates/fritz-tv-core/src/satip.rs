@@ -1,6 +1,9 @@
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 use thiserror::Error;
@@ -22,7 +25,12 @@ pub struct SatIpTarget {
 
 impl SatIpTarget {
     pub fn new(server: SocketAddr, rtp_port: u16) -> Self {
-        Self { server, rtp_port, rtcp_port: rtp_port.saturating_add(1), timeout: Duration::from_secs(2) }
+        Self {
+            server,
+            rtp_port,
+            rtcp_port: rtp_port.saturating_add(1),
+            timeout: Duration::from_secs(2),
+        }
     }
 }
 
@@ -45,44 +53,59 @@ impl DvbCParams {
         if url.scheme() != "rtsp" {
             return Ok(None);
         }
-        let parameters: Vec<(String, String)> = url.query_pairs()
+        let parameters: Vec<(String, String)> = url
+            .query_pairs()
             .map(|(key, value)| (key.into_owned(), value.into_owned()))
             .collect();
-        let fields: std::collections::HashMap<String, String> = parameters.iter()
-            .cloned()
-            .collect();
-        if !fields.get("msys").is_some_and(|value| value.eq_ignore_ascii_case("dvbc")) {
+        let fields: std::collections::HashMap<String, String> =
+            parameters.iter().cloned().collect();
+        if !fields
+            .get("msys")
+            .is_some_and(|value| value.eq_ignore_ascii_case("dvbc"))
+        {
             return Ok(None);
         }
 
         let parse_number = |key: &str, default: Option<&str>| -> Result<u32, SatIpError> {
-            let raw = fields.get(key).map(String::as_str).or(default)
+            let raw = fields
+                .get(key)
+                .map(String::as_str)
+                .or(default)
                 .ok_or_else(|| SatIpError::Protocol(format!("SAT>IP URL is missing {key}")))?;
-            raw.parse::<u32>().map_err(|_| SatIpError::Protocol(format!("invalid SAT>IP {key}: {raw}")))
+            raw.parse::<u32>()
+                .map_err(|_| SatIpError::Protocol(format!("invalid SAT>IP {key}: {raw}")))
         };
 
         let source = parse_number("src", Some("1"))?;
         if source == 0 || source > u8::MAX as u32 {
-            return Err(SatIpError::Protocol("SAT>IP source must be between 1 and 255".into()));
+            return Err(SatIpError::Protocol(
+                "SAT>IP source must be between 1 and 255".into(),
+            ));
         }
         let frequency_mhz = parse_number("freq", None)?;
         let symbol_rate = parse_number("sr", None)?;
         if frequency_mhz == 0 || symbol_rate == 0 {
-            return Err(SatIpError::Protocol("SAT>IP frequency and symbol rate must be positive".into()));
+            return Err(SatIpError::Protocol(
+                "SAT>IP frequency and symbol rate must be positive".into(),
+            ));
         }
 
         Ok(Some(Self {
             source: source as u8,
             frequency_mhz,
             symbol_rate,
-            modulation: fields.get("mtype").cloned().unwrap_or_else(|| "256qam".into()),
+            modulation: fields
+                .get("mtype")
+                .cloned()
+                .unwrap_or_else(|| "256qam".into()),
             pids: fields.get("pids").cloned().unwrap_or_else(|| "all".into()),
             parameters,
         }))
     }
 
     pub fn satip_uri(&self, server: SocketAddr) -> Url {
-        let mut url = Url::parse(&format!("rtsp://{server}/")).expect("socket address makes a valid RTSP URL");
+        let mut url = Url::parse(&format!("rtsp://{server}/"))
+            .expect("socket address makes a valid RTSP URL");
         if self.parameters.is_empty() {
             url.query_pairs_mut()
                 .append_pair("src", &self.source.to_string())
@@ -157,19 +180,26 @@ impl SatIpRtcpStatus {
             if packet[1] == 204 && packet.len() >= 16 && &packet[8..12] == b"SES1" {
                 let string_len = u16::from_be_bytes([packet[14], packet[15]]) as usize;
                 if 16 + string_len > packet.len() {
-                    return Err(SatIpError::Protocol("RTCP APP string length exceeds packet".into()));
+                    return Err(SatIpError::Protocol(
+                        "RTCP APP string length exceeds packet".into(),
+                    ));
                 }
                 let raw = std::str::from_utf8(&packet[16..16 + string_len])
                     .map_err(|_| SatIpError::Protocol("RTCP APP payload is not UTF-8".into()))?
-                    .trim_matches(char::from(0)).trim().to_owned();
-                let fields: std::collections::HashMap<&str, &str> = raw.split(';')
-                    .filter_map(|part| part.split_once('=')).collect();
+                    .trim_matches(char::from(0))
+                    .trim()
+                    .to_owned();
+                let fields: std::collections::HashMap<&str, &str> = raw
+                    .split(';')
+                    .filter_map(|part| part.split_once('='))
+                    .collect();
                 if let (Some(version), Some(tuner)) = (fields.get("ver"), fields.get("tuner")) {
                     let values: Vec<&str> = tuner.split(',').collect();
                     if values.len() >= 9 {
                         let parse = |index: usize, name: &str| -> Result<u32, SatIpError> {
-                            values[index].parse::<u32>()
-                                .map_err(|_| SatIpError::Protocol(format!("invalid RTCP tuner {name}")))
+                            values[index].parse::<u32>().map_err(|_| {
+                                SatIpError::Protocol(format!("invalid RTCP tuner {name}"))
+                            })
                         };
                         statuses.push(Self {
                             version: (*version).to_owned(),
@@ -193,10 +223,12 @@ impl SatIpRtcpStatus {
     }
 }
 
-
 /// Bind a non-blocking UDP socket with an explicitly sized receive queue.
-fn bind_udp_socket(port: u16, receive_buffer_bytes: usize) -> Result<(UdpSocket, usize), SatIpError> {
-    use socket2::{Domain, Protocol, Socket, SockAddr, Type};
+fn bind_udp_socket(
+    port: u16,
+    receive_buffer_bytes: usize,
+) -> Result<(UdpSocket, usize), SatIpError> {
+    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_recv_buffer_size(receive_buffer_bytes)?;
     // Linux may cap SO_RCVBUF below the requested value. Record the value the
@@ -238,7 +270,8 @@ impl RtspSession {
         let (rtp, rtp_receive_buffer_bytes) = bind_udp_socket(target.rtp_port, 32 * 1024 * 1024)?;
         let (rtcp, _) = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
         let mut control = timeout(target.timeout, TcpStream::connect(target.server))
-            .await.map_err(|_| SatIpError::Timeout)??;
+            .await
+            .map_err(|_| SatIpError::Timeout)??;
 
         let uri = params.satip_uri(target.server).to_string();
         let setup = format!(
@@ -250,7 +283,11 @@ impl RtspSession {
 
         let session_id = header(&response, "Session")
             .ok_or_else(|| SatIpError::Protocol("missing Session header".into()))?
-            .split(';').next().unwrap().trim().to_owned();
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .to_owned();
         let stream_id = header(&response, "com.ses.streamID")
             .ok_or_else(|| SatIpError::Protocol("missing com.ses.streamID header".into()))?
             .parse::<u32>()
@@ -258,7 +295,13 @@ impl RtspSession {
         let negotiated_transport = header(&response, "Transport").map(str::to_owned);
 
         let mut session = Self {
-            control: Arc::new(tokio::sync::Mutex::new(control)), target, cseq: AtomicU32::new(1), session_id, stream_id, rtp, rtcp,
+            control: Arc::new(tokio::sync::Mutex::new(control)),
+            target,
+            cseq: AtomicU32::new(1),
+            session_id,
+            stream_id,
+            rtp,
+            rtcp,
             rtp_receive_buffer_bytes,
             negotiated_transport,
             setup_request: setup,
@@ -270,13 +313,20 @@ impl RtspSession {
         Ok(session)
     }
 
-    pub fn stream_id(&self) -> u32 { self.stream_id }
-    pub fn session_id(&self) -> &str { &self.session_id }
+    pub fn stream_id(&self) -> u32 {
+        self.stream_id
+    }
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
 
     pub async fn play(&mut self) -> Result<(), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
-        let req = format!("PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
+        let req = format!(
+            "PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n",
+            self.session_id
+        );
         let mut control = self.control.lock().await;
         let response = exchange(&mut control, &req, self.target.timeout).await?;
         self.play_request = req;
@@ -307,10 +357,12 @@ impl RtspSession {
         let response = timeout(
             self.target.timeout,
             exchange(&mut control, &req, self.target.timeout),
-        ).await.map_err(|_| SatIpError::Timeout)??;
+        )
+        .await
+        .map_err(|_| SatIpError::Timeout)??;
         ensure_ok(&response)?;
-        if let Some(response_cseq) = header(&response, "CSeq")
-            .filter(|value| value.parse::<u32>().ok() != Some(cseq))
+        if let Some(response_cseq) =
+            header(&response, "CSeq").filter(|value| value.parse::<u32>().ok() != Some(cseq))
         {
             return Err(SatIpError::Protocol(format!(
                 "keepalive CSeq mismatch: sent {cseq}, received {response_cseq}"
@@ -332,8 +384,13 @@ impl RtspSession {
     /// The SAT>IP specification explicitly supports this without a new SETUP.
     pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
         let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
-            .await.map_err(|_| SatIpError::Timeout)??;
-        let query = params.satip_uri(self.target.server).query().unwrap_or("").to_owned();
+            .await
+            .map_err(|_| SatIpError::Timeout)??;
+        let query = params
+            .satip_uri(self.target.server)
+            .query()
+            .unwrap_or("")
+            .to_owned();
         let uri = format!("{}?{query}", self.stream_uri());
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
@@ -347,23 +404,37 @@ impl RtspSession {
     pub async fn teardown(&mut self) -> Result<(), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let uri = self.stream_uri();
-        let req = format!("TEARDOWN {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n", self.session_id);
+        let req = format!(
+            "TEARDOWN {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\n\r\n",
+            self.session_id
+        );
         let mut control = self.control.lock().await;
         let response = exchange(&mut control, &req, self.target.timeout).await?;
         ensure_ok(&response)
     }
 
-    pub async fn receive_rtcp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
+    pub async fn receive_rtcp(
+        &self,
+        buffer: &mut [u8],
+    ) -> Result<(usize, SocketAddr), std::io::Error> {
         self.rtcp.recv_from(buffer).await
     }
 
-    pub async fn receive_rtp(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), std::io::Error> {
+    pub async fn receive_rtp(
+        &self,
+        buffer: &mut [u8],
+    ) -> Result<(usize, SocketAddr), std::io::Error> {
         self.rtp.recv_from(buffer).await
     }
 
-    pub async fn receive_rtp_timeout(&self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), SatIpError> {
+    pub async fn receive_rtp_timeout(
+        &self,
+        buffer: &mut [u8],
+    ) -> Result<(usize, SocketAddr), SatIpError> {
         timeout(self.target.timeout, self.rtp.recv_from(buffer))
-            .await.map_err(|_| SatIpError::Timeout)?.map_err(SatIpError::Io)
+            .await
+            .map_err(|_| SatIpError::Timeout)?
+            .map_err(SatIpError::Io)
     }
 
     fn stream_uri(&self) -> String {
@@ -385,7 +456,9 @@ pub struct RtpPacket<'a> {
 impl<'a> RtpPacket<'a> {
     pub fn parse(packet: &'a [u8]) -> Result<Self, SatIpError> {
         if packet.len() < 12 {
-            return Err(SatIpError::Protocol("RTP packet is shorter than its fixed header".into()));
+            return Err(SatIpError::Protocol(
+                "RTP packet is shorter than its fixed header".into(),
+            ));
         }
         if packet[0] >> 6 != 2 {
             return Err(SatIpError::Protocol("unsupported RTP version".into()));
@@ -394,7 +467,8 @@ impl<'a> RtpPacket<'a> {
         let csrc_count = (packet[0] & 0x0f) as usize;
         let has_extension = packet[0] & 0x10 != 0;
         let has_padding = packet[0] & 0x20 != 0;
-        let mut payload_start = 12usize.checked_add(csrc_count * 4)
+        let mut payload_start = 12usize
+            .checked_add(csrc_count * 4)
             .ok_or_else(|| SatIpError::Protocol("RTP header length overflow".into()))?;
         if payload_start > packet.len() {
             return Err(SatIpError::Protocol("truncated RTP CSRC list".into()));
@@ -402,10 +476,14 @@ impl<'a> RtpPacket<'a> {
 
         if has_extension {
             if packet.len() < payload_start + 4 {
-                return Err(SatIpError::Protocol("truncated RTP extension header".into()));
+                return Err(SatIpError::Protocol(
+                    "truncated RTP extension header".into(),
+                ));
             }
-            let words = u16::from_be_bytes([packet[payload_start + 2], packet[payload_start + 3]]) as usize;
-            payload_start = payload_start.checked_add(4 + words * 4)
+            let words =
+                u16::from_be_bytes([packet[payload_start + 2], packet[payload_start + 3]]) as usize;
+            payload_start = payload_start
+                .checked_add(4 + words * 4)
                 .ok_or_else(|| SatIpError::Protocol("RTP extension length overflow".into()))?;
             if payload_start > packet.len() {
                 return Err(SatIpError::Protocol("truncated RTP extension data".into()));
@@ -434,18 +512,30 @@ impl<'a> RtpPacket<'a> {
     /// Return MPEG-TS payload from an RFC 2250 / SAT>IP RTP packet.
     pub fn mpeg_ts(&self) -> Result<&'a [u8], SatIpError> {
         if self.payload_type != 33 {
-            return Err(SatIpError::Protocol(format!("expected MPEG-TS RTP payload type 33, received {}", self.payload_type)));
+            return Err(SatIpError::Protocol(format!(
+                "expected MPEG-TS RTP payload type 33, received {}",
+                self.payload_type
+            )));
         }
         if self.payload.is_empty() || !self.payload.len().is_multiple_of(188) {
-            return Err(SatIpError::Protocol("RTP payload is not a whole number of 188-byte TS packets".into()));
+            return Err(SatIpError::Protocol(
+                "RTP payload is not a whole number of 188-byte TS packets".into(),
+            ));
         }
-        if self.payload.as_chunks::<188>().0.iter().any(|ts| ts[0] != 0x47) {
-            return Err(SatIpError::Protocol("MPEG-TS sync byte 0x47 is missing".into()));
+        if self
+            .payload
+            .as_chunks::<188>()
+            .0
+            .iter()
+            .any(|ts| ts[0] != 0x47)
+        {
+            return Err(SatIpError::Protocol(
+                "MPEG-TS sync byte 0x47 is missing".into(),
+            ));
         }
         Ok(self.payload)
     }
 }
-
 
 /// Result of inserting one RTP payload into a bounded reorder window.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -501,17 +591,22 @@ impl RtpReorderBuffer {
         if distance >= 0x8000 {
             return RtpReorderResult::default();
         }
-        self.pending.entry(sequence).or_insert_with(|| PendingRtpPayload {
-            payload: payload.to_vec(),
-            arrived: Instant::now(),
-        });
+        self.pending
+            .entry(sequence)
+            .or_insert_with(|| PendingRtpPayload {
+                payload: payload.to_vec(),
+                arrived: Instant::now(),
+            });
 
         let mut result = RtpReorderResult::default();
         self.drain_ready(Instant::now(), &mut result);
 
         if self.pending.len() >= self.max_pending && !self.pending.is_empty() {
             let expected = self.expected.unwrap();
-            let next = self.pending.keys().copied()
+            let next = self
+                .pending
+                .keys()
+                .copied()
                 .min_by_key(|sequence| sequence.wrapping_sub(expected));
             if let Some(next) = next {
                 if next != expected {
@@ -526,9 +621,11 @@ impl RtpReorderBuffer {
 
     fn drain_ready(&mut self, now: Instant, result: &mut RtpReorderResult) {
         while let Some(expected) = self.expected {
-            if self.pending.get(&expected).is_some_and(|packet|
-                now.saturating_duration_since(packet.arrived) < self.latency
-            ) {
+            if self
+                .pending
+                .get(&expected)
+                .is_some_and(|packet| now.saturating_duration_since(packet.arrived) < self.latency)
+            {
                 break;
             }
             if let Some(packet) = self.pending.remove(&expected) {
@@ -544,9 +641,13 @@ impl RtpReorderBuffer {
             if self.latency.is_zero() {
                 break;
             }
-            let next = self.pending.iter()
+            let next = self
+                .pending
+                .iter()
                 .min_by_key(|(sequence, _)| sequence.wrapping_sub(expected));
-            let Some((next_sequence, next_packet)) = next else { break; };
+            let Some((next_sequence, next_packet)) = next else {
+                break;
+            };
             if now.saturating_duration_since(next_packet.arrived) < self.latency {
                 break;
             }
@@ -557,7 +658,9 @@ impl RtpReorderBuffer {
 
     fn drain_ready_force(&mut self, output: &mut Vec<Vec<u8>>) {
         while let Some(expected) = self.expected {
-            let Some(packet) = self.pending.remove(&expected) else { break; };
+            let Some(packet) = self.pending.remove(&expected) else {
+                break;
+            };
             output.push(packet.payload);
             self.expected = Some(expected.wrapping_add(1));
         }
@@ -573,7 +676,10 @@ struct PortReservation {
 
 impl PortReservation {
     fn new(port: u16, available_ports: Arc<Mutex<Vec<u16>>>) -> Self {
-        Self { port: Some(port), available_ports }
+        Self {
+            port: Some(port),
+            available_ports,
+        }
     }
 
     fn release(mut self) -> u16 {
@@ -584,7 +690,10 @@ impl PortReservation {
 impl Drop for PortReservation {
     fn drop(&mut self) {
         let _ = self.port.take().and_then(|port| {
-            self.available_ports.lock().ok().map(|mut ports| ports.push(port))
+            self.available_ports
+                .lock()
+                .ok()
+                .map(|mut ports| ports.push(port))
         });
     }
 }
@@ -607,15 +716,24 @@ impl TunerPool {
         Self::new(server, count, first_rtp_port)
     }
 
-    pub fn new(server: SocketAddr, max_tuners: usize, first_rtp_port: u16) -> Result<Self, SatIpError> {
+    pub fn new(
+        server: SocketAddr,
+        max_tuners: usize,
+        first_rtp_port: u16,
+    ) -> Result<Self, SatIpError> {
         if max_tuners == 0 {
-            return Err(SatIpError::Protocol("tuner pool must contain at least one tuner".into()));
+            return Err(SatIpError::Protocol(
+                "tuner pool must contain at least one tuner".into(),
+            ));
         }
         let mut ports = Vec::with_capacity(max_tuners);
         for index in 0..max_tuners {
-            let offset = u16::try_from(index).ok().and_then(|n| n.checked_mul(2))
+            let offset = u16::try_from(index)
+                .ok()
+                .and_then(|n| n.checked_mul(2))
                 .ok_or_else(|| SatIpError::Protocol("too many tuner slots".into()))?;
-            let port = first_rtp_port.checked_add(offset)
+            let port = first_rtp_port
+                .checked_add(offset)
                 .ok_or_else(|| SatIpError::Protocol("RTP port range overflows".into()))?;
             if port == 0 || port == u16::MAX {
                 return Err(SatIpError::Protocol("invalid RTP/RTCP port pair".into()));
@@ -642,9 +760,15 @@ impl TunerPool {
     }
 
     pub async fn tune(&self, params: &DvbCParams) -> Result<TunerLease, SatIpError> {
-        let permit = self.permits.clone().acquire_owned().await
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
             .map_err(|_| SatIpError::Protocol("tuner pool is closed".into()))?;
-        let port = self.available_ports.lock()
+        let port = self
+            .available_ports
+            .lock()
             .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
             .pop()
             .ok_or_else(|| SatIpError::Protocol("tuner port allocator is empty".into()))?;
@@ -658,8 +782,10 @@ impl TunerPool {
         let session = RtspSession::tune(target, params).await?;
         let port = reservation.release();
         Ok(TunerLease {
-            session: Some(session), port: Some(port),
-            available_ports: self.available_ports.clone(), _permit: permit,
+            session: Some(session),
+            port: Some(port),
+            available_ports: self.available_ports.clone(),
+            _permit: permit,
         })
     }
 
@@ -673,7 +799,9 @@ impl TunerPool {
                 return Err(SatIpError::Protocol("tuner pool is closed".into()));
             }
         };
-        let port = self.available_ports.lock()
+        let port = self
+            .available_ports
+            .lock()
             .map_err(|_| SatIpError::Protocol("tuner port allocator is poisoned".into()))?
             .pop()
             .ok_or_else(|| SatIpError::Protocol("tuner port allocator is empty".into()))?;
@@ -683,8 +811,10 @@ impl TunerPool {
         let session = RtspSession::tune(target, params).await?;
         let port = reservation.release();
         Ok(Some(TunerLease {
-            session: Some(session), port: Some(port),
-            available_ports: self.available_ports.clone(), _permit: permit,
+            session: Some(session),
+            port: Some(port),
+            available_ports: self.available_ports.clone(),
+            _permit: permit,
         }))
     }
 }
@@ -698,8 +828,12 @@ pub struct TunerLease {
 }
 
 impl TunerLease {
-    pub fn session(&self) -> &RtspSession { self.session.as_ref().expect("lease session is present") }
-    pub fn session_mut(&mut self) -> &mut RtspSession { self.session.as_mut().expect("lease session is present") }
+    pub fn session(&self) -> &RtspSession {
+        self.session.as_ref().expect("lease session is present")
+    }
+    pub fn session_mut(&mut self) -> &mut RtspSession {
+        self.session.as_mut().expect("lease session is present")
+    }
 
     pub async fn teardown(mut self) -> Result<(), SatIpError> {
         // Channel changes must not wait for a slow or missing TEARDOWN reply.
@@ -720,53 +854,87 @@ impl TunerLease {
 impl Drop for TunerLease {
     fn drop(&mut self) {
         let _ = self.port.take().and_then(|port| {
-            self.available_ports.lock().ok().map(|mut ports| ports.push(port))
+            self.available_ports
+                .lock()
+                .ok()
+                .map(|mut ports| ports.push(port))
         });
     }
 }
 
 /// Query RTSP DESCRIBE and read the DVB-C frontend count from the
 /// SAT>IP SDP session line: s=SatIPServer:1 <sat>,<terr>,<cable>.
-pub async fn discover_dvbc_frontends(server: SocketAddr, wait: Duration) -> Result<usize, SatIpError> {
+pub async fn discover_dvbc_frontends(
+    server: SocketAddr,
+    wait: Duration,
+) -> Result<usize, SatIpError> {
     let mut control = timeout(wait, TcpStream::connect(server))
-        .await.map_err(|_| SatIpError::Timeout)??;
-    let request = format!(
-        "DESCRIBE rtsp://{server}/ RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n"
-    );
+        .await
+        .map_err(|_| SatIpError::Timeout)??;
+    let request =
+        format!("DESCRIBE rtsp://{server}/ RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n");
     let response = exchange(&mut control, &request, wait).await?;
     ensure_ok(&response)?;
-    let body = response.split_once("\r\n\r\n")
+    let body = response
+        .split_once("\r\n\r\n")
         .map(|(_, body)| body)
         .ok_or_else(|| SatIpError::Protocol("SAT>IP DESCRIBE response has no SDP body".into()))?;
-    let line = body.lines().map(str::trim).find(|line| line.starts_with("s=SatIPServer:"))
-        .ok_or_else(|| SatIpError::Protocol("SAT>IP SDP does not advertise frontend capacity".into()))?;
-    let (_, counts) = line.split_once(char::is_whitespace)
+    let line = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("s=SatIPServer:"))
+        .ok_or_else(|| {
+            SatIpError::Protocol("SAT>IP SDP does not advertise frontend capacity".into())
+        })?;
+    let (_, counts) = line
+        .split_once(char::is_whitespace)
         .ok_or_else(|| SatIpError::Protocol("invalid SAT>IP frontend declaration".into()))?;
     let mut values = counts.split(',').map(str::trim);
-    let _satellite = values.next().ok_or_else(|| SatIpError::Protocol("missing satellite frontend count".into()))?;
-    let _terrestrial = values.next().ok_or_else(|| SatIpError::Protocol("missing terrestrial frontend count".into()))?;
-    let cable = values.next().ok_or_else(|| SatIpError::Protocol("missing cable frontend count".into()))?;
-    let count = cable.parse::<usize>()
+    let _satellite = values
+        .next()
+        .ok_or_else(|| SatIpError::Protocol("missing satellite frontend count".into()))?;
+    let _terrestrial = values
+        .next()
+        .ok_or_else(|| SatIpError::Protocol("missing terrestrial frontend count".into()))?;
+    let cable = values
+        .next()
+        .ok_or_else(|| SatIpError::Protocol("missing cable frontend count".into()))?;
+    let count = cable
+        .parse::<usize>()
         .map_err(|_| SatIpError::Protocol("invalid DVB-C frontend count in SAT>IP SDP".into()))?;
     if count == 0 {
-        return Err(SatIpError::Protocol("SAT>IP server advertises no DVB-C frontends".into()));
+        return Err(SatIpError::Protocol(
+            "SAT>IP server advertises no DVB-C frontends".into(),
+        ));
     }
     Ok(count)
 }
 
-async fn exchange(stream: &mut TcpStream, request: &str, wait: Duration) -> Result<String, SatIpError> {
+async fn exchange(
+    stream: &mut TcpStream,
+    request: &str,
+    wait: Duration,
+) -> Result<String, SatIpError> {
     stream.write_all(request.as_bytes()).await?;
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0u8; 2048];
     loop {
-        let count = timeout(wait, stream.read(&mut chunk)).await.map_err(|_| SatIpError::Timeout)??;
-        if count == 0 { break; }
+        let count = timeout(wait, stream.read(&mut chunk))
+            .await
+            .map_err(|_| SatIpError::Timeout)??;
+        if count == 0 {
+            break;
+        }
         response.extend_from_slice(&chunk[..count]);
         if response.windows(4).any(|w| w == b"\r\n\r\n") {
             let text = String::from_utf8_lossy(&response).into_owned();
-            let content_length = header(&text, "Content-Length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let content_length = header(&text, "Content-Length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
             let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-            if response.len() >= header_end + content_length { break; }
+            if response.len() >= header_end + content_length {
+                break;
+            }
         }
         if response.len() > 64 * 1024 {
             return Err(SatIpError::Protocol("response exceeds 64 KiB".into()));
@@ -784,7 +952,11 @@ fn header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
 
 fn ensure_ok(response: &str) -> Result<(), SatIpError> {
     let status = response.lines().next().unwrap_or_default();
-    if status.contains(" 200 ") { Ok(()) } else { Err(SatIpError::Rejected(status.to_owned())) }
+    if status.contains(" 200 ") {
+        Ok(())
+    } else {
+        Err(SatIpError::Rejected(status.to_owned()))
+    }
 }
 
 #[cfg(test)]
@@ -795,9 +967,15 @@ mod tests {
     fn parses_satip_dvbc_frontend_count() {
         let response = "RTSP/1.0 200 OK\r\nContent-Type: application/sdp\r\n\r\nv=0\r\ns=SatIPServer:1 0,0,4\r\n";
         let body = response.split_once("\r\n\r\n").unwrap().1;
-        let line = body.lines().find(|line| line.starts_with("s=SatIPServer:")).unwrap();
+        let line = body
+            .lines()
+            .find(|line| line.starts_with("s=SatIPServer:"))
+            .unwrap();
         let (_, counts) = line.split_once(char::is_whitespace).unwrap();
-        assert_eq!(counts.split(',').nth(2).unwrap().parse::<usize>().unwrap(), 4);
+        assert_eq!(
+            counts.split(',').nth(2).unwrap().parse::<usize>().unwrap(),
+            4
+        );
     }
 
     #[test]
@@ -825,7 +1003,10 @@ mod tests {
         let mut reorder = RtpReorderBuffer::new(8);
         assert_eq!(reorder.push(10, b"a").payloads, vec![b"a".to_vec()]);
         assert!(reorder.push(12, b"c").payloads.is_empty());
-        assert_eq!(reorder.push(11, b"b").payloads, vec![b"b".to_vec(), b"c".to_vec()]);
+        assert_eq!(
+            reorder.push(11, b"b").payloads,
+            vec![b"b".to_vec(), b"c".to_vec()]
+        );
         assert!(reorder.push(11, b"duplicate").payloads.is_empty());
     }
 
@@ -834,7 +1015,10 @@ mod tests {
         let mut reorder = RtpReorderBuffer::new(8);
         assert_eq!(reorder.push(u16::MAX, b"a").payloads, vec![b"a".to_vec()]);
         assert!(reorder.push(1, b"c").payloads.is_empty());
-        assert_eq!(reorder.push(0, b"b").payloads, vec![b"b".to_vec(), b"c".to_vec()]);
+        assert_eq!(
+            reorder.push(0, b"b").payloads,
+            vec![b"b".to_vec(), b"c".to_vec()]
+        );
     }
 
     #[test]
@@ -860,17 +1044,30 @@ mod tests {
     #[test]
     fn builds_dvbc_satip_uri() {
         let params = DvbCParams {
-            source: 1, frequency_mhz: 240, symbol_rate: 6900,
-            modulation: "256qam".into(), pids: "all".into(), parameters: Vec::new(),
+            source: 1,
+            frequency_mhz: 240,
+            symbol_rate: 6900,
+            modulation: "256qam".into(),
+            pids: "all".into(),
+            parameters: Vec::new(),
         };
         let uri = params.satip_uri("192.168.42.1:554".parse().unwrap());
-        assert_eq!(uri.query_pairs().find(|(k, _)| k == "msys").unwrap().1, "dvbc");
-        assert_eq!(uri.query_pairs().find(|(k, _)| k == "freq").unwrap().1, "240");
+        assert_eq!(
+            uri.query_pairs().find(|(k, _)| k == "msys").unwrap().1,
+            "dvbc"
+        );
+        assert_eq!(
+            uri.query_pairs().find(|(k, _)| k == "freq").unwrap().1,
+            "240"
+        );
     }
 
     #[test]
     fn reads_dvbc_tuning_from_generic_m3u_url() {
-        let url = Url::parse("rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc&sr=6900&mtype=256qam&pids=all").unwrap();
+        let url = Url::parse(
+            "rtsp://192.168.42.1:554/?src=1&freq=240&msys=dvbc&sr=6900&mtype=256qam&pids=all",
+        )
+        .unwrap();
         let params = DvbCParams::from_satip_url(&url).unwrap().unwrap();
         assert_eq!(params.frequency_mhz, 240);
         assert_eq!(params.symbol_rate, 6900);
@@ -886,7 +1083,10 @@ mod tests {
         assert_eq!(pairs.get("avm").map(String::as_str), Some("1"));
         assert_eq!(pairs.get("bw").map(String::as_str), Some("8"));
         assert_eq!(pairs.get("specinv").map(String::as_str), Some("0"));
-        assert_eq!(pairs.get("pids").map(String::as_str), Some("0,16,17,18,20,5100"));
+        assert_eq!(
+            pairs.get("pids").map(String::as_str),
+            Some("0,16,17,18,20,5100")
+        );
         assert!(setup_uri.as_str().contains("pids=0,16,17,18,20,5100"));
         assert!(!setup_uri.as_str().contains("%2C"));
     }
@@ -956,8 +1156,12 @@ mod tests {
         let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 1, 15000).unwrap();
         let occupied = pool.permits.clone().acquire_owned().await.unwrap();
         let params = DvbCParams {
-            source: 1, frequency_mhz: 240, symbol_rate: 6900,
-            modulation: "256qam".into(), pids: "0,18".into(), parameters: Vec::new(),
+            source: 1,
+            frequency_mhz: 240,
+            symbol_rate: 6900,
+            modulation: "256qam".into(),
+            pids: "0,18".into(),
+            parameters: Vec::new(),
         };
         assert!(pool.try_tune(&params).await.unwrap().is_none());
         drop(occupied);

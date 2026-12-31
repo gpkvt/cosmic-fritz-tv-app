@@ -24,13 +24,13 @@ impl Programme {
     }
 }
 
-
 /// Maximum start-time drift tolerated when identifying the same programme
 /// across XMLTV providers and DVB EIT.
 pub const EPG_DUPLICATE_START_TOLERANCE_SECONDS: i64 = 5 * 60;
 
 fn normalized_programme_text(value: &str) -> String {
-    value.chars()
+    value
+        .chars()
         .filter(|character| character.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
@@ -46,13 +46,24 @@ pub fn programmes_are_duplicates(left: &Programme, right: &Programme) -> bool {
         return false;
     }
 
-    let left_subtitle = left.subtitle.as_deref().map(normalized_programme_text).unwrap_or_default();
-    let right_subtitle = right.subtitle.as_deref().map(normalized_programme_text).unwrap_or_default();
+    let left_subtitle = left
+        .subtitle
+        .as_deref()
+        .map(normalized_programme_text)
+        .unwrap_or_default();
+    let right_subtitle = right
+        .subtitle
+        .as_deref()
+        .map(normalized_programme_text)
+        .unwrap_or_default();
     if !left_subtitle.is_empty() && !right_subtitle.is_empty() && left_subtitle != right_subtitle {
         return false;
     }
 
-    let overlap = left.end.min(right.end).saturating_sub(left.start.max(right.start));
+    let overlap = left
+        .end
+        .min(right.end)
+        .saturating_sub(left.start.max(right.start));
     let shorter_duration = left.duration_seconds().min(right.duration_seconds());
     shorter_duration > 0 && overlap.saturating_mul(2) >= shorter_duration
 }
@@ -61,16 +72,33 @@ pub fn programmes_are_duplicates(left: &Programme, right: &Programme) -> bool {
 /// useful programme metadata. The earliest reported start is kept on ties.
 pub fn deduplicate_programmes(mut programmes: Vec<Programme>) -> Vec<Programme> {
     programmes.sort_by(|left, right| {
-        left.channel_id.cmp(&right.channel_id).then(left.start.cmp(&right.start))
+        left.channel_id
+            .cmp(&right.channel_id)
+            .then(left.start.cmp(&right.start))
     });
 
     let mut unique: Vec<Programme> = Vec::with_capacity(programmes.len());
     for programme in programmes {
-        if let Some(existing) = unique.iter_mut().find(|existing| programmes_are_duplicates(existing, &programme)) {
+        if let Some(existing) = unique
+            .iter_mut()
+            .find(|existing| programmes_are_duplicates(existing, &programme))
+        {
             let metadata_score = |entry: &Programme| {
-                (entry.subtitle.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize)
-                    + (entry.description.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize) * 2
-                    + (entry.category.as_deref().is_some_and(|value| !value.trim().is_empty()) as usize)
+                (entry
+                    .subtitle
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()) as usize)
+                    + (entry
+                        .description
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                        as usize)
+                        * 2
+                    + (entry
+                        .category
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                        as usize)
             };
             if metadata_score(&programme) > metadata_score(existing) {
                 *existing = programme;
@@ -91,7 +119,10 @@ pub struct EpgGuide {
 
 impl EpgGuide {
     pub fn insert(&mut self, programme: Programme) {
-        let entries = self.by_channel.entry(programme.channel_id.clone()).or_default();
+        let entries = self
+            .by_channel
+            .entry(programme.channel_id.clone())
+            .or_default();
         if let Some(existing) = entries.iter_mut().find(|p| p.id == programme.id) {
             *existing = programme;
         } else {
@@ -102,11 +133,17 @@ impl EpgGuide {
     }
 
     pub fn now(&self, channel_id: &str, timestamp: i64) -> Option<&Programme> {
-        self.by_channel.get(channel_id)?.iter().find(|p| p.contains(timestamp))
+        self.by_channel
+            .get(channel_id)?
+            .iter()
+            .find(|p| p.contains(timestamp))
     }
 
     pub fn next(&self, channel_id: &str, timestamp: i64) -> Option<&Programme> {
-        self.by_channel.get(channel_id)?.iter().find(|p| p.start >= timestamp)
+        self.by_channel
+            .get(channel_id)?
+            .iter()
+            .find(|p| p.start >= timestamp)
     }
 
     pub fn search(&self, query: &str) -> Vec<&Programme> {
@@ -114,15 +151,26 @@ impl EpgGuide {
         if query.is_empty() {
             return Vec::new();
         }
-        self.by_channel.values().flatten()
-            .filter(|p| p.title.to_lowercase().contains(&query)
-                || p.subtitle.as_deref().is_some_and(|s| s.to_lowercase().contains(&query))
-                || p.description.as_deref().is_some_and(|s| s.to_lowercase().contains(&query)))
+        self.by_channel
+            .values()
+            .flatten()
+            .filter(|p| {
+                p.title.to_lowercase().contains(&query)
+                    || p.subtitle
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(&query))
+                    || p.description
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(&query))
+            })
             .collect()
     }
 
     pub fn channel_programmes(&self, channel_id: &str) -> &[Programme] {
-        self.by_channel.get(channel_id).map(Vec::as_slice).unwrap_or(&[])
+        self.by_channel
+            .get(channel_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 }
 
@@ -132,8 +180,14 @@ mod tests {
 
     fn programme(id: &str, start: i64, end: i64, title: &str) -> Programme {
         Programme {
-            id: id.into(), channel_id: "news".into(), title: title.into(),
-            subtitle: None, description: None, category: None, start, end,
+            id: id.into(),
+            channel_id: "news".into(),
+            title: title.into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start,
+            end,
         }
     }
 
@@ -156,7 +210,10 @@ mod tests {
         let filtered = deduplicate_programmes(vec![first, second]);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, "eit");
-        assert_eq!(filtered[0].description.as_deref(), Some("Full programme description"));
+        assert_eq!(
+            filtered[0].description.as_deref(),
+            Some("Full programme description")
+        );
     }
 
     #[test]
@@ -171,7 +228,10 @@ mod tests {
 
         assert!(!programmes_are_duplicates(&first, &other_channel));
         assert!(!programmes_are_duplicates(&first_episode, &other_episode));
-        assert_eq!(deduplicate_programmes(vec![first_episode, other_episode, other_channel]).len(), 3);
+        assert_eq!(
+            deduplicate_programmes(vec![first_episode, other_episode, other_channel]).len(),
+            3
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
-use std::path::Path;
 use fritz_tv_core::{Channel, Playlist, Programme};
 use rusqlite::{Connection, OptionalExtension, params};
-use url::Url;
+use std::path::Path;
 use thiserror::Error;
+use url::Url;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -46,13 +46,17 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        let store = Self { connection: Connection::open(path)? };
+        let store = Self {
+            connection: Connection::open(path)?,
+        };
         store.initialize()?;
         Ok(store)
     }
 
     pub fn in_memory() -> Result<Self, StoreError> {
-        let store = Self { connection: Connection::open_in_memory()? };
+        let store = Self {
+            connection: Connection::open_in_memory()?,
+        };
         store.initialize()?;
         Ok(store)
     }
@@ -134,25 +138,30 @@ impl Store {
         )?;
         let has_options: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name='options_json'",
-            [], |row| row.get(0)
+            [],
+            |row| row.get(0),
         )?;
         if has_options == 0 {
             self.connection.execute(
-                "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'", []
+                "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'",
+                [],
             )?;
         }
         let has_rule_search_title: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='search_title'",
-            [], |row| row.get(0)
+            [],
+            |row| row.get(0),
         )?;
         if has_rule_search_title == 0 {
             self.connection.execute(
-                "ALTER TABLE recording_rules ADD COLUMN search_title TEXT NOT NULL DEFAULT ''", []
+                "ALTER TABLE recording_rules ADD COLUMN search_title TEXT NOT NULL DEFAULT ''",
+                [],
             )?;
         }
         let has_rule_weekday: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='weekday'",
-            [], |row| row.get(0)
+            [],
+            |row| row.get(0),
         )?;
         if has_rule_weekday == 0 {
             self.connection.execute(
@@ -161,22 +170,26 @@ impl Store {
         }
         // Existing rules retain their exact historical title and all-days behavior.
         self.connection.execute(
-            "UPDATE recording_rules SET search_title=title WHERE search_title=''", []
+            "UPDATE recording_rules SET search_title=title WHERE search_title=''",
+            [],
         )?;
 
         let has_notified: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('reminders') WHERE name='notified_at'",
-            [], |row| row.get(0)
+            [],
+            |row| row.get(0),
         )?;
         if has_notified == 0 {
-            self.connection.execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
+            self.connection
+                .execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
         // Upgrade existing schedules to the single programme-guide policy:
         // fifteen minutes before and thirty minutes after each programme.
         // Rebuild the table because SQLite cannot alter an existing CHECK constraint.
         let schedule_sql: String = self.connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='scheduled_recordings'",
-            [], |row| row.get(0)
+            [],
+            |row| row.get(0),
         )?;
         if schedule_sql.contains("IN (300, 600)") {
             self.connection.execute_batch(
@@ -210,7 +223,8 @@ impl Store {
         // Pending jobs are safe to update; never alter a recording already underway.
         self.connection.execute(
             "UPDATE scheduled_recordings SET pre_roll_seconds=900, post_roll_seconds=1800
-             WHERE status='pending'", []
+             WHERE status='pending'",
+            [],
         )?;
         self.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS series_recording_occurrences (
@@ -252,7 +266,9 @@ impl Store {
             [source],
         )?;
         let playlist_id: i64 = tx.query_row(
-            "SELECT id FROM playlists WHERE source = ?1", [source], |row| row.get(0)
+            "SELECT id FROM playlists WHERE source = ?1",
+            [source],
+            |row| row.get(0),
         )?;
         tx.execute("DELETE FROM channels WHERE playlist_id = ?1", [playlist_id])?;
 
@@ -264,9 +280,15 @@ impl Store {
             )?;
             for (position, channel) in playlist.channels.iter().enumerate() {
                 insert.execute(params![
-                    playlist_id, position as i64, channel.name, channel.url.as_str(), "tv",
-                    channel.group, channel.logo.as_ref().map(|u| u.as_str()),
-                    channel.tvg_id, serde_json::to_string(&channel.attributes)?,
+                    playlist_id,
+                    position as i64,
+                    channel.name,
+                    channel.url.as_str(),
+                    "tv",
+                    channel.group,
+                    channel.logo.as_ref().map(|u| u.as_str()),
+                    channel.tvg_id,
+                    serde_json::to_string(&channel.attributes)?,
                     serde_json::to_string(&channel.options)?
                 ])?;
             }
@@ -288,32 +310,45 @@ impl Store {
     pub fn load_channels(&self) -> Result<Vec<Channel>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT name, url, group_name, logo, tvg_id, attributes_json, options_json
-             FROM channels WHERE kind = 'tv' ORDER BY playlist_id, position"
+             FROM channels WHERE kind = 'tv' ORDER BY playlist_id, position",
         )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?, row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?, row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
 
-        rows.into_iter().map(|(name, raw_url, group, logo, tvg_id, attributes, options)| {
-            Ok(Channel {
-                name,
-                url: Url::parse(&raw_url)?,
-                group,
-                logo: logo.map(|value| Url::parse(&value)).transpose()?,
-                tvg_id,
-                attributes: serde_json::from_str(&attributes)?,
-                options: serde_json::from_str(&options)?,
-            })
-        }).collect()
+        rows.into_iter()
+            .map(
+                |(name, raw_url, group, logo, tvg_id, attributes, options)| {
+                    Ok(Channel {
+                        name,
+                        url: Url::parse(&raw_url)?,
+                        group,
+                        logo: logo.map(|value| Url::parse(&value)).transpose()?,
+                        tvg_id,
+                        attributes: serde_json::from_str(&attributes)?,
+                        options: serde_json::from_str(&options)?,
+                    })
+                },
+            )
+            .collect()
     }
 
     pub fn channel_count(&self) -> Result<u64, StoreError> {
-        let count: i64 = self.connection.query_row("SELECT COUNT(*) FROM channels WHERE kind = 'tv'", [], |row| row.get(0))?;
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM channels WHERE kind = 'tv'",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(count.max(0) as u64)
     }
 
@@ -359,33 +394,61 @@ impl Store {
                  SELECT id FROM programmes
                  WHERE channel_id=?2 AND starts_at=?3 AND ends_at=?4 AND id<>?1
              )",
-            params![programme.id, programme.channel_id, programme.start, programme.end],
+            params![
+                programme.id,
+                programme.channel_id,
+                programme.start,
+                programme.end
+            ],
         )?;
         self.connection.execute(
             "DELETE FROM reminders WHERE programme_id IN (
                  SELECT id FROM programmes
                  WHERE channel_id=?1 AND starts_at=?2 AND ends_at=?3 AND id<>?4
              )",
-            params![programme.channel_id, programme.start, programme.end, programme.id],
+            params![
+                programme.channel_id,
+                programme.start,
+                programme.end,
+                programme.id
+            ],
         )?;
         self.connection.execute(
             "DELETE FROM programmes
              WHERE channel_id=?1 AND starts_at=?2 AND ends_at=?3 AND id<>?4",
-            params![programme.channel_id, programme.start, programme.end, programme.id],
+            params![
+                programme.channel_id,
+                programme.start,
+                programme.end,
+                programme.id
+            ],
         )?;
         self.upsert_programme(programme)
     }
 
-    pub fn programme_now(&self, channel_id: &str, timestamp: i64) -> Result<Option<Programme>, StoreError> {
-        self.connection.query_row(
-            "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at
+    pub fn programme_now(
+        &self,
+        channel_id: &str,
+        timestamp: i64,
+    ) -> Result<Option<Programme>, StoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, channel_id, title, subtitle, description, category, starts_at, ends_at
              FROM programmes WHERE channel_id=?1 AND starts_at<=?2 AND ends_at>?2
              ORDER BY starts_at LIMIT 1",
-            params![channel_id, timestamp], programme_from_row,
-        ).optional().map_err(StoreError::from)
+                params![channel_id, timestamp],
+                programme_from_row,
+            )
+            .optional()
+            .map_err(StoreError::from)
     }
 
-    pub fn set_reminder(&self, programme_id: &str, channel_id: &str, notify_at: i64) -> Result<(), StoreError> {
+    pub fn set_reminder(
+        &self,
+        programme_id: &str,
+        channel_id: &str,
+        notify_at: i64,
+    ) -> Result<(), StoreError> {
         self.connection.execute(
             "INSERT INTO reminders(programme_id, channel_id, notify_at, enabled)
              VALUES (?1, ?2, ?3, 1)
@@ -432,12 +495,18 @@ impl Store {
         drop(statement);
 
         let unique = fritz_tv_core::deduplicate_programmes(programmes.clone());
-        let retained_ids: std::collections::HashSet<&str> =
-            unique.iter().map(|programme| programme.id.as_str()).collect();
-        for duplicate in programmes.iter().filter(|programme| !retained_ids.contains(programme.id.as_str())) {
-            if let Some(replacement) = unique.iter().find(|candidate|
-                fritz_tv_core::programmes_are_duplicates(candidate, duplicate)
-            ) {
+        let retained_ids: std::collections::HashSet<&str> = unique
+            .iter()
+            .map(|programme| programme.id.as_str())
+            .collect();
+        for duplicate in programmes
+            .iter()
+            .filter(|programme| !retained_ids.contains(programme.id.as_str()))
+        {
+            if let Some(replacement) = unique
+                .iter()
+                .find(|candidate| fritz_tv_core::programmes_are_duplicates(candidate, duplicate))
+            {
                 // Preserve an existing reminder when duplicate provider rows
                 // collapse to the same broadcast.
                 self.connection.execute(
@@ -445,8 +514,12 @@ impl Store {
                     params![replacement.id, duplicate.id],
                 )?;
             }
-            self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [&duplicate.id])?;
-            self.connection.execute("DELETE FROM programmes WHERE id=?1", [&duplicate.id])?;
+            self.connection.execute(
+                "DELETE FROM reminders WHERE programme_id=?1",
+                [&duplicate.id],
+            )?;
+            self.connection
+                .execute("DELETE FROM programmes WHERE id=?1", [&duplicate.id])?;
         }
         Ok(unique)
     }
@@ -468,21 +541,35 @@ impl Store {
     /// Insert a series-rule occurrence only when it has not already been
     /// scheduled. Repeated EPG refreshes must never reset a recording that is
     /// already starting, recording, completed, failed, or missed.
-    pub fn schedule_recording_if_absent(&self, job: &ScheduledRecording) -> Result<bool, StoreError> {
+    pub fn schedule_recording_if_absent(
+        &self,
+        job: &ScheduledRecording,
+    ) -> Result<bool, StoreError> {
         Ok(self.connection.execute(
             "INSERT OR IGNORE INTO scheduled_recordings
              (programme_id, channel_id, title, raw_url, starts_at, ends_at,
               pre_roll_seconds, post_roll_seconds, status, recording_path, error)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
-            params![job.programme_id, job.channel_id, job.title, job.raw_url,
-                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+            params![
+                job.programme_id,
+                job.channel_id,
+                job.title,
+                job.raw_url,
+                job.starts_at,
+                job.ends_at,
+                job.pre_roll_seconds,
+                job.post_roll_seconds
+            ],
         )? > 0)
     }
 
     /// Insert a series occurrence and retain its rule identity so rule edits can
     /// safely remove only pending jobs created by that rule (never one-off jobs).
     pub fn schedule_series_recording_if_absent(
-        &self, job: &ScheduledRecording, rule_channel_id: &str, rule_title: &str,
+        &self,
+        job: &ScheduledRecording,
+        rule_channel_id: &str,
+        rule_title: &str,
     ) -> Result<bool, StoreError> {
         let tx = self.connection.unchecked_transaction()?;
         let inserted = tx.execute(
@@ -490,8 +577,16 @@ impl Store {
              (programme_id, channel_id, title, raw_url, starts_at, ends_at,
               pre_roll_seconds, post_roll_seconds, status, recording_path, error)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
-            params![job.programme_id, job.channel_id, job.title, job.raw_url,
-                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+            params![
+                job.programme_id,
+                job.channel_id,
+                job.title,
+                job.raw_url,
+                job.starts_at,
+                job.ends_at,
+                job.pre_roll_seconds,
+                job.post_roll_seconds
+            ],
         )? > 0;
         if inserted {
             tx.execute(
@@ -507,7 +602,9 @@ impl Store {
     /// Remove future pending occurrences owned by one rule. Active and terminal
     /// recordings, as well as unrelated one-off schedules, remain untouched.
     pub fn clear_pending_series_occurrences(
-        &self, rule_channel_id: &str, rule_title: &str,
+        &self,
+        rule_channel_id: &str,
+        rule_title: &str,
     ) -> Result<usize, StoreError> {
         let tx = self.connection.unchecked_transaction()?;
         let removed = tx.execute(
@@ -520,7 +617,8 @@ impl Store {
         )?;
         tx.execute(
             "DELETE FROM series_recording_occurrences
-             WHERE programme_id NOT IN (SELECT programme_id FROM scheduled_recordings)", [],
+             WHERE programme_id NOT IN (SELECT programme_id FROM scheduled_recordings)",
+            [],
         )?;
         tx.commit()?;
         Ok(removed)
@@ -545,11 +643,18 @@ impl Store {
 
     pub fn cancel_scheduled_recording(&self, programme_id: &str) -> Result<bool, StoreError> {
         Ok(self.connection.execute(
-            "DELETE FROM scheduled_recordings WHERE programme_id=?1 AND status='pending'", [programme_id],
+            "DELETE FROM scheduled_recordings WHERE programme_id=?1 AND status='pending'",
+            [programme_id],
         )? > 0)
     }
 
-    pub fn update_scheduled_recording(&self, programme_id: &str, status: &str, path: Option<&str>, error: Option<&str>) -> Result<(), StoreError> {
+    pub fn update_scheduled_recording(
+        &self,
+        programme_id: &str,
+        status: &str,
+        path: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<(), StoreError> {
         self.connection.execute(
             "UPDATE scheduled_recordings SET status=?2, recording_path=?3, error=?4 WHERE programme_id=?1",
             params![programme_id, status, path, error],
@@ -573,7 +678,8 @@ impl Store {
              FROM scheduled_recordings ORDER BY starts_at DESC LIMIT 500"
         )?;
         let rows = statement.query_map([], scheduled_recording_from_row)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     /// Compatibility helper for older callers: new rules record every weekday.
@@ -583,7 +689,11 @@ impl Store {
 
     /// Save a series rule while preserving its stable original-title identity.
     pub fn add_recording_rule_with_options(
-        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+        &self,
+        channel_id: &str,
+        identity_title: &str,
+        search_title: &str,
+        weekday: Option<u8>,
     ) -> Result<(), StoreError> {
         if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
             return Ok(());
@@ -593,14 +703,23 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(channel_id, title) DO UPDATE SET
                search_title=excluded.search_title, weekday=excluded.weekday",
-            params![channel_id, identity_title.trim(), search_title.trim(), weekday],
+            params![
+                channel_id,
+                identity_title.trim(),
+                search_title.trim(),
+                weekday
+            ],
         )?;
         Ok(())
     }
 
     /// Change the search title and weekday without recreating the rule.
     pub fn update_recording_rule(
-        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+        &self,
+        channel_id: &str,
+        identity_title: &str,
+        search_title: &str,
+        weekday: Option<u8>,
     ) -> Result<(), StoreError> {
         if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
             return Ok(());
@@ -616,18 +735,24 @@ impl Store {
     pub fn load_recording_rules(&self) -> Result<Vec<RecordingRule>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT channel_id, title, search_title, weekday FROM recording_rules
-             ORDER BY search_title COLLATE NOCASE, channel_id"
+             ORDER BY search_title COLLATE NOCASE, channel_id",
         )?;
-        let rows = statement.query_map([], |row| Ok(RecordingRule {
-            channel_id: row.get(0)?, title: row.get(1)?, search_title: row.get(2)?,
-            weekday: row.get::<_, Option<i64>>(3)?.map(|day| day as u8),
-        }))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        let rows = statement.query_map([], |row| {
+            Ok(RecordingRule {
+                channel_id: row.get(0)?,
+                title: row.get(1)?,
+                search_title: row.get(2)?,
+                weekday: row.get::<_, Option<i64>>(3)?.map(|day| day as u8),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     pub fn remove_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
         self.connection.execute(
-            "DELETE FROM recording_rules WHERE channel_id=?1 AND title=?2", params![channel_id, title]
+            "DELETE FROM recording_rules WHERE channel_id=?1 AND title=?2",
+            params![channel_id, title],
         )?;
         Ok(())
     }
@@ -638,12 +763,16 @@ impl Store {
             "SELECT p.id, p.channel_id, p.title, p.subtitle, p.description, p.category, p.starts_at, p.ends_at FROM reminders r JOIN programmes p ON p.id=r.programme_id WHERE r.enabled=1 AND r.notified_at IS NULL AND r.notify_at<=?1 ORDER BY r.notify_at"
         )?;
         let rows = statement.query_map([now], programme_from_row)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
     }
 
     /// Mark a one-shot reminder as delivered.
     pub fn mark_reminder_notified(&self, programme_id: &str, now: i64) -> Result<(), StoreError> {
-        self.connection.execute("UPDATE reminders SET notified_at=?2, enabled=0 WHERE programme_id=?1", params![programme_id, now])?;
+        self.connection.execute(
+            "UPDATE reminders SET notified_at=?2, enabled=0 WHERE programme_id=?1",
+            params![programme_id, now],
+        )?;
         Ok(())
     }
 
@@ -654,16 +783,27 @@ impl Store {
         ).map_err(StoreError::from)
     }
     pub fn remove_reminder(&self, programme_id: &str) -> Result<(), StoreError> {
-        self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [programme_id])?;
+        self.connection.execute(
+            "DELETE FROM reminders WHERE programme_id=?1",
+            [programme_id],
+        )?;
         Ok(())
     }
 }
 
 fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
     Ok(ScheduledRecording {
-        programme_id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?, raw_url: row.get(3)?,
-        starts_at: row.get(4)?, ends_at: row.get(5)?, pre_roll_seconds: row.get(6)?, post_roll_seconds: row.get(7)?,
-        status: row.get(8)?, recording_path: row.get(9)?, error: row.get(10)?,
+        programme_id: row.get(0)?,
+        channel_id: row.get(1)?,
+        title: row.get(2)?,
+        raw_url: row.get(3)?,
+        starts_at: row.get(4)?,
+        ends_at: row.get(5)?,
+        pre_roll_seconds: row.get(6)?,
+        post_roll_seconds: row.get(7)?,
+        status: row.get(8)?,
+        recording_path: row.get(9)?,
+        error: row.get(10)?,
     })
 }
 
@@ -676,9 +816,14 @@ fn now_unix() -> i64 {
 
 fn programme_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Programme> {
     Ok(Programme {
-        id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?,
-        subtitle: row.get(3)?, description: row.get(4)?, category: row.get(5)?,
-        start: row.get(6)?, end: row.get(7)?,
+        id: row.get(0)?,
+        channel_id: row.get(1)?,
+        title: row.get(2)?,
+        subtitle: row.get(3)?,
+        description: row.get(4)?,
+        category: row.get(5)?,
+        start: row.get(6)?,
+        end: row.get(7)?,
     })
 }
 
@@ -686,12 +831,23 @@ fn programme_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Programme> {
 mod tests {
     use super::*;
 
-    fn recent_programme(id: &str, channel: &str, title: &str, start_offset: i64, duration: i64) -> Programme {
+    fn recent_programme(
+        id: &str,
+        channel: &str,
+        title: &str,
+        start_offset: i64,
+        duration: i64,
+    ) -> Programme {
         let start = now_unix() + start_offset;
         Programme {
-            id: id.into(), channel_id: channel.into(), title: title.into(),
-            subtitle: None, description: None, category: None,
-            start, end: start + duration,
+            id: id.into(),
+            channel_id: channel.into(),
+            title: title.into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start,
+            end: start + duration,
         }
     }
 
@@ -712,15 +868,20 @@ mod tests {
         assert_eq!(channels.len(), 1);
         assert_eq!(channels[0].name, "News HD");
         assert_eq!(channels[0].tvg_id.as_deref(), Some("news"));
-        assert_eq!(channels[0].options.get("http-user-agent").map(String::as_str), Some("TVApp"));
+        assert_eq!(
+            channels[0]
+                .options
+                .get("http-user-agent")
+                .map(String::as_str),
+            Some("TVApp")
+        );
     }
 
     #[test]
     fn clear_channel_imports_removes_every_source_and_channel() {
         let mut store = Store::in_memory().unwrap();
-        let playlist = Playlist::parse(
-            "#EXTM3U\n#EXTINF:-1,One\nhttps://example.com/one.ts\n"
-        ).unwrap();
+        let playlist =
+            Playlist::parse("#EXTM3U\n#EXTINF:-1,One\nhttps://example.com/one.ts\n").unwrap();
         store.import_playlist("one.m3u", &playlist).unwrap();
         store.import_playlist("two.m3u", &playlist).unwrap();
         assert_eq!(store.channel_count().unwrap(), 2);
@@ -733,14 +894,14 @@ mod tests {
     #[test]
     fn replace_import_removes_other_sources_atomically() {
         let mut store = Store::in_memory().unwrap();
-        let first = Playlist::parse(
-            "#EXTM3U\n#EXTINF:-1,Old\nhttps://example.com/old.ts\n"
-        ).unwrap();
-        let replacement = Playlist::parse(
-            "#EXTM3U\n#EXTINF:-1,New\nhttps://example.com/new.ts\n"
-        ).unwrap();
+        let first =
+            Playlist::parse("#EXTM3U\n#EXTINF:-1,Old\nhttps://example.com/old.ts\n").unwrap();
+        let replacement =
+            Playlist::parse("#EXTM3U\n#EXTINF:-1,New\nhttps://example.com/new.ts\n").unwrap();
         store.import_playlist("old.m3u", &first).unwrap();
-        store.import_playlist_with_clear("new.m3u", &replacement, true).unwrap();
+        store
+            .import_playlist_with_clear("new.m3u", &replacement, true)
+            .unwrap();
 
         let channels = store.load_channels().unwrap();
         assert_eq!(channels.len(), 1);
@@ -756,20 +917,26 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].channel_id, "NPO 1");
         assert_eq!(rules[0].title, "Evening News");
-        store.remove_recording_rule("NPO 1", "Evening News").unwrap();
+        store
+            .remove_recording_rule("NPO 1", "Evening News")
+            .unwrap();
         assert!(store.load_recording_rules().unwrap().is_empty());
     }
 
     #[test]
     fn series_rules_can_change_search_title_and_weekday_without_recreation() {
         let store = Store::in_memory().unwrap();
-        store.add_recording_rule_with_options("NPO 1", "Original EPG title", "Series name", Some(2)).unwrap();
+        store
+            .add_recording_rule_with_options("NPO 1", "Original EPG title", "Series name", Some(2))
+            .unwrap();
         let rule = store.load_recording_rules().unwrap().remove(0);
         assert_eq!(rule.title, "Original EPG title");
         assert_eq!(rule.search_title, "Series name");
         assert_eq!(rule.weekday, Some(2));
 
-        store.update_recording_rule("NPO 1", "Original EPG title", "Series (edited)", Some(5)).unwrap();
+        store
+            .update_recording_rule("NPO 1", "Original EPG title", "Series (edited)", Some(5))
+            .unwrap();
         let rules = store.load_recording_rules().unwrap();
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].search_title, "Series (edited)");
@@ -781,38 +948,66 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let make_job = |id: &str, title: &str| ScheduledRecording {
-            programme_id: id.into(), channel_id: "news".into(), title: title.into(),
+            programme_id: id.into(),
+            channel_id: "news".into(),
+            title: title.into(),
             raw_url: "rtsp://example.com/?freq=482".into(),
-            starts_at: now + 900, ends_at: now + 1800,
-            pre_roll_seconds: 900, post_roll_seconds: 1800,
-            status: "pending".into(), recording_path: None, error: None,
+            starts_at: now + 900,
+            ends_at: now + 1800,
+            pre_roll_seconds: 900,
+            post_roll_seconds: 1800,
+            status: "pending".into(),
+            recording_path: None,
+            error: None,
         };
         let series = make_job("series-pending", "Evening News");
         let one_off = make_job("one-off", "Other programme");
         let completed = make_job("series-completed", "Evening News");
-        store.schedule_series_recording_if_absent(&series, "news", "Evening News").unwrap();
-        store.schedule_series_recording_if_absent(&completed, "news", "Evening News").unwrap();
-        store.update_scheduled_recording("series-completed", "completed", Some("/completed.ts"), None).unwrap();
+        store
+            .schedule_series_recording_if_absent(&series, "news", "Evening News")
+            .unwrap();
+        store
+            .schedule_series_recording_if_absent(&completed, "news", "Evening News")
+            .unwrap();
+        store
+            .update_scheduled_recording(
+                "series-completed",
+                "completed",
+                Some("/completed.ts"),
+                None,
+            )
+            .unwrap();
         store.schedule_recording_if_absent(&one_off).unwrap();
 
-        assert_eq!(store.clear_pending_series_occurrences("news", "Evening News").unwrap(), 1);
+        assert_eq!(
+            store
+                .clear_pending_series_occurrences("news", "Evening News")
+                .unwrap(),
+            1
+        );
         let remaining = store.load_scheduled_recordings().unwrap();
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().any(|job| job.programme_id == "one-off"));
-        assert!(remaining.iter().any(|job| job.programme_id == "series-completed" && job.status == "completed"));
+        assert!(
+            remaining
+                .iter()
+                .any(|job| job.programme_id == "series-completed" && job.status == "completed")
+        );
     }
 
     #[test]
     fn existing_series_rules_migrate_to_original_search_title_and_all_days() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(
-            "CREATE TABLE recording_rules (
+        connection
+            .execute_batch(
+                "CREATE TABLE recording_rules (
                 channel_id TEXT NOT NULL, title TEXT NOT NULL,
                 created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                 PRIMARY KEY(channel_id, title)
              );
-             INSERT INTO recording_rules(channel_id, title) VALUES ('NPO 1', 'Evening News');"
-        ).unwrap();
+             INSERT INTO recording_rules(channel_id, title) VALUES ('NPO 1', 'Evening News');",
+            )
+            .unwrap();
         let store = Store { connection };
         store.initialize().unwrap();
         let rules = store.load_recording_rules().unwrap();
@@ -826,13 +1021,22 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let job = ScheduledRecording {
-            programme_id: "series-1".into(), channel_id: "news".into(), title: "News".into(),
-            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600,
-            ends_at: now + 2400, pre_roll_seconds: 900, post_roll_seconds: 1800,
-            status: "pending".into(), recording_path: None, error: None,
+            programme_id: "series-1".into(),
+            channel_id: "news".into(),
+            title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now + 600,
+            ends_at: now + 2400,
+            pre_roll_seconds: 900,
+            post_roll_seconds: 1800,
+            status: "pending".into(),
+            recording_path: None,
+            error: None,
         };
         assert!(store.schedule_recording_if_absent(&job).unwrap());
-        store.update_scheduled_recording("series-1", "completed", Some("/news.ts"), None).unwrap();
+        store
+            .update_scheduled_recording("series-1", "completed", Some("/news.ts"), None)
+            .unwrap();
         assert!(!store.schedule_recording_if_absent(&job).unwrap());
         let loaded = store.load_scheduled_recordings().unwrap();
         assert_eq!(loaded[0].status, "completed");
@@ -844,10 +1048,17 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let job = ScheduledRecording {
-            programme_id: "scheduled-1".into(), channel_id: "news".into(), title: "Evening News".into(),
-            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 1200, ends_at: now + 3000,
-            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
-            recording_path: None, error: None,
+            programme_id: "scheduled-1".into(),
+            channel_id: "news".into(),
+            title: "Evening News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now + 1200,
+            ends_at: now + 3000,
+            pre_roll_seconds: 900,
+            post_roll_seconds: 1800,
+            status: "pending".into(),
+            recording_path: None,
+            error: None,
         };
         store.schedule_recording(&job).unwrap();
         assert_eq!(store.claim_due_recordings(now + 299).unwrap().len(), 0);
@@ -856,7 +1067,9 @@ mod tests {
         assert_eq!(claimed[0].programme_id, "scheduled-1");
         assert_eq!(store.claim_due_recordings(now + 301).unwrap().len(), 0);
         assert!(!store.cancel_scheduled_recording("scheduled-1").unwrap());
-        store.update_scheduled_recording("scheduled-1", "completed", Some("/recording.ts"), None).unwrap();
+        store
+            .update_scheduled_recording("scheduled-1", "completed", Some("/recording.ts"), None)
+            .unwrap();
         let loaded = store.load_scheduled_recordings().unwrap();
         assert_eq!(loaded[0].status, "completed");
         assert_eq!(loaded[0].recording_path.as_deref(), Some("/recording.ts"));
@@ -867,10 +1080,17 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let job = ScheduledRecording {
-            programme_id: "scheduled-missed".into(), channel_id: "news".into(), title: "News".into(),
-            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now - 60, ends_at: now + 1800,
-            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
-            recording_path: None, error: None,
+            programme_id: "scheduled-missed".into(),
+            channel_id: "news".into(),
+            title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now - 60,
+            ends_at: now + 1800,
+            pre_roll_seconds: 900,
+            post_roll_seconds: 1800,
+            status: "pending".into(),
+            recording_path: None,
+            error: None,
         };
         store.schedule_recording(&job).unwrap();
         assert_eq!(store.recover_interrupted_recordings().unwrap(), 1);
@@ -883,13 +1103,24 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let job = ScheduledRecording {
-            programme_id: "scheduled-cancel".into(), channel_id: "news".into(), title: "News".into(),
-            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 1200,
-            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
-            recording_path: None, error: None,
+            programme_id: "scheduled-cancel".into(),
+            channel_id: "news".into(),
+            title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now + 600,
+            ends_at: now + 1200,
+            pre_roll_seconds: 900,
+            post_roll_seconds: 1800,
+            status: "pending".into(),
+            recording_path: None,
+            error: None,
         };
         store.schedule_recording(&job).unwrap();
-        assert!(store.cancel_scheduled_recording("scheduled-cancel").unwrap());
+        assert!(
+            store
+                .cancel_scheduled_recording("scheduled-cancel")
+                .unwrap()
+        );
         assert!(store.load_scheduled_recordings().unwrap().is_empty());
     }
 
@@ -912,12 +1143,24 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let start = now_unix() + 100;
         let old = Programme {
-            id: "news:1000:CafÃ©".into(), channel_id: "news".into(), title: "CafÃ©".into(),
-            subtitle: None, description: None, category: None, start, end: start + 900,
+            id: "news:1000:CafÃ©".into(),
+            channel_id: "news".into(),
+            title: "CafÃ©".into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start,
+            end: start + 900,
         };
         let corrected = Programme {
-            id: "news:1000:Café".into(), channel_id: "news".into(), title: "Café".into(),
-            subtitle: None, description: None, category: None, start, end: start + 900,
+            id: "news:1000:Café".into(),
+            channel_id: "news".into(),
+            title: "Café".into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start,
+            end: start + 900,
         };
         store.upsert_programme(&old).unwrap();
         store.replace_xmltv_programme(&corrected).unwrap();
@@ -947,9 +1190,14 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let old = Programme {
-            id: "old".into(), channel_id: "news".into(), title: "Old".into(),
-            subtitle: None, description: None, category: None,
-            start: now - 18_001, end: now - 14_401,
+            id: "old".into(),
+            channel_id: "news".into(),
+            title: "Old".into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start: now - 18_001,
+            end: now - 14_401,
         };
         store.upsert_programme(&old).unwrap();
         assert!(store.load_programmes().unwrap().is_empty());
@@ -960,9 +1208,14 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let future = Programme {
-            id: "too-far-ahead".into(), channel_id: "news".into(), title: "Too far ahead".into(),
-            subtitle: None, description: None, category: None,
-            start: now + 86_401, end: now + 90_001,
+            id: "too-far-ahead".into(),
+            channel_id: "news".into(),
+            title: "Too far ahead".into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start: now + 86_401,
+            end: now + 90_001,
         };
         store.upsert_programme(&future).unwrap();
         store.replace_xmltv_programme(&future).unwrap();
@@ -974,11 +1227,14 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let start = now + 86_401;
-        store.connection.execute(
-            "INSERT INTO programmes (id, channel_id, title, starts_at, ends_at)
+        store
+            .connection
+            .execute(
+                "INSERT INTO programmes (id, channel_id, title, starts_at, ends_at)
              VALUES ('too-far-ahead', 'news', 'Too far ahead', ?1, ?2)",
-            params![start, start + 3_600],
-        ).unwrap();
+                params![start, start + 3_600],
+            )
+            .unwrap();
         store.prune_programmes(now).unwrap();
         assert!(store.load_programmes().unwrap().is_empty());
     }
@@ -988,9 +1244,14 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
         let running = Programme {
-            id: "running".into(), channel_id: "news".into(), title: "Still running".into(),
-            subtitle: None, description: None, category: None,
-            start: now - 90_000, end: now + 60,
+            id: "running".into(),
+            channel_id: "news".into(),
+            title: "Still running".into(),
+            subtitle: None,
+            description: None,
+            category: None,
+            start: now - 90_000,
+            end: now + 60,
         };
         store.upsert_programme(&running).unwrap();
         assert_eq!(store.load_programmes().unwrap().len(), 1);
@@ -1003,9 +1264,14 @@ mod tests {
         for index in 0..5_001 {
             let start = now + index;
             let programme = Programme {
-                id: format!("p{index}"), channel_id: "news".into(), title: format!("Programme {index}"),
-                subtitle: None, description: None, category: None,
-                start, end: start + 3_600,
+                id: format!("p{index}"),
+                channel_id: "news".into(),
+                title: format!("Programme {index}"),
+                subtitle: None,
+                description: None,
+                category: None,
+                start,
+                end: start + 3_600,
             };
             store.upsert_programme(&programme).unwrap();
         }
@@ -1018,7 +1284,14 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let programme = recent_programme("p1", "c1", "News", 10, 10);
         store.upsert_programme(&programme).unwrap();
-        assert_eq!(store.programme_now("c1", programme.start + 5).unwrap().unwrap().title, "News");
+        assert_eq!(
+            store
+                .programme_now("c1", programme.start + 5)
+                .unwrap()
+                .unwrap()
+                .title,
+            "News"
+        );
         assert!(store.programme_now("c1", programme.end).unwrap().is_none());
     }
 }
