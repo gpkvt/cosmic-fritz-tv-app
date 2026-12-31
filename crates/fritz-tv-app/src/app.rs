@@ -6493,8 +6493,8 @@ impl TvApp {
         let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
             .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Start)
             .into();
 
         // The channel browser is a full-height left rail. All TV workspace
@@ -6506,8 +6506,8 @@ impl TvApp {
             widget::container(preview)
                 .width(Length::Fill)
                 .height(Length::FillPortion(8))
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Start),
         );
         if let Some(frame) = &self.pip_frame {
             let pip_content = video_shader_view(frame, false, self.video_adjustments());
