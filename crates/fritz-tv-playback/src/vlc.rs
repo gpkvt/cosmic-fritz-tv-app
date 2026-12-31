@@ -251,9 +251,14 @@ impl VlcPlayer {
         if media.is_null() {
             return Err(VlcError::PlayerCreation);
         }
-        self.timeshift_stream = Some(stream);
-        self.timeshift_stop = Some(stop);
-        self.play_media(media)
+        let result = self.play_media(media);
+        if result.is_ok() {
+            self.timeshift_stream = Some(stream);
+            self.timeshift_stop = Some(stop);
+        } else {
+            stop.store(true, Ordering::Release);
+        }
+        result
     }
 
     fn play_media(&mut self, media: *mut c_void) -> Result<(), VlcError> {
