@@ -4,6 +4,8 @@ mod engine_registry;
 pub use engine_registry::EngineRegistry;
 mod engine_host;
 pub use engine_host::{EngineHost, HostedEngineSession};
+mod engine_vlc;
+pub use engine_vlc::VlcEnginePlugin;
 pub use engine_api::{
     AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
     EngineOutputKind, EngineOutputSink, EnginePlugin, EngineSession, PublishResult, TextSegment,
