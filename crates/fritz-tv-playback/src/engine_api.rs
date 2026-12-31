@@ -173,26 +173,17 @@ impl EngineOutputSink for EngineOutputRouter {
         }
 
         let mut accepted = false;
-        for (index, target) in targets.iter().enumerate() {
-            let item = if index + 1 == targets.len() {
-                output.clone()
-            } else {
-                output.clone()
-            };
-            match target.try_publish(item) {
+        let mut closed = 0;
+        for target in &targets {
+            match target.try_publish(output.clone()) {
                 PublishResult::Accepted => accepted = true,
-                PublishResult::Closed => {}
+                PublishResult::Closed => closed += 1,
                 PublishResult::Dropped => {}
             }
         }
         if accepted {
             PublishResult::Accepted
-        } else if targets.iter().all(|target| {
-            // A closed downstream is distinct from a temporary full queue.
-            // No blocking or retrying is performed here.
-            let _ = target;
-            false
-        }) {
+        } else if closed == targets.len() {
             PublishResult::Closed
         } else {
             PublishResult::Dropped
