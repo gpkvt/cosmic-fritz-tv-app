@@ -1116,13 +1116,19 @@ mod rtp_jitter_tests {
     fn ignores_out_of_order_and_duplicate_packets_without_regressing_baseline() {
         let estimator = RtpJitterEstimator::default();
         estimator.observe(&packet(10, 0), 1_000_000_000);
-        estimator.observe(&packet(12, 3_600), 1_040_000_000);
+        estimator.observe(&packet(11, 1_800), 1_021_000_000);
         let before = estimator.value_ns();
-        estimator.observe(&packet(11, 1_800), 1_060_000_000);
-        estimator.observe(&packet(12, 3_600), 1_080_000_000);
+        assert_eq!(before, 62_500);
+
+        estimator.observe(&packet(10, 0), 1_030_000_000);
+        estimator.observe(&packet(11, 1_800), 1_040_000_000);
         assert_eq!(estimator.value_ns(), before);
-        estimator.observe(&packet(13, 5_400), 1_060_000_000);
-        assert_eq!(estimator.value_ns(), before);
+
+        // The next in-order packet is timed from sequence 11, not either
+        // stale arrival; the estimator therefore decays instead of spiking.
+        estimator.observe(&packet(12, 3_600), 1_041_000_000);
+        assert!(estimator.value_ns() < before);
+        assert!(estimator.value_ns() > 0);
     }
 
     #[test]
