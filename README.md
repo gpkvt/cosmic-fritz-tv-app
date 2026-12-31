@@ -1,11 +1,11 @@
 # COSMIC FRITZ! TV
 
-A native COSMIC TV application for SAT>IP servers and ordinary M3U/M3U8 playlists. The first target is the AVM FRITZ!Box 6690 Cable, but the playlist and playback architecture is not AVM-specific.
+A native COSMIC TV application for DVB-C tuners (using SAT>IP) and ordinary M3U/M3U8 playlists. The first target is the AVM FRITZ!Box 6690 Cable, but the playlist and playback architecture is not AVM-specific.
 
 ## Current implementation
 
 - **Native COSMIC shell** with Live TV, Programme Guide, Recordings and Settings sections.
-- **FRITZ!Box SAT>IP discovery and channel import** through SSDP and `fritz.box` DNS. Settings can fetch the commonly exposed `/dvb/m3u/tvhd.m3u` and `/dvb/m3u/tvsd.m3u` lists directly, with optional FRITZ!OS challenge-response login. These playlist paths are not documented by AVM and may vary by firmware; manual export of `tv.m3u` through the FRITZ!Box web interface and ordinary M3U import remain available as a fallback.
+- **FRITZ!Box DVB-C tuner discovery and channel import** through SSDP and `fritz.box` DNS. Settings can fetch the commonly exposed `/dvb/m3u/tvhd.m3u` and `/dvb/m3u/tvsd.m3u` lists directly, with optional FRITZ!OS challenge-response login. These playlist paths are not documented by AVM and may vary by firmware; manual export of `tv.m3u` through the FRITZ!Box web interface and ordinary M3U import remain available as a fallback.
 - **Station artwork**: reads `tvg-logo` / `logo` metadata from imported M3U lists and caches image assets locally for the channel list, guide and programme information overlay. The FRITZ!Box M3U endpoints may not include logo metadata; there is no documented separate public FRITZ!Box channel-logo API.
 - **HD/SD channel variants**: matching HD and SD entries are combined into one channel row. FRITZ!Box imports retain whether an entry came from the HD or SD list, so even identical channel names are grouped correctly; ordinary M3U imports also recognize explicit HD/SD name suffixes. The player exposes Auto, HD and SD quality choices; Auto falls back to SD after 8 seconds at SAT>IP RTCP quality 5/15 or lower, and returns to HD after 30 seconds at 11/15 or higher. Manual HD/SD selection disables automatic switching until Auto is selected again.
 - **M3U/M3U8 import** through the desktop file chooser.
