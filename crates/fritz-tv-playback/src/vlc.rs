@@ -5,7 +5,7 @@
 //! backend. Video is delivered through libVLC callbacks into a bounded
 //! latest-frame slot; audio remains on libVLC's native audio output path.
 
-use crate::{TimeshiftCursor, VideoFrame, VideoFrameStorage};
+use crate::{RecordingCursor, TimeshiftCursor, VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
@@ -277,6 +277,15 @@ struct TimeshiftStream {
     capture_started_at: Option<Instant>,
 }
 
+struct RecordingStream {
+    cursor: RecordingCursor,
+    growing: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    pending: Vec<u8>,
+    pending_offset: usize,
+}
+
 pub struct VlcPlayer {
     api: Api,
     instance: *mut c_void,
@@ -284,6 +293,8 @@ pub struct VlcPlayer {
     callback_state: *const SharedVideo,
     timeshift_stream: Option<Box<Mutex<TimeshiftStream>>>,
     timeshift_stop: Option<Arc<AtomicBool>>,
+    recording_stream: Option<Box<Mutex<RecordingStream>>>,
+    recording_stop: Option<Arc<AtomicBool>>,
     aspect_ratio_cache: Mutex<Option<(u32, u32, u32, u32)>>,
 }
 
@@ -336,6 +347,8 @@ impl VlcPlayer {
             callback_state,
             timeshift_stream: None,
             timeshift_stop: None,
+            recording_stream: None,
+            recording_stop: None,
             aspect_ratio_cache: Mutex::new(None),
         })
     }
@@ -356,6 +369,47 @@ impl VlcPlayer {
             return Err(VlcError::InvalidUri);
         }
         self.play_media(media)
+    }
+
+    /// Play a recording cursor directly. A growing file waits at EOF until
+    /// the capture writer appends more complete transport-stream packets.
+    pub fn play_recording_cursor(
+        &mut self,
+        cursor: RecordingCursor,
+        growing: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+    ) -> Result<(), VlcError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stream = Box::new(Mutex::new(RecordingStream {
+            cursor,
+            growing,
+            paused,
+            stop: stop.clone(),
+            pending: Vec::new(),
+            pending_offset: 0,
+        }));
+        let opaque = (&*stream as *const Mutex<RecordingStream>) as *mut c_void;
+        let media = unsafe {
+            (self.api.media_new_callbacks)(
+                self.instance,
+                Some(recording_open),
+                Some(recording_read),
+                Some(recording_seek),
+                Some(recording_close),
+                opaque,
+            )
+        };
+        if media.is_null() {
+            return Err(VlcError::PlayerCreation);
+        }
+        let result = self.play_media(media);
+        if result.is_ok() {
+            self.recording_stream = Some(stream);
+            self.recording_stop = Some(stop);
+        } else {
+            stop.store(true, Ordering::Release);
+        }
+        result
     }
 
     /// Feed libVLC from the bounded timeshift ring, preserving the minimum
@@ -410,11 +464,15 @@ impl VlcPlayer {
         if let Some(stop) = self.timeshift_stop.take() {
             stop.store(true, Ordering::Release);
         }
+        if let Some(stop) = self.recording_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
         unsafe {
             (self.api.player_stop)(self.player);
             (self.api.player_release)(self.player);
         }
         self.timeshift_stream = None;
+        self.recording_stream = None;
         unsafe {
             (self.api.video_set_callbacks)(
                 player,
@@ -436,8 +494,12 @@ impl VlcPlayer {
         if let Some(stop) = self.timeshift_stop.take() {
             stop.store(true, Ordering::Release);
         }
+        if let Some(stop) = self.recording_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
         unsafe { (self.api.player_stop)(self.player) };
         self.timeshift_stream = None;
+        self.recording_stream = None;
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -467,6 +529,20 @@ impl VlcPlayer {
         stream.pending.clear();
         stream.pending_offset = 0;
         stream.last_delivery = Instant::now();
+        Ok(position)
+    }
+
+    pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, VlcError> {
+        let stream = self.recording_stream.as_ref().ok_or_else(|| {
+            VlcError::Timeshift("no active recording input".into())
+        })?;
+        let mut stream = stream.lock().map_err(|_| {
+            VlcError::Timeshift("recording input lock is poisoned".into())
+        })?;
+        let position = stream.cursor.seek_to(offset)
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        stream.pending.clear();
+        stream.pending_offset = 0;
         Ok(position)
     }
 
@@ -585,14 +661,101 @@ impl Drop for VlcPlayer {
             if let Some(stop) = self.timeshift_stop.take() {
                 stop.store(true, Ordering::Release);
             }
+            if let Some(stop) = self.recording_stop.take() {
+                stop.store(true, Ordering::Release);
+            }
             (self.api.player_stop)(self.player);
             (self.api.player_release)(self.player);
             self.timeshift_stream = None;
+            self.recording_stream = None;
             (self.api.instance_release)(self.instance);
             drop(Arc::from_raw(self.callback_state));
         }
     }
 }
+
+unsafe extern "C" fn recording_open(
+    opaque: *mut c_void,
+    data: *mut *mut c_void,
+    size: *mut u64,
+) -> c_int {
+    if opaque.is_null() || data.is_null() || size.is_null() {
+        return -1;
+    }
+    let stream = unsafe { &*(opaque as *const Mutex<RecordingStream>) };
+    let Ok(stream) = stream.lock() else { return -1; };
+    let length = stream.cursor.recorded_bytes().unwrap_or(0);
+    unsafe {
+        *data = opaque;
+        *size = if stream.growing.load(Ordering::Acquire) { u64::MAX } else { length };
+    }
+    0
+}
+
+unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
+    if data.is_null() || output.is_null() { return -1; }
+    if length == 0 { return 0; }
+    let stream_mutex = unsafe { &*(data as *const Mutex<RecordingStream>) };
+    let Ok(mut stream) = stream_mutex.lock() else { return -1; };
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    let mut copied = 0usize;
+    while copied < output.len() {
+        if stream.stop.load(Ordering::Acquire) {
+            break;
+        }
+        if stream.paused.load(Ordering::Acquire) {
+            drop(stream);
+            std::thread::sleep(Duration::from_millis(10));
+            stream = match stream_mutex.lock() {
+                Ok(stream) => stream,
+                Err(_) => return if copied > 0 { copied as isize } else { -1 },
+            };
+            continue;
+        }
+        if stream.pending_offset < stream.pending.len() {
+            let take = (stream.pending.len() - stream.pending_offset).min(output.len() - copied);
+            output[copied..copied + take].copy_from_slice(
+                &stream.pending[stream.pending_offset..stream.pending_offset + take],
+            );
+            stream.pending_offset += take;
+            copied += take;
+            continue;
+        }
+        match stream.cursor.read_next((output.len() - copied).min(64 * 1024)) {
+            Ok(Some(bytes)) => {
+                stream.pending = bytes;
+                stream.pending_offset = 0;
+            }
+            Ok(None) if stream.growing.load(Ordering::Acquire) => {
+                drop(stream);
+                std::thread::sleep(Duration::from_millis(25));
+                stream = match stream_mutex.lock() {
+                    Ok(stream) => stream,
+                    Err(_) => return if copied > 0 { copied as isize } else { -1 },
+                };
+            }
+            Ok(None) => return copied as isize,
+            Err(_) => return if copied > 0 { copied as isize } else { -1 },
+        }
+    }
+    copied as isize
+}
+
+unsafe extern "C" fn recording_seek(data: *mut c_void, offset: u64) -> c_int {
+    if data.is_null() { return -1; }
+    let stream = unsafe { &*(data as *const Mutex<RecordingStream>) };
+    let Ok(mut stream) = stream.lock() else { return -1; };
+    match stream.cursor.seek_to(offset) {
+        Ok(_) => {
+            stream.pending.clear();
+            stream.pending_offset = 0;
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+unsafe extern "C" fn recording_close(_data: *mut c_void) {}
 
 unsafe extern "C" fn timeshift_open(opaque: *mut c_void, data: *mut *mut c_void, size: *mut u64) -> c_int {
     if opaque.is_null() || data.is_null() || size.is_null() { return -1; }
