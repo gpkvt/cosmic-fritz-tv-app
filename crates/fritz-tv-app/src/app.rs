@@ -3978,10 +3978,6 @@ impl cosmic::Application for TvApp {
                 if !self.teletext_enabled {
                     return Task::none();
                 }
-                if self.player.as_ref().is_some_and(Player::is_vlc_active) {
-                    self.status = "Teletext decoding currently requires the GStreamer engine. Switch Playback engine to GStreamer and retune this channel.".into();
-                    return Task::none();
-                }
                 let is_satip = self
                     .selected_channel
                     .and_then(|index| self.tv_channels.get(index))
@@ -3991,12 +3987,14 @@ impl cosmic::Application for TvApp {
                     self.status = "DVB Teletext is available on DVB-C channels.".into();
                 } else {
                     self.teletext_visible = !self.teletext_visible;
-                    if self.teletext_visible
-                        && let Some(player) = &self.player
-                    {
-                        player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
-                        let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
-                        player.set_teletext_subpage(subpage);
+                    if let Some(player) = &self.player {
+                        if self.teletext_visible {
+                            player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
+                            let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
+                            player.set_teletext_subpage(subpage);
+                        } else {
+                            player.set_teletext_page(0);
+                        }
                     }
                     self.status = if self.teletext_visible {
                         "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
@@ -6885,7 +6883,7 @@ impl TvApp {
                     Message::PlaybackEngineChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams and DVB-C timeshift playback. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Teletext decoding remains GStreamer-only."))
+            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection; GStreamer also exposes subpage selection."))
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
