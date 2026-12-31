@@ -56,6 +56,10 @@ impl RecordingCursor {
         self.offset.saturating_mul(8_000) / self.bitrate_bits_per_second.max(1)
     }
 
+    pub fn bitrate_bits_per_second(&self) -> u64 {
+        self.bitrate_bits_per_second
+    }
+
     pub fn read_next(&mut self, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
         let capacity = (max_bytes as u64 / TS_PACKET_SIZE) * TS_PACKET_SIZE;
         if capacity == 0 {
