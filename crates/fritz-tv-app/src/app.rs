@@ -4249,7 +4249,9 @@ impl cosmic::Application for TvApp {
                     {
                         self.last_video_decoded_frames = stats.decoded_video;
                         self.last_video_decode_progress_at = Some(Instant::now());
-                    } else if vlc_active && vlc_video_age.is_some_and(|age| age < Duration::from_secs(3)) {
+                    } else if vlc_active
+                        && vlc_video_age.is_some_and(|age| age < Duration::from_secs(3))
+                    {
                         self.last_video_decode_progress_at = Some(Instant::now());
                     }
                     let rebuffering = if vlc_active {
