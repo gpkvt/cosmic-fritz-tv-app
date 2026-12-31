@@ -4253,14 +4253,14 @@ impl cosmic::Application for TvApp {
                     });
                 if self.playback_active
                     && !vlc_satip_active
-                    && self.player.as_ref().is_some_and(Player::is_vlc_active)
+                    && self.player.as_ref().is_some_and(Player::is_plugin_active)
                     && let Some(error) = self.player.as_ref().and_then(Player::poll_vlc_error)
                 {
                     self.playback_active = false;
                     self.recording_playback_active = false;
                     self.status = format!("Playback interrupted: {error}");
                     self.log_entries.push(format!(
-                        "{}  VLC playback error: {error}",
+                        "{}  Playback engine error: {error}",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     if self.log_entries.len() > 500 {
@@ -4306,8 +4306,8 @@ impl cosmic::Application for TvApp {
                     // Measure the active backend's decoded-frame output. GStreamer's
                     // decoder counters are unavailable for libVLC, so use the VLC
                     // video callback's monotonic frame timestamp instead.
-                    let vlc_active = self.player.as_ref().is_some_and(Player::is_vlc_active);
-                    let vlc_video_age = if vlc_active {
+                    let plugin_active = self.player.as_ref().is_some_and(Player::is_plugin_active);
+                    let plugin_video_age = if plugin_active {
                         self.player.as_ref().and_then(Player::appsink_age)
                     } else {
                         None
