@@ -1,23 +1,31 @@
 # Development TODO
 
-This file is the durable hand-off list for ongoing work. Update it in the same commit as related implementation changes. Keep items actionable, distinguish implemented from verified, and remove completed items only after their acceptance criteria are met.
+This is the durable continuation list for COSMIC FRITZ! TV. Update it in the same commit as related implementation changes. Keep unfinished work here across sessions; do not rely on chat history as the task tracker. Do not mark an item complete until its acceptance criteria are met.
+
+## Implemented; awaiting local build and runtime verification
+
+- [ ] Recording playback is ported: completed and actively-growing .part recordings stream through the MPEG-TS pipeline; pause/resume is independent of capture; seeking aligns to MPEG-TS random-access packets; Go Live jumps to the latest recorded data; stopping playback leaves capture running.
+- [ ] Recording library supports playback, rename of completed recordings, and deletion of completed/preserved partial files. Active capture files are protected. Stopping playback retunes the previously selected live channel when one existed.
+- [ ] Guide, Recordings, Settings and Log show the live video preview below the tab bar and above the page content, using the existing playback session.
+- [ ] Windowed playbar uses compact icon controls in one row by default.
+- [ ] Picture controls are available in Settings: brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect modes. Adjustments are applied by the GPU shader and persisted without restarting the stream.
+- [ ] DVB-C transport-silence recovery now starts at five seconds; decoder stalls with active RTP retain an eight-second grace period and a 30-second reconnect cooldown.
+- [ ] Tuner-facing UI uses DVB-C terminology while SAT>IP remains in protocol diagnostics and implementation names.
+- [ ] App displays SemVer plus a unique per-build identifier, e.g. 0.1.0+g<commit>.b<build-id>. Build ID is sourced from GitHub's run ID or a local build timestamp.
+- [ ] CI is manual-only and is intended to run at release checkpoints, not on development commits.
 
 ## In progress
 
-- [ ] Port recording playback from the audited recording branch into current `main`: play completed and actively-growing recordings through the existing MPEG-TS pipeline; pause/resume independently of capture; seek to random-access points; jump to the growing file's live edge; stop playback without stopping capture.
-- [ ] Add safe recording-library deletion for completed and preserved partial recordings; protect active capture files and the file currently being read.
-- [ ] Restore live TV after recording playback stops when a previous live channel was active, without leaking tuner leases or leaving stale UI state.
-- [ ] Move video on Guide, Recordings, Settings and Log pages below the tab bar, matching the Live TV page's video placement. Keep one playback session and preserve full-height workspace behavior.
-- [ ] Replace text-heavy playback controls with the agreed compact icon-only playbar controls; retain accessible tooltips/labels and a single row where practical.
-- [ ] Add user controls for brightness, contrast and gamma, plus zoom and aspect-ratio modes. Persist preferences and apply them without rebuilding or restarting the live pipeline.
-- [ ] Audit streaming interruptions end-to-end (RTP ingress, jitter/reorder, appsrc, demux, decode, frame handoff and UI rendering). Reduce recovery/rebuffer time only where measurements identify the cause; do not discard reference transport packets or blindly increase buffers.
-- [ ] Rename user-facing `SAT>IP` terminology to `DVB-C` where it describes the tuner/source, while retaining SAT>IP for the actual network protocol, diagnostics and URL parsing.
-- [ ] Complete regression coverage for recording playback lifecycle, seeking, growing-file reads, deletion safety, video adjustments, aspect/zoom and page layout.
+- [ ] Add regression tests for recording playback lifecycle, pause/resume, seek/restart races, growing-file completion/rename, active-file deletion protection and live-channel restoration.
+- [ ] Add tests for picture adjustment ranges, aspect-ratio mapping, shader uniform layout and page/video layout behavior.
+- [ ] Audit streaming interruptions end-to-end (RTP ingress, jitter/reorder, appsrc, demux, decode, frame handoff and UI rendering). Use stage counters and queue occupancy to identify the cause before tuning. Do not blindly increase buffers, add fixed delays, or discard encoded reference packets.
+- [ ] Measure startup/recovery duration on live DVB-C services. Confirm the five-second RTP-silence and eight-second decoder-stall thresholds are stable across transient Wi-Fi/Ethernet jitter before considering further changes.
+- [ ] Review the remaining user-facing SAT>IP labels and update only those describing the tuner/source; retain SAT>IP where it accurately names the protocol.
 - [ ] Validate on the FRITZ!Box and live DVB-C streams: channel changes, packet interruptions, decoder recovery, A/V sync, recording while watching, playback of completed/growing recordings, pause/seek/live-edge and resume live TV.
 
 ## Release preparation
 
-- [ ] Run the release verification gate from `AGENTS.md`: formatting, workspace checks, regression tests, Clippy and package build.
-- [ ] Fix all release-gate failures before tagging; record the exact commit and build ID that passed.
+- [ ] Run the release verification gate from AGENTS.md: formatting, workspace checks, regression tests, Clippy and package build.
+- [ ] Fix all release-gate failures before tagging; record the exact commit and unique build ID that passed.
 - [ ] Bump the SemVer version only when the implemented feature set is coherent, regression-tested and release-ready.
-- [ ] Confirm the displayed version includes a unique build identifier and verify the source is clean/reproducible when build metadata is unavailable.
+- [ ] Confirm the displayed version includes unique SemVer build metadata and that the release source revision is recorded.
