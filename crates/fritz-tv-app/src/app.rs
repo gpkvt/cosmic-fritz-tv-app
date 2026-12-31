@@ -1035,7 +1035,7 @@ impl cosmic::Application for TvApp {
             // workspace. Tab content never obscures the video surface.
             let mut right = widget::column::with_capacity(3)
                 .push(toolbar);
-            if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+            if self.playback_active && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active) {
                 let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
                     video_shader_view(frame, true)
                 } else {
@@ -3541,7 +3541,7 @@ impl TvApp {
             saved_rows = saved_rows.push(widget::text::caption("No completed recordings yet."));
         } else {
             for (filename, bytes) in saved_recordings {
-                let title = filename.strip_suffix(".ts").unwrap_or(&filename);
+                let title = filename.strip_suffix(".partial.ts").or_else(|| filename.strip_suffix(".ts")).or_else(|| filename.strip_suffix(".part")).unwrap_or(&filename);
                 let row: Element<'_, Message> = if self.recording_editing.as_deref() == Some(filename.as_str()) {
                     widget::column::with_capacity(2)
                         .push(widget::text_input("Recording title", &self.recording_edit_title)
@@ -3552,12 +3552,14 @@ impl TvApp {
                             .spacing(8))
                         .spacing(6).into()
                 } else {
-                    widget::row::with_capacity(3)
+                    widget::row::with_capacity(4)
                         .push(widget::column::with_capacity(2)
                             .push(widget::text::body(title.to_owned()))
                             .push(widget::text::caption(format_storage_size(bytes)))
                             .width(Length::Fill).spacing(2))
-                        .push(widget::button::text("Edit").on_press(Message::EditRecording(filename.clone())))
+                        .push(widget::button::text("▶").on_press(Message::PlayRecording(filename.clone())))
+                        .push(widget::button::text("✎").on_press(Message::EditRecording(filename.clone())))
+                        .push(widget::button::text("×").on_press(Message::DeleteRecording(filename.clone())))
                         .align_y(Alignment::Center).into()
                 };
                 saved_rows = saved_rows.push(widget::container(row).padding(10));
@@ -3575,14 +3577,40 @@ impl TvApp {
             widget::text::body(recording_status).into()
         };
 
-        let mut content = widget::column::with_capacity(12)
+        let mut content = widget::column::with_capacity(14)
             .push(widget::text::title1("Recordings"))
             .push(widget::text::caption(format!("{} saved recording(s) · {} series rule(s)", saved_recording_count, self.recording_rules.len())))
             .push(widget::container(widget::column::with_capacity(2)
                 .push(widget::text::title3("Current recording"))
                 .push(recording_controls)
                 .padding(12))
-                .width(Length::Fill))
+                .width(Length::Fill));
+        if self.recording_playback_active {
+            let filename = self.recording_playback_filename.as_deref().unwrap_or("Recording");
+            let behind = self.recording_playback_cursor.lock().ok()
+                .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.behind_live_seconds().ok()))
+                .unwrap_or(0);
+            let delay = if behind == 0 {
+                "At the latest recorded data".to_owned()
+            } else {
+                format!("Behind file end · {:02}:{:02}", behind / 60, behind % 60)
+            };
+            let controls = widget::row::with_capacity(6)
+                .push(widget::column::with_capacity(2)
+                    .push(widget::text::body(filename))
+                    .push(widget::text::caption(delay))
+                    .width(Length::Fill).spacing(2))
+                .push(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
+                    .on_press(Message::TogglePlaybackPause))
+                .push(widget::button::text("−30s").on_press(Message::SeekRecording(-30)))
+                .push(widget::button::text("+30s").on_press(Message::SeekRecording(30)))
+                .push(widget::button::text("◉").on_press(Message::RecordingGoLive))
+                .push(widget::button::text("⏹").on_press(Message::StopRecordingPlayback))
+                .spacing(6).align_y(Alignment::Center);
+            content = content.push(widget::container(controls)
+                .width(Length::Fill).padding([8, 12]));
+        }
+        content = content
             .push(widget::text::title3("Scheduled recordings"))
             .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
             .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
