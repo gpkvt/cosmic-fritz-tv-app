@@ -5955,7 +5955,7 @@ impl TvApp {
             Some(888) => Some("Subtitles 888".to_owned()),
             _ => None,
         };
-        widget::row::with_capacity(10)
+        let mut controls = widget::row::with_capacity(10)
             .push(playbar_tooltip(
                 widget::button::text("Live TV").on_press(Message::SelectPage(Page::Tv)),
                 "Return to Live TV",
@@ -5993,12 +5993,16 @@ impl TvApp {
                 )
                 .placeholder("Common pages")
                 .width(Length::Fixed(150.0)),
-            )
-            .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
-            .push(
-                widget::slider(1.0..=2.0, self.teletext_zoom, Message::TeletextZoomChanged)
-                    .width(Length::Fixed(100.0)),
-            )
+            );
+        if !self.player.as_ref().is_some_and(Player::is_vlc_active) {
+            controls = controls
+                .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
+                .push(
+                    widget::slider(1.0..=2.0, self.teletext_zoom, Message::TeletextZoomChanged)
+                        .width(Length::Fixed(100.0)),
+                );
+        }
+        controls
             .push(playbar_tooltip(
                 widget::button::text(if self.teletext_transparent {
                     "Opaque"
