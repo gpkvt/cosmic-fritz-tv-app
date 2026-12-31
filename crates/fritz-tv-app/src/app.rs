@@ -8774,12 +8774,6 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("timeshift-enabled"), enabled.to_string())
-        .map_err(|error| error.to_string())
-}
 fn load_timeshift_ram() -> bool {
     app_data_dir()
         .ok()
