@@ -179,7 +179,7 @@ struct TimeshiftStream {
     pending_offset: usize,
     stop: Arc<AtomicBool>,
     last_delivery: Instant,
-    capture_started_at: Instant,
+    capture_started_at: Option<Instant>,
 }
 
 pub struct VlcPlayer {
@@ -276,7 +276,7 @@ impl VlcPlayer {
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
             cursor, bitrate_bits_per_second: bitrate, pending: Vec::new(),
-            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(), capture_started_at: Instant::now(),
+            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(), capture_started_at: None,
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
         let media = unsafe {
@@ -473,10 +473,14 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
             Ok(window) => window,
             Err(_) => return if copied > 0 { copied as isize } else { -1 },
         };
+        if window.live_offset > 0 && stream.capture_started_at.is_none() {
+            stream.capture_started_at = Some(Instant::now());
+        }
         let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
-        let capture_age_ready = stream.capture_started_at.elapsed() >= Duration::from_secs(3);
+        let capture_age_ready = stream.capture_started_at
+            .is_some_and(|started| started.elapsed() >= Duration::from_secs(3));
         let aligned_readable = readable_bytes / 188 * 188;
         // Rate-limit data delivered to VLC to the measured transport bitrate.
         // This keeps VLC's own demux queues from consuming the mandatory
