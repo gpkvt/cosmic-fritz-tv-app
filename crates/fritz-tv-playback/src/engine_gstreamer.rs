@@ -226,10 +226,9 @@ fn spawn_reader(
                                 let at_end = cursor.try_lock().ok()
                                     .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.reached_end().ok()))
                                     .unwrap_or(false);
-                                if at_end && !growing.load(Ordering::Acquire) {
-                                    // Keep the source session seekable after the
-                                    // current end; a later cursor jump can resume
-                                    // feeding without rebuilding the decoder graph.
+                                if at_end {
+                                    // Poll a growing capture at a modest interval;
+                                    // completed files remain seekable without EOS.
                                     thread::sleep(Duration::from_millis(25));
                                     continue;
                                 }
