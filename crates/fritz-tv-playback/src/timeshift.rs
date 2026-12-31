@@ -747,8 +747,9 @@ mod tests {
         let dir = temp_dir();
         let segment_bytes = 188 * 2;
         let reserve_bytes = segment_bytes * 3;
+        fs::create_dir_all(&dir).unwrap();
         let available = available_bytes(&dir).unwrap();
-        let expected = ((available - reserve_bytes) / segment_bytes) as usize;
+        let expected = ((available.saturating_sub(reserve_bytes)) / segment_bytes) as usize;
         let actual = TimeshiftStore::segments_for_available_space(
             &dir,
             segment_bytes,
