@@ -3240,8 +3240,8 @@ impl TvApp {
         let now = chrono::Utc::now().timestamp();
         let bitrate_mbps = self.recording_bitrate_mbps.trim().parse::<f64>()
             .ok().filter(|rate| (0.5..=100.0).contains(rate)).unwrap_or(8.0);
-        const START_MARGIN: i64 = 5 * 60;
-        const END_MARGIN: i64 = 10 * 60;
+        const START_MARGIN: i64 = 15 * 60;
+        const END_MARGIN: i64 = 30 * 60;
         let mut rule_rows = widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
         let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
         let mut count = 0usize;
@@ -3250,7 +3250,8 @@ impl TvApp {
         for rule in &self.recording_rules {
             let matching: Vec<_> = self.programmes.iter().filter(|programme|
                 programme.start > now
-                    && programme.title.eq_ignore_ascii_case(&rule.title)
+                    && recording_title_matches(&rule.search_title, &programme.title)
+                    && rule.weekday.is_none_or(|day| local_weekday(programme.start) == day)
                     && normalize_epg_channel_name(&programme.channel_id) == normalize_epg_channel_name(&rule.channel_id)
             ).collect();
             rule_rows = rule_rows.push(widget::container(
@@ -3260,9 +3261,11 @@ impl TvApp {
                         .push(widget::text::caption(&rule.channel_id))
                         .width(Length::Fill).spacing(2))
                     .push(widget::text::caption(format!("{} future match(es)", matching.len())))
+                    .push(widget::button::text("Edit")
+                        .on_press(Message::EditSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
                     .push(widget::button::text("Remove")
                         .on_press(Message::RemoveSeriesRecording(rule.channel_id.clone(), rule.title.clone())))
-                    .spacing(16).align_y(Alignment::Center)
+                    .spacing(10).align_y(Alignment::Center)
             ).padding(10));
 
             for programme in matching {
@@ -3284,11 +3287,45 @@ impl TvApp {
                         .push(widget::column::with_capacity(3)
                             .push(widget::text::body(&programme.title))
                             .push(widget::text::caption(format!("{} · {start}–{end}", rule.channel_id)))
-                            .push(widget::text::caption("5 min early · 10 min late"))
+                            .push(widget::text::caption("15 min early · 30 min late"))
                             .width(Length::Fill).spacing(2))
                         .push(widget::text::caption(format!("~{estimated_size}")))
                         .spacing(16).align_y(Alignment::Center)
                 ).padding(10));
+            }
+        }
+
+        let mut scheduled_rows = widget::column::with_capacity(self.scheduled_recordings.len().max(1)).spacing(8);
+        if self.scheduled_recordings.is_empty() {
+            scheduled_rows = scheduled_rows.push(widget::text::caption("No scheduled recordings."));
+        } else {
+            for job in &self.scheduled_recordings {
+                let start = chrono::DateTime::from_timestamp(job.starts_at, 0)
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%a %d %b · %H:%M").to_string())
+                    .unwrap_or_else(|| "Time unavailable".into());
+                let countdown = job.starts_at.saturating_sub(job.pre_roll_seconds).saturating_sub(now);
+                let state = match job.status.as_str() {
+                    "pending" => format!("Starts in {:02}:{:02} · 15 min lead-in", countdown.max(0) / 60, countdown.max(0) % 60),
+                    "starting" => "Starting · acquiring spare tuner".into(),
+                    "recording" => "Recording".into(),
+                    "completed" => "Completed".into(),
+                    "missed" => "Missed · app was not running".into(),
+                    "interrupted" => "Interrupted".into(),
+                    "failed" => format!("Failed · {}", job.error.as_deref().unwrap_or("unknown error")),
+                    other => other.to_owned(),
+                };
+                let mut row = widget::row::with_capacity(2)
+                    .push(widget::column::with_capacity(3)
+                        .push(widget::text::body(&job.title))
+                        .push(widget::text::caption(format!("{} · {start}", job.channel_id)))
+                        .push(widget::text::caption(state))
+                        .width(Length::Fill).spacing(2));
+                if job.status == "pending" {
+                    row = row.push(widget::button::text("Cancel")
+                        .on_press(Message::CancelScheduledRecording(job.programme_id.clone())));
+                }
+                scheduled_rows = scheduled_rows.push(widget::container(row.align_y(Alignment::Center)
+                    .spacing(10)).padding([8, 10]));
             }
         }
 
@@ -3341,11 +3378,36 @@ impl TvApp {
                 .push(recording_controls)
                 .padding(12))
                 .width(Length::Fill))
+            .push(widget::text::title3("Scheduled recordings"))
+            .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
+            .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
             .push(widget::text::title3("Recording library"))
             .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
             .push(widget::scrollable(saved_rows).height(Length::Fixed(220.0)))
             .push(widget::text::title3("Series rules"))
             .push(widget::text::caption(format!("{} saved rule(s)", self.recording_rules.len())));
+        if let Some(draft) = &self.series_rule_draft {
+            let weekdays = vec![
+                "Every day".to_owned(), "Monday".to_owned(), "Tuesday".to_owned(),
+                "Wednesday".to_owned(), "Thursday".to_owned(), "Friday".to_owned(),
+                "Saturday".to_owned(), "Sunday".to_owned(),
+            ];
+            content = content.push(widget::container(
+                widget::column::with_capacity(5)
+                    .push(widget::text::title3("Series recording rule"))
+                    .push(widget::text::caption(format!("Channel: {}", draft.channel_id)))
+                    .push(widget::text_input("Search title", &draft.search_title)
+                        .on_input(Message::SeriesRuleSearchTitleChanged).width(Length::Fill))
+                    .push(cosmic::iced::widget::pick_list(
+                        weekdays, Some(draft.weekday.clone()), Message::SeriesRuleWeekdayChanged,
+                    ).placeholder("Recording days").width(Length::Fill))
+                    .push(widget::row::with_capacity(2)
+                        .push(widget::button::text("Save rule").on_press(Message::SaveSeriesRule))
+                        .push(widget::button::text("Cancel").on_press(Message::CancelSeriesRule))
+                        .spacing(8))
+                    .spacing(8)
+            ).padding([10, 12]).width(Length::Fill));
+        }
         if self.recording_rules.is_empty() {
             content = content.push(widget::text::body(
                 "No series rules saved. Open programme information on a show and choose Record all future occurrences."
@@ -3364,7 +3426,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules currently identify future matches; automatic scheduled capture is not active yet. When scheduled capture is enabled, these pre-roll and post-roll margins are the required recording window. Manual recordings still capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
