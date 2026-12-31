@@ -4209,18 +4209,29 @@ impl cosmic::Application for TvApp {
                 }
 
                 if self.playback_active && !self.playback_paused {
-                    // Measure the decoder output pad itself. Appsink is downstream
-                    // of deinterlacing/conversion and can stall independently while
-                    // audio and video decoding continue.
+                    // Measure the active backend's decoded-frame output. GStreamer's
+                    // decoder counters are unavailable for libVLC, so use the VLC
+                    // video callback's monotonic frame timestamp instead.
+                    let vlc_active = self.player.as_ref().is_some_and(Player::is_vlc_active);
+                    let vlc_video_age = if vlc_active {
+                        self.player.as_ref().and_then(Player::appsink_age)
+                    } else {
+                        None
+                    };
                     if let Some(stats) = self.player.as_ref().and_then(Player::playback_stats)
                         && stats.decoded_video > self.last_video_decoded_frames
                     {
                         self.last_video_decoded_frames = stats.decoded_video;
                         self.last_video_decode_progress_at = Some(Instant::now());
+                    } else if vlc_active && vlc_video_age.is_some_and(|age| age < Duration::from_secs(3)) {
+                        self.last_video_decode_progress_at = Some(Instant::now());
                     }
-                    let rebuffering = self
-                        .last_video_decode_progress_at
-                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    let rebuffering = if vlc_active {
+                        vlc_video_age.is_none_or(|age| age >= Duration::from_secs(3))
+                    } else {
+                        self.last_video_decode_progress_at
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
+                    };
                     if rebuffering && self.video_frame.is_some() && !self.rebuffering_active {
                         self.rebuffer_count = self.rebuffer_count.saturating_add(1);
                         self.rebuffering_active = true;
