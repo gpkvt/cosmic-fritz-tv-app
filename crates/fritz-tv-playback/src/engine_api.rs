@@ -142,6 +142,26 @@ pub trait EnginePlugin: Send + Sync {
     ) -> Result<Box<dyn EngineSession>, PlaybackError>;
 }
 
+/// Lifecycle for a downstream processing stage in a composed media graph.
+pub trait EngineProcessorSession: Send {
+    fn stop(&mut self);
+}
+
+/// A processing plugin accepts selected media types and publishes zero or
+/// more output types to the next graph stage. The returned input sink must
+/// publish nonblocking; expensive work belongs on a bounded worker queue.
+pub trait EngineProcessorPlugin: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn display_name(&self) -> &'static str;
+    fn accepts(&self) -> &'static [EngineOutputKind];
+    fn outputs(&self) -> &'static [EngineOutputKind];
+    fn start(
+        &self,
+        output: Arc<dyn EngineOutputSink>,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError>;
+}
+
 pub fn cancellation_requested(cancelled: &AtomicBool) -> bool {
     cancelled.load(Ordering::Acquire)
 }
