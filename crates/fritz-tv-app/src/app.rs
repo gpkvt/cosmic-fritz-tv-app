@@ -3170,7 +3170,16 @@ impl cosmic::Application for TvApp {
                     self.status = "Could not initialise the independent PiP timeshift ring.".into();
                     return Task::none();
                 }
-                let input = match pip_player.start_timeshift_ts() {
+                let pip_bitrate_bps = Arc::new(AtomicU64::new(8_000_000));
+                let input = if self.playback_engine == "VLC" {
+                    match pip_store.as_ref().and_then(|store| TimeshiftCursor::at_oldest(store.clone()).ok()) {
+                        Some(cursor) => pip_player.play_timeshift_vlc(cursor, pip_bitrate_bps.clone()).map(|_| None),
+                        None => Err(fritz_tv_playback::PlaybackError::Stream("Could not initialise the PiP timeshift cursor.".into())),
+                    }
+                } else {
+                    pip_player.start_timeshift_ts().map(Some)
+                };
+                let input = match input {
                     Ok(input) => input,
                     Err(error) => {
                         self.status = format!("Could not start PiP decoder: {error}");
@@ -3212,13 +3221,13 @@ impl cosmic::Application for TvApp {
                         host,
                         port,
                         params,
-                        Some(input),
+                        input,
                         stop_receiver,
                         channel_names,
                         eit_queue,
                         progress,
                         bitrate,
-                        Arc::new(AtomicU64::new(8_000_000)),
+                        pip_bitrate_bps,
                         satip_log,
                         tuner_pools,
                         signal_quality,
