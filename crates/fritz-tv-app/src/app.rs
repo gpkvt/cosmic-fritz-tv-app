@@ -2419,11 +2419,11 @@ impl cosmic::Application for TvApp {
                     // Give the larger transport and decoder queues time to absorb
                     // transient load before deciding that the video path is stuck.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    // A live RTP stream can still be unusable when tsdemux or
-                    // the selected codec has stalled. Allow a longer recovery
-                    // window so a temporary scheduling pause does not trigger
-                    // a full RTSP retune and another channel-start buffer.
-                    let stale = video_age >= Duration::from_secs(30);
+                    // RTP may remain active while demux or a decoder is stuck.
+                    // Recover after a short sustained video outage instead of
+                    // leaving the user in a 30-second rebuffer. Brief stalls
+                    // still pass without retuning the RTSP session.
+                    let stale = video_age >= Duration::from_secs(8);
                     // RTP silence identifies a transport failure; recent RTP
                     // instead identifies a decoder/demux stall. Both can leave the
                     // user without a picture, so the latter gets delayed recovery
@@ -2432,9 +2432,9 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let rtp_stalled = last_rtp_age
                         .is_none_or(|age| age >= Duration::from_secs(5));
-                    // Keep a long cooldown so a channel with a persistent
-                    // broadcaster/codec problem is not retuned in a tight loop.
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+                    // Prevent rapid repeated retunes if a broadcaster or codec
+                    // remains unhealthy, while allowing recovery to retry sooner.
+                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
                     // Recover both transport loss and decoder stalls. RTP activity
                     // proves packets arrive, not that a picture is being decoded.
                     if stale && cooled_down { Some((index, rtp_stalled)) } else { None }
@@ -2454,7 +2454,7 @@ impl cosmic::Application for TvApp {
                         "Video decoder stalled; restarting the channel…".into()
                     };
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for 30 seconds; {recovery_reason}; reconnecting channel.",
+                        "{}  Watching tuner: no decoded video for 8 seconds; {recovery_reason}; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
