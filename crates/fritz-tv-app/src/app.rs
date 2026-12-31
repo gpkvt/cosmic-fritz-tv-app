@@ -804,29 +804,29 @@ impl cosmic::Application for TvApp {
                     } else {
                         Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                     };
-                    let mut time_labels = widget::row::with_capacity(2).push(
-                        widget::container(elapsed_label)
-                            .width(elapsed_width)
-                            .align_x(Alignment::Start)
-                            .padding([0, 6]),
-                    );
-                    if remaining_time_label_visible(progress) {
-                        let remaining_label =
-                            widget::text::caption(format!("−{}", duration_label(remaining))).class(
-                                cosmic::theme::Text::from(contrasting_text_color(
-                                    cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
-                                )),
-                            );
-                        time_labels = time_labels.push(
+                    let remaining_label = widget::text::caption(format!(
+                        "−{}",
+                        duration_label(remaining)
+                    ))
+                    .class(cosmic::theme::Text::from(contrasting_text_color(
+                        cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
+                    )));
+                    let time_labels = widget::row::with_capacity(2)
+                        .push(
                             widget::container(remaining_label)
                                 .width(Length::FillPortion(
                                     ((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0)
                                         as u16,
                                 ))
+                                .align_x(Alignment::Start)
+                                .padding([0, 6]),
+                        )
+                        .push(
+                            widget::container(elapsed_label)
+                                .width(elapsed_width)
                                 .align_x(Alignment::End)
                                 .padding([0, 6]),
                         );
-                    }
                     let time_labels = time_labels
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
@@ -1193,28 +1193,28 @@ impl cosmic::Application for TvApp {
                 } else {
                     Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                 };
-                let mut time_labels = widget::row::with_capacity(2).push(
-                    widget::container(elapsed_label)
-                        .width(elapsed_width)
-                        .align_x(Alignment::Start)
-                        .padding([0, 6]),
-                );
-                if remaining_time_label_visible(progress) {
-                    let remaining_label =
-                        widget::text::caption(format!("−{}", duration_label(remaining))).class(
-                            cosmic::theme::Text::from(contrasting_text_color(
-                                cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
-                            )),
-                        );
-                    time_labels = time_labels.push(
+                let remaining_label = widget::text::caption(format!(
+                    "−{}",
+                    duration_label(remaining)
+                ))
+                .class(cosmic::theme::Text::from(contrasting_text_color(
+                    cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
+                )));
+                let time_labels = widget::row::with_capacity(2)
+                    .push(
                         widget::container(remaining_label)
                             .width(Length::FillPortion(
                                 ((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16,
                             ))
+                            .align_x(Alignment::Start)
+                            .padding([0, 6]),
+                    )
+                    .push(
+                        widget::container(elapsed_label)
+                            .width(elapsed_width)
                             .align_x(Alignment::End)
                             .padding([0, 6]),
                     );
-                }
                 let time_labels = time_labels
                     .align_y(Alignment::Center)
                     .width(Length::Fill)
