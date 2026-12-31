@@ -934,15 +934,19 @@ impl Player {
         // Queue overrun is emitted on the streaming thread. Keep the callback
         // to one relaxed atomic increment; it must never log or block media flow.
         let decode_overruns = pipeline_counters.decode_queue_overruns.clone();
-        video_decode_queue.connect_local("overrun", false, move |_| {
-            decode_overruns.fetch_add(1, Ordering::Relaxed);
-            None
-        }).expect("queue element exposes the overrun signal");
+        video_decode_queue
+            .connect_local("overrun", false, move |_| {
+                decode_overruns.fetch_add(1, Ordering::Relaxed);
+                None
+            })
+            .expect("queue element exposes the overrun signal");
         let output_overruns = pipeline_counters.output_queue_overruns.clone();
-        video_output_queue.connect_local("overrun", false, move |_| {
-            output_overruns.fetch_add(1, Ordering::Relaxed);
-            None
-        }).expect("queue element exposes the overrun signal");
+        video_output_queue
+            .connect_local("overrun", false, move |_| {
+                output_overruns.fetch_add(1, Ordering::Relaxed);
+                None
+            })
+            .expect("queue element exposes the overrun signal");
         if let Some(pad) = deinterlace.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone());
         }
@@ -1179,8 +1183,14 @@ impl Player {
             encoded_video: self.pipeline_counters.encoded_video.load(Ordering::Relaxed),
             decoder_input: self.pipeline_counters.decoder_input.load(Ordering::Relaxed),
             decoded_video: self.pipeline_counters.decoded_video.load(Ordering::Relaxed),
-            decode_queue_overruns: self.pipeline_counters.decode_queue_overruns.load(Ordering::Relaxed),
-            output_queue_overruns: self.pipeline_counters.output_queue_overruns.load(Ordering::Relaxed),
+            decode_queue_overruns: self
+                .pipeline_counters
+                .decode_queue_overruns
+                .load(Ordering::Relaxed),
+            output_queue_overruns: self
+                .pipeline_counters
+                .output_queue_overruns
+                .load(Ordering::Relaxed),
             deinterlace_output: self
                 .pipeline_counters
                 .deinterlace_output
@@ -1295,10 +1305,15 @@ impl Player {
                     c.deinterlace_output.load(Ordering::Relaxed),
                     c.appsink_input.load(Ordering::Relaxed),
                 ];
-                let (counts, first_report) = self.last_pipeline_counts.lock()
+                let (counts, first_report) = self
+                    .last_pipeline_counts
+                    .lock()
                     .map(|mut previous| {
                         let old = previous.replace(current);
-                        let delta = old.map(|old| std::array::from_fn(|i| current[i].saturating_sub(old[i])))
+                        let delta = old
+                            .map(|old| {
+                                std::array::from_fn(|i| current[i].saturating_sub(old[i]))
+                            })
                             .unwrap_or(current);
                         (delta, old.is_none())
                     })
@@ -1306,8 +1321,18 @@ impl Player {
                 let label = if first_report { "since pipeline start" } else { "last 5 s" };
                 entries.push(format!(
                     "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
-                    counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
-                    counts[6], counts[7], counts[8], counts[9], counts[10], counts[11],
+                    counts[0],
+                    counts[1],
+                    counts[2],
+                    counts[3],
+                    counts[4],
+                    counts[5],
+                    counts[6],
+                    counts[7],
+                    counts[8],
+                    counts[9],
+                    counts[10],
+                    counts[11],
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
