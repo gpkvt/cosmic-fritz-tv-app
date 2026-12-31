@@ -252,6 +252,7 @@ pub struct TvApp {
     recording_current_path: Arc<Mutex<Option<PathBuf>>>,
     recording_growing: Arc<AtomicBool>,
     recording_playback_active: bool,
+    recording_return_channel: Option<usize>,
     recording_playback_filename: Option<String>,
     recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
     recording_reader_stop: Option<Arc<AtomicBool>>,
@@ -445,6 +446,7 @@ impl cosmic::Application for TvApp {
             recording_current_path: Arc::new(Mutex::new(None)),
             recording_growing: Arc::new(AtomicBool::new(false)),
             recording_playback_active: false,
+            recording_return_channel: None,
             recording_playback_filename: None,
             recording_playback_cursor: Arc::new(Mutex::new(None)),
             recording_reader_stop: None,
@@ -2395,6 +2397,9 @@ impl cosmic::Application for TvApp {
             }
             Message::PlayRecording(filename) => {
                 if self.playback_active && !self.recording_playback_active {
+                    self.recording_return_channel = if self.selected_channel_page == Some(Page::Tv) {
+                        self.selected_channel
+                    } else { None };
                     let _ = self.update(Message::StopPlayback);
                 } else if self.recording_playback_active {
                     self.stop_recording_playback();
@@ -2475,7 +2480,12 @@ impl cosmic::Application for TvApp {
                 self.status = format!("Playing recording: {filename}");
             }
             Message::StopRecordingPlayback => {
+                let resume_channel = self.recording_return_channel.take();
                 self.stop_recording_playback();
+                if let Some(index) = resume_channel.filter(|index| *index < self.tv_channels.len()) {
+                    self.page = Page::Tv;
+                    return self.update(Message::SelectChannel(index));
+                }
                 self.status = "Recording playback stopped.".into();
             }
             Message::SeekRecording(seconds) => self.seek_recording(seconds),
@@ -2489,7 +2499,7 @@ impl cosmic::Application for TvApp {
                     self.status = "An active recording cannot be deleted.".into();
                 } else {
                     if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
-                        self.stop_recording_playback();
+                        let _ = self.update(Message::StopRecordingPlayback);
                     }
                     match crate::recording::delete_recording(&filename) {
                     Ok(()) => {
@@ -2534,6 +2544,7 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::StopPlayback => {
+                self.recording_return_channel = None;
                 self.stop_recording_playback();
                 if let Some(stop) = self.pip_stop.take() { let _ = stop.send(()); }
                 self.pip_task.take();
@@ -3587,15 +3598,22 @@ impl TvApp {
                             .spacing(8))
                         .spacing(6).into()
                 } else {
-                    widget::row::with_capacity(4)
+                    let active_capture = self.recording_active && self.recording_current_path.lock().ok()
+                        .and_then(|path| path.as_ref().and_then(|path| path.file_name())
+                            .and_then(|name| name.to_str()).map(|name| name == filename.as_str()))
+                        .unwrap_or(false);
+                    let mut controls = widget::row::with_capacity(3)
                         .push(widget::column::with_capacity(2)
                             .push(widget::text::body(title.to_owned()))
-                            .push(widget::text::caption(format_storage_size(bytes)))
+                            .push(widget::text::caption(if active_capture { format!("{} · Recording", format_storage_size(bytes)) } else { format_storage_size(bytes) }))
                             .width(Length::Fill).spacing(2))
-                        .push(widget::button::text("▶").on_press(Message::PlayRecording(filename.clone())))
-                        .push(widget::button::text("✎").on_press(Message::EditRecording(filename.clone())))
-                        .push(widget::button::text("×").on_press(Message::DeleteRecording(filename.clone())))
-                        .align_y(Alignment::Center).into()
+                        .push(widget::button::text("▶").on_press(Message::PlayRecording(filename.clone())));
+                    if !active_capture {
+                        controls = controls
+                            .push(widget::button::text("✎").on_press(Message::EditRecording(filename.clone())))
+                            .push(widget::button::text("×").on_press(Message::DeleteRecording(filename.clone())));
+                    }
+                    controls.align_y(Alignment::Center).into()
                 };
                 saved_rows = saved_rows.push(widget::container(row).padding(10));
             }
