@@ -3456,7 +3456,10 @@ impl TvApp {
                     .on_input(Message::LogCopyMinutesChanged).width(Length::Fixed(90.0)))
                 .push(widget::button::text("Copy last minutes").on_press(Message::CopyLogLastMinutes))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("Copy a recent slice of the retained activity log (maximum 500 entries)."))
+            .push(widget::text::caption(format!(
+                "Showing the latest {} of {} retained entries.",
+                self.log_entries.len().min(VISIBLE_LOG_ENTRIES), self.log_entries.len()
+            )))
             .push(widget::scrollable(entries).height(Length::Fill))
             .spacing(12)
             .height(Length::Fill)
@@ -6611,5 +6614,33 @@ mod playback_status_regression_tests {
     fn playback_status_displays_zero_when_no_rtp_jitter_is_measured() {
         let stats = PlaybackStats::default();
         assert!(format_playback_frame_stats(&stats).contains("jitter 0.0ms"));
+    }
+}
+
+
+#[cfg(test)]
+mod series_recording_regression_tests {
+    use super::*;
+
+    #[test]
+    fn series_title_matching_accepts_episode_suffixes_case_insensitively() {
+        assert!(recording_title_matches("The News", "THE NEWS: Evening Edition"));
+        assert!(recording_title_matches("Doctor Who", "Doctor Who (2026)"));
+    }
+
+    #[test]
+    fn series_title_matching_respects_token_boundaries() {
+        assert!(!recording_title_matches("Show", "Showtime"));
+        assert!(!recording_title_matches("News", "World News"));
+        assert!(!recording_title_matches("", "News"));
+    }
+
+    #[test]
+    fn weekday_labels_round_trip_and_reject_invalid_values() {
+        for day in 0..=6 {
+            assert_eq!(weekday_from_label(weekday_name(day)), Some(day));
+        }
+        assert_eq!(weekday_from_label("Every day"), None);
+        assert_eq!(weekday_name(7), "Every day");
     }
 }
