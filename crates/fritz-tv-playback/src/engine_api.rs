@@ -96,6 +96,9 @@ pub trait EngineSession: Send {
     fn stop(&mut self);
     fn set_paused(&mut self, paused: bool) -> Result<(), PlaybackError>;
     fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError>;
+    fn restart_timeshift_source(&mut self, _remain_paused: bool) -> Result<(), PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("timeshift source restart"))
+    }
     fn diagnostics(&self) -> Vec<String>;
 
     fn set_volume(&mut self, _volume: f64) -> Result<(), PlaybackError> {
