@@ -1,7 +1,7 @@
 pub mod vlc;
 mod engine_api;
 mod engine_registry;
-pub use engine_registry::EngineRegistry;
+pub use engine_registry::{EngineConnection, EnginePipelinePlan, EngineRegistry};
 mod engine_host;
 pub use engine_host::{EngineHost, HostedEngineSession};
 mod engine_vlc;
