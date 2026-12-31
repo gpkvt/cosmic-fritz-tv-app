@@ -1,4 +1,6 @@
 pub mod vlc;
+mod graphic_eq;
+pub use graphic_eq::{GRAPHIC_EQ_BANDS_HZ, GraphicEqPlugin, GraphicEqSettings};
 mod engine_api;
 mod engine_registry;
 pub use engine_registry::{EngineConnection, EnginePipelinePlan, EngineRegistry};
