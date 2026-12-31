@@ -1422,8 +1422,10 @@ unsafe extern "C" fn video_unlock(
         return;
     }
     let shared = unsafe { &*(opaque as *const SharedVideo) };
-    // SAFETY: picture is the Box allocated by the matching video_lock call.
-    let frame = unsafe { Box::from_raw(picture as *mut CallbackFrame) };
+    // libVLC calls display after unlock with the same picture pointer.
+    // Keep the callback frame (and its pixel buffer/write guard) alive until
+    // display; freeing it here leaves vmem's subsequent pixel copy dangling.
+    let frame = unsafe { &*(picture as *const CallbackFrame) };
     if let Ok(mut published) = shared.published.try_lock() {
         published.sequence = published.sequence.wrapping_add(1);
         published.last_frame_at = Some(Instant::now());
@@ -1437,4 +1439,10 @@ unsafe extern "C" fn video_unlock(
     }
 }
 
-unsafe extern "C" fn video_display(_opaque: *mut c_void, _picture: *mut c_void) {}
+unsafe extern "C" fn video_display(_opaque: *mut c_void, picture: *mut c_void) {
+    if !picture.is_null() {
+        // SAFETY: this is the Box allocated by video_lock and retained by
+        // video_unlock. libVLC's display callback ends the picture lifetime.
+        drop(unsafe { Box::from_raw(picture as *mut CallbackFrame) });
+    }
+}
