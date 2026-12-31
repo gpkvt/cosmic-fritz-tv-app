@@ -586,6 +586,13 @@ impl VlcPlayer {
             );
             (self.api.video_set_format_callbacks)(player, Some(video_setup), None);
         }
+        // Never expose the previous channel's last frame or timestamp while
+        // the new decoder is starting. Keep sequence monotonic for UI snapshots.
+        let shared = unsafe { &*self.callback_state };
+        if let Ok(mut published) = shared.published.lock() {
+            published.latest = None;
+            published.last_frame_at = None;
+        }
         self.player = player;
         if unsafe { (self.api.player_play)(self.player) } != 0 {
             return Err(VlcError::Start);
