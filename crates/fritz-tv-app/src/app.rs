@@ -4088,21 +4088,24 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
                     stream_recovery_decision(video_age, last_rtp_age, cooldown_age)
-                        .map(|(rtp_stalled, threshold)| (index, rtp_stalled, threshold))
+                        .map(|(cause, threshold)| (index, cause, threshold))
                 });
-                if let Some((index, rtp_stalled, threshold)) = recovery_channel {
+                if let Some((index, cause, threshold)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
-                    let recovery_reason = if rtp_stalled {
-                        "RTP transport is silent"
-                    } else {
-                        "RTP is arriving but the decoder has produced no video frame"
+                    let recovery_reason = match cause {
+                        StreamRecoveryCause::RtpStopped => "RTP transport stopped after media activity",
+                        StreamRecoveryCause::NoRtpObserved => "no valid RTP media packets received since tuning",
+                        StreamRecoveryCause::VideoStopped => "RTP is arriving but no decoded video frames are reaching appsink",
                     };
-                    self.status = if rtp_stalled {
-                        "DVB-C stream stopped; reconnecting automatically…".into()
-                    } else {
-                        "Video decoder stalled; restarting the channel…".into()
+                    self.status = match cause {
+                        StreamRecoveryCause::RtpStopped | StreamRecoveryCause::NoRtpObserved => {
+                            "DVB-C stream stopped; reconnecting automatically…".into()
+                        }
+                        StreamRecoveryCause::VideoStopped => {
+                            "Video pipeline stalled; restarting the channel…".into()
+                        }
                     };
                     self.log_entries.push(format!(
                         "{}  Watching tuner: no decoded video for {} seconds; {recovery_reason}; reconnecting channel.",
@@ -8304,58 +8307,78 @@ mod xmltv_encoding_tests {
     }
 }
 
-/// Recover sooner when RTP itself has gone silent; keep a longer grace
-/// period when packets still arrive and only the decoder/demux path is stalled.
+/// Distinguish a transport that stopped after working from a session that
+/// has not delivered any valid media RTP yet. The latter gets the longer
+/// startup grace period and must not be reported as a mid-stream transport loss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamRecoveryCause {
+    RtpStopped,
+    NoRtpObserved,
+    VideoStopped,
+}
+
 fn stream_recovery_decision(
     video_age: Duration,
     rtp_age: Option<Duration>,
     cooldown_age: Option<Duration>,
-) -> Option<(bool, Duration)> {
-    let rtp_stalled = rtp_age.is_none_or(|age| age >= Duration::from_secs(5));
-    let threshold = if rtp_stalled {
-        Duration::from_secs(5)
-    } else {
-        Duration::from_secs(8)
+) -> Option<(StreamRecoveryCause, Duration)> {
+    let (cause, threshold) = match rtp_age {
+        Some(age) if age >= Duration::from_secs(5) => {
+            (StreamRecoveryCause::RtpStopped, Duration::from_secs(5))
+        }
+        Some(_) => (StreamRecoveryCause::VideoStopped, Duration::from_secs(8)),
+        None => (StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)),
     };
     let cooled_down = cooldown_age.is_none_or(|age| age >= Duration::from_secs(30));
-    (video_age >= threshold && cooled_down).then_some((rtp_stalled, threshold))
+    (video_age >= threshold && cooled_down).then_some((cause, threshold))
 }
 
 #[cfg(test)]
 mod stream_recovery_decision_tests {
-    use super::stream_recovery_decision;
+    use super::{StreamRecoveryCause, stream_recovery_decision};
     use std::time::Duration;
 
     #[test]
-    fn transport_silence_recovers_after_five_seconds() {
+    fn transport_silence_recovers_after_five_seconds_only_after_rtp_was_seen() {
         assert!(
             stream_recovery_decision(Duration::from_secs(4), Some(Duration::from_secs(5)), None)
                 .is_none()
         );
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), None),
-            Some((true, Duration::from_secs(5)))
+            Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
 
     #[test]
-    fn decoder_stall_with_rtp_activity_keeps_eight_second_grace_period() {
+    fn session_without_any_rtp_gets_eight_second_startup_grace() {
+        assert!(
+            stream_recovery_decision(Duration::from_secs(7), None, None).is_none()
+        );
+        assert_eq!(
+            stream_recovery_decision(Duration::from_secs(8), None, None),
+            Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)))
+        );
+    }
+
+    #[test]
+    fn decoder_stall_with_recent_rtp_keeps_eight_second_grace_period() {
         assert!(
             stream_recovery_decision(Duration::from_secs(7), Some(Duration::from_secs(1)), None)
                 .is_none()
         );
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(8), Some(Duration::from_secs(1)), None),
-            Some((false, Duration::from_secs(8)))
+            Some((StreamRecoveryCause::VideoStopped, Duration::from_secs(8)))
         );
     }
 
     #[test]
     fn skipped_ui_frames_do_not_recover_while_decoded_progress_is_fresh() {
-        // The watchdog age is now measured from decoded frames reaching
-        // appsink, not from the last frame the UI happened to present.
+        // The watchdog age is measured from decoded frames reaching appsink,
+        // not from the last frame the UI happened to present.
         assert!(
-            stream_recovery_decision(Duration::from_secs(1), Some(Duration::from_secs(10)), None,)
+            stream_recovery_decision(Duration::from_secs(1), Some(Duration::from_secs(10)), None)
                 .is_none()
         );
     }
