@@ -202,7 +202,7 @@ mod tests {
     fn registry() -> EngineRegistry {
         let mut registry = EngineRegistry::new();
         registry.register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio]))).unwrap();
-        registry.register(Arc::new(TestPlugin("consumer", &[]))).unwrap();
+        registry.register(Arc::new(TestPlugin("consumer", &[EngineOutputKind::Audio]))).unwrap();
         registry
     }
 
