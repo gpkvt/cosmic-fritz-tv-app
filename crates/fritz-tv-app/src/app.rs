@@ -3534,12 +3534,26 @@ impl cosmic::Application for TvApp {
                                     }
                                 }
                             }
-                            Ok(Some(None)) | Ok(None) => match player.play_uri(&channel.url) {
-                                Ok(()) => self.playback_active = true,
-                                Err(error) => {
-                                    self.playback_active = false;
-                                    self.status =
-                                        format!("Could not play {}: {error}", channel.name);
+                            Ok(Some(None)) | Ok(None) => {
+                                let use_vlc = matches!(self.playback_engine.as_str(), "VLC" | "Automatic");
+                                let result = if use_vlc {
+                                    player.play_uri_vlc(&channel.url)
+                                } else {
+                                    player.play_uri(&channel.url)
+                                };
+                                match result {
+                                    Ok(()) => {
+                                        self.playback_active = true;
+                                        self.status = format!(
+                                            "{} playback started with {}.",
+                                            channel.name,
+                                            if use_vlc { "VLC" } else { "GStreamer" }
+                                        );
+                                    }
+                                    Err(error) => {
+                                        self.playback_active = false;
+                                        self.status = format!("Could not play {}: {error}", channel.name);
+                                    }
                                 }
                             },
                             Err(error) => {
