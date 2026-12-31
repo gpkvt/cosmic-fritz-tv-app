@@ -657,12 +657,35 @@ impl VlcPlayer {
         if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
             return None;
         }
+        if let Some(stream) = &self.timeshift_stream
+            && let Ok(stream) = stream.lock()
+        {
+            let Some(capture_started_at) = stream.capture_started_at else {
+                return None;
+            };
+            let window = stream.cursor.window().ok()?;
+            let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+            let delay = bitrate.saturating_mul(3) / 8;
+            if capture_started_at.elapsed() < Duration::from_secs(3)
+                || window.live_offset.saturating_sub(stream.cursor.offset()) <= delay
+            {
+                return None;
+            }
+            let shared = unsafe { &*self.callback_state };
+            if shared.published.lock().ok()?.sequence == 0 {
+                return None;
+            }
+        }
         if let Some(stream) = &self.recording_stream
             && let Ok(stream) = stream.lock()
-            && !stream.growing.load(Ordering::Acquire)
-            && stream.cursor.offset() >= stream.cursor.recorded_bytes().unwrap_or(u64::MAX)
         {
-            return None;
+            let length = stream.cursor.recorded_bytes().unwrap_or(u64::MAX);
+            if stream.growing.load(Ordering::Acquire) && stream.cursor.offset() >= length {
+                return None;
+            }
+            if !stream.growing.load(Ordering::Acquire) && stream.cursor.offset() >= length {
+                return None;
+            }
         }
         let duration = self.duration_ms().unwrap_or(0);
         let position = self.position_ms().unwrap_or(0);
