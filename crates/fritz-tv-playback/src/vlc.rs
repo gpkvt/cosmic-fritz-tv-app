@@ -222,6 +222,7 @@ struct Api {
     player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     player_audio_set_mute: unsafe extern "C" fn(*mut c_void, bool),
     video_set_teletext: unsafe extern "C" fn(*mut c_void, c_int),
+    video_toggle_teletext: unsafe extern "C" fn(*mut c_void),
     video_get_aspect_ratio: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
@@ -272,6 +273,7 @@ impl Api {
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
                 video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
+                video_toggle_teletext: symbol(&library, b"libvlc_toggle_teletext\0")?,
                 video_get_aspect_ratio: symbol(&library, b"libvlc_video_get_aspect_ratio\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
                 video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
@@ -313,6 +315,7 @@ pub struct VlcPlayer {
     started_at: Mutex<Option<Instant>>,
     paused: AtomicBool,
     error_reported: AtomicBool,
+    teletext_transparent: AtomicBool,
 }
 
 // libVLC invokes callbacks from its own worker threads. The callback state is
@@ -370,6 +373,7 @@ impl VlcPlayer {
             started_at: Mutex::new(None),
             paused: AtomicBool::new(false),
             error_reported: AtomicBool::new(false),
+            teletext_transparent: AtomicBool::new(false),
         })
     }
 
@@ -519,6 +523,7 @@ impl VlcPlayer {
         }
         self.paused.store(false, Ordering::Release);
         self.error_reported.store(false, Ordering::Release);
+        self.teletext_transparent.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -666,6 +671,15 @@ impl VlcPlayer {
     pub fn set_teletext_page(&self, page: u16) {
         let page = if page < 1000 { i32::from(page) } else { 100 };
         unsafe { (self.api.video_set_teletext)(self.player, page) };
+    }
+
+    /// Match the requested teletext background transparency.
+    pub fn set_teletext_transparent(&self, transparent: bool) {
+        let previous = self.teletext_transparent.swap(transparent, Ordering::AcqRel);
+        if previous != transparent {
+            // libVLC 3.0 exposes a toggle API for teletext transparency.
+            unsafe { (self.api.video_toggle_teletext)(self.player) };
+        }
     }
 
     /// Match the application's normalized 0.0–1.0 volume scale.
