@@ -326,15 +326,6 @@ impl TimeshiftStore {
         Ok(state.generation)
     }
 
-    /// Reset the ring only if the caller still owns the active session.
-    fn clear_for_generation(&self, generation: u64) -> Result<(), TimeshiftError> {
-        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        if state.generation != generation {
-            return Err(TimeshiftError::StaleSession);
-        }
-        reset_store_state(&mut state)
-    }
-
     /// Clear the ring and invalidate all existing writer handles.
     pub fn clear(&self) -> Result<(), TimeshiftError> {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
@@ -525,24 +516,7 @@ impl TimeshiftWriter {
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
-                let mut previous_sequence: Option<u64> = None;
-                while let Ok((sequence, bytes)) = receiver.recv() {
-                    let discontinuity = previous_sequence
-                        .is_some_and(|previous| sequence != previous.wrapping_add(1));
-                    if discontinuity {
-                        if let Err(error) = store.clear_for_generation(generation) {
-                            if matches!(error, TimeshiftError::StaleSession) {
-                                break;
-                            }
-                            if let Ok(mut slot) = worker_error.lock() {
-                                *slot = Some(format!(
-                                    "could not reset timeshift after capture gap: {error}"
-                                ));
-                            }
-                            previous_sequence = Some(sequence);
-                            continue;
-                        }
-                    }
+                while let Ok((_sequence, bytes)) = receiver.recv() {
                     match store.append_for_generation(generation, &bytes) {
                         Ok(_) => {
                             if let Ok(mut slot) = worker_error.lock() {
@@ -556,10 +530,8 @@ impl TimeshiftWriter {
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk write failed: {error}"));
                             }
-                            let _ = store.clear_for_generation(generation);
                         }
                     }
-                    previous_sequence = Some(sequence);
                 }
             })
             .map_err(TimeshiftError::Io)?;
