@@ -666,7 +666,7 @@ impl Player {
     pub fn play_timeshift_vlc(
         &mut self,
         cursor: TimeshiftCursor,
-        bitrate_bits_per_second: u64,
+        bitrate_bits_per_second: Arc<AtomicU64>,
     ) -> Result<(), PlaybackError> {
         self.using_vlc = false;
         if let Some(pipeline) = self.ts_pipeline.take() {
