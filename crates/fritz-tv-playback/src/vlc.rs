@@ -5,7 +5,7 @@
 //! backend. Video is delivered through libVLC callbacks into a bounded
 //! latest-frame slot; audio remains on libVLC's native audio output path.
 
-use crate::{RecordingCursor, TimeshiftCursor, VideoFrame, VideoFrameStorage};
+use crate::{AlignedBuffer, RecordingCursor, TimeshiftCursor, VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
@@ -24,7 +24,7 @@ pub struct VlcVideoFrame {
     pub sequence: u64,
     pub stride: usize,
     /// libVLC RGBA packed pixels; byte order matches the COSMIC texture format.
-    pub pixels: Arc<std::sync::RwLock<Vec<u8>>>,
+    pub pixels: Arc<std::sync::RwLock<AlignedBuffer>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,7 +51,7 @@ struct PublishedFrame {
 }
 
 struct SharedVideo {
-    buffers: Mutex<Vec<Arc<std::sync::RwLock<Vec<u8>>>>>,
+    buffers: Mutex<Vec<Arc<std::sync::RwLock<AlignedBuffer>>>>,
     width: AtomicU64,
     height: AtomicU64,
     stride: AtomicU64,
@@ -59,7 +59,7 @@ struct SharedVideo {
 }
 
 struct CallbackFrame {
-    buffer: Arc<std::sync::RwLock<Vec<u8>>>,
+    buffer: Arc<std::sync::RwLock<AlignedBuffer>>,
     _guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
     width: u32,
     height: u32,
@@ -77,7 +77,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
-fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
+fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<AlignedBuffer>>) -> bool {
     Arc::strong_count(buffer) == 1
 }
 
@@ -1351,7 +1351,7 @@ unsafe extern "C" fn video_setup(
         Err(_) => return 0,
     };
     *buffers = (0..3)
-        .map(|_| Arc::new(std::sync::RwLock::new(vec![0; size])))
+        .map(|_| Arc::new(std::sync::RwLock::new(AlignedBuffer::zeroed(size))))
         .collect();
     shared.width.store(width_value as u64, Ordering::Release);
     shared.height.store(height_value as u64, Ordering::Release);
@@ -1398,9 +1398,9 @@ unsafe extern "C" fn video_lock(
             Err(_) => continue,
         };
         // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
-        let guard: std::sync::RwLockWriteGuard<'static, Vec<u8>> =
+        let guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
             unsafe { std::mem::transmute(guard) };
-        unsafe { *planes = guard.as_ptr() as *mut c_void };
+        unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
         return Box::into_raw(Box::new(CallbackFrame {
             buffer: buffer.clone(),
             _guard: guard,
