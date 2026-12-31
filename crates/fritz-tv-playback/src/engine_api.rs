@@ -231,3 +231,73 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
         self.processor.try_process(output)
     }
 }
+
+
+/// Queue-backed adapter for expensive or independently paced processors.
+/// Publishing is a try_send only: when its bounded queue is full, input is
+/// dropped immediately instead of applying backpressure to live playback.
+pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
+    sender: std::sync::mpsc::SyncSender<EngineOutput>,
+    accepted: &'static [EngineOutputKind],
+    worker: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    _processor: Arc<P>,
+}
+
+impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
+    pub fn new(processor: Arc<P>, capacity: usize) -> Result<Self, PlaybackError> {
+        let accepted = processor.accepts();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(capacity.max(1));
+        let worker_processor = Arc::clone(&processor);
+        let worker = std::thread::Builder::new()
+            .name("cosmic-tv-plugin-processor".into())
+            .spawn(move || {
+                while let Ok(output) = receiver.recv() {
+                    if worker_processor.accepts().contains(&output.kind()) {
+                        let _ = worker_processor.try_process(output);
+                    }
+                }
+            })
+            .map_err(|error| PlaybackError::Pipeline(format!("processor worker: {error}")))?;
+        Ok(Self {
+            sender,
+            accepted,
+            worker: std::sync::Mutex::new(Some(worker)),
+            _processor: processor,
+        })
+    }
+
+    /// Stop accepting work, drain the bounded queue, then join its worker.
+    pub fn shutdown(&self) {
+        if let Ok(mut worker) = self.worker.lock() {
+            if let Some(worker) = worker.take() {
+                drop(self.sender.clone());
+                let _ = worker.join();
+            }
+        }
+    }
+}
+
+impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSink<P> {
+    fn try_publish(&self, output: EngineOutput) -> PublishResult {
+        if !self.accepted.contains(&output.kind()) {
+            return PublishResult::Dropped;
+        }
+        match self.sender.try_send(output) {
+            Ok(()) => PublishResult::Accepted,
+            Err(std::sync::mpsc::TrySendError::Full(_)) => PublishResult::Dropped,
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => PublishResult::Closed,
+        }
+    }
+}
+
+impl<P: EngineOutputProcessor + 'static> Drop for QueuedProcessorSink<P> {
+    fn drop(&mut self) {
+        // Dropping the sender closes the worker channel. Join only during
+        // teardown; never from the media publication callback.
+        if let Ok(worker) = self.worker.get_mut() {
+            if let Some(worker) = worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+}
