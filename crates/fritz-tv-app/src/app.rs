@@ -10073,8 +10073,6 @@ async fn run_satip_stream(
                 // Sample network arrival before parsing, EPG inspection or
                 // timeshift queue work so this metric reflects packet timing.
                 received_packets += 1;
-                window_packets += 1;
-                window_bytes += length as u64;
                 *packet_sizes.entry(length).or_default() += 1;
                 if packet_samples.len() < 3 {
                     let sample = buffer[..length.min(16)]
@@ -10083,30 +10081,6 @@ async fn run_satip_stream(
                         .collect::<Vec<_>>()
                         .join(" ");
                     packet_samples.push(format!("{source} ({length} bytes): {sample}"));
-                }
-                if last_rate_update.elapsed() >= Duration::from_secs(2) {
-                    let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
-                    let packets_per_second = window_packets as f64 / elapsed;
-                    let bits_per_second = (window_bytes as f64 * 8.0) / elapsed;
-                    timeshift_bitrate_bps.store(bits_per_second.max(1.0) as u64, Ordering::Relaxed);
-                    let kilobits_per_second = bits_per_second / 1_000.0;
-                    let megabits_per_second = bits_per_second / 1_000_000.0;
-                    if let Ok(mut slot) = bitrate.lock() {
-                        *slot = Some(if megabits_per_second >= 1.0 {
-                            format!("{megabits_per_second:.2} Mbit/s")
-                        } else {
-                            format!("{kilobits_per_second:.0} kbit/s")
-                        });
-                    }
-                    let average_packet_bytes = window_bytes as f64 / window_packets.max(1) as f64;
-                    if let Ok(mut slot) = progress.lock() {
-                        *slot = Some(format!(
-                            "SAT>IP: {packets_per_second:.1} UDP packets/s · {kilobits_per_second:.2} kbit/s ({megabits_per_second:.4} Mbit/s) · avg {average_packet_bytes:.0} bytes/packet · {received_packets} total · {valid_rtp_packets} valid RTP · {valid_ts_packets} MPEG-TS packets · source {source}"
-                        ));
-                    }
-                    window_packets = 0;
-                    window_bytes = 0;
-                    last_rate_update = Instant::now();
                 }
                 let packet = match RtpPacket::parse(&buffer[..length]) {
                     Ok(packet) => {
@@ -10175,15 +10149,6 @@ async fn run_satip_stream(
                     );
                     continue;
                 }
-                // Track valid media RTP independently of MPEG-TS inspection:
-                // parser/demux errors must not be mistaken for a dead UDP link.
-                if packet.payload_type == 33 {
-                    let arrived_at = Instant::now();
-                    last_media_rtp_at = arrived_at;
-                    if let Ok(mut activity) = rtp_activity.lock() {
-                        *activity = Some(arrived_at);
-                    }
-                }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
@@ -10214,6 +10179,48 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
+                // Only complete, validated MPEG-TS payloads count as live
+                // media. Empty RTP keepalive/header packets must not refresh the
+                // media watchdog or overwrite the last real bitrate with ~0 bps.
+                if transport_stream.is_empty() || transport_stream.len() % 188 != 0 {
+                    continue;
+                }
+                if packet.payload_type == 33 {
+                    let arrived_at = Instant::now();
+                    last_media_rtp_at = arrived_at;
+                    if let Ok(mut activity) = rtp_activity.lock() {
+                        *activity = Some(arrived_at);
+                    }
+                }
+                window_packets += 1;
+                window_bytes += transport_stream.len() as u64;
+                if last_rate_update.elapsed() >= Duration::from_secs(2) {
+                    let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
+                    let packets_per_second = window_packets as f64 / elapsed;
+                    let bits_per_second = (window_bytes as f64 * 8.0) / elapsed;
+                    // The bitrate used to translate retained byte offsets into
+                    // time must come from real TS payload, never RTP headers or
+                    // empty control-like datagrams.
+                    timeshift_bitrate_bps.store(bits_per_second.max(1.0) as u64, Ordering::Relaxed);
+                    let kilobits_per_second = bits_per_second / 1_000.0;
+                    let megabits_per_second = bits_per_second / 1_000_000.0;
+                    if let Ok(mut slot) = bitrate.lock() {
+                        *slot = Some(if megabits_per_second >= 1.0 {
+                            format!("{megabits_per_second:.2} Mbit/s")
+                        } else {
+                            format!("{kilobits_per_second:.2} kbit/s")
+                        });
+                    }
+                    let average_packet_bytes = window_bytes as f64 / window_packets.max(1) as f64;
+                    if let Ok(mut slot) = progress.lock() {
+                        *slot = Some(format!(
+                            "SAT>IP: {packets_per_second:.1} MPEG-TS RTP/s · {kilobits_per_second:.2} kbit/s ({megabits_per_second:.4} Mbit/s) · avg {average_packet_bytes:.0} TS bytes/packet · {received_packets} UDP · {valid_rtp_packets} valid RTP · {valid_ts_packets} MPEG-TS packets · source {source}"
+                        ));
+                    }
+                    window_packets = 0;
+                    window_bytes = 0;
+                    last_rate_update = Instant::now();
+                }
                 // Persist validated MPEG-TS payloads on a dedicated bounded
                 // worker. A slow disk or full queue never blocks RTP reception;
                 // missing chunks remain local discontinuities and do not erase
