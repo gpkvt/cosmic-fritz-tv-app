@@ -41,6 +41,7 @@ pub struct VideoFrame {
 pub enum VideoFrameStorage {
     GStreamer(gst::Buffer),
     Owned(Arc<[u8]>),
+    Shared(Arc<std::sync::RwLock<Vec<u8>>>),
 }
 
 impl VideoFrame {
@@ -48,6 +49,7 @@ impl VideoFrame {
         match &self.storage {
             VideoFrameStorage::GStreamer(buffer) => buffer.size(),
             VideoFrameStorage::Owned(bytes) => bytes.len(),
+            VideoFrameStorage::Shared(bytes) => bytes.read().map(|bytes| bytes.len()).unwrap_or(0),
         }
     }
 
@@ -59,6 +61,7 @@ impl VideoFrame {
                 Some(f(mapped.as_slice()))
             }
             VideoFrameStorage::Owned(bytes) => Some(f(bytes)),
+            VideoFrameStorage::Shared(bytes) => Some(f(&bytes.read().ok()?)),
         }
     }
 }
