@@ -6164,8 +6164,9 @@ impl TvApp {
                     }),
             );
         }
-        if self.playback_active && (self.selected_channel_page == Some(Page::Tv)
-            || self.recording_playback_active) && (self.status_bar_visible || self.playback_active) {
+        if self.playback_active
+            && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
+        {
             let overlay: Element<'_, Message> = widget::container(bottom_overlay)
                 .width(Length::Fill)
                 .height(Length::Fill)
