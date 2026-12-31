@@ -3,7 +3,8 @@
 //! The host owns session lifetime and cancellation; it does not inspect or
 //! transform media. Plugins retain ownership of ingest, decoding and recovery.
 
-use crate::{EngineInput, EngineOutputSink, EnginePlugin, EngineRegistry, EngineSession, PlaybackError};
+use crate::{EngineInput, EngineOutputKind, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineProcessorRegistry, EngineProcessorSession, EngineRegistry, EngineSession, EnginePipelinePlan, PlaybackError};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -140,4 +141,118 @@ impl Drop for HostedEngineSession {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+
+/// Starts and owns a complete mixed engine/processor graph. Source engines
+/// publish into per-node routers; processing stages are assembled downstream
+/// first so every edge is connected before a source begins receiving media.
+pub struct EnginePipelineHost;
+
+impl EnginePipelineHost {
+    pub fn start(
+        plan: &EnginePipelinePlan,
+        engines: &EngineRegistry,
+        processors: &EngineProcessorRegistry,
+        mut inputs: BTreeMap<String, EngineInput>,
+        terminal: Arc<dyn EngineOutputSink>,
+    ) -> Result<EnginePipelineSession, PlaybackError> {
+        plan.validate_with_processors(engines, processors)
+            .map_err(PlaybackError::Pipeline)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let routers: HashMap<String, Arc<EngineOutputRouter>> = plan.plugins()
+            .iter()
+            .map(|id| (id.clone(), Arc::new(EngineOutputRouter::new())))
+            .collect();
+        let mut processor_inputs: HashMap<String, Arc<dyn EngineOutputSink>> = HashMap::new();
+        let mut processor_sessions: Vec<Box<dyn EngineProcessorSession>> = Vec::new();
+        let mut engine_sessions: Vec<HostedEngineSession> = Vec::new();
+
+        // The plan's topological order is downstream-first. Create each
+        // processor's output route before constructing the stage feeding it.
+        for id in plan.topological_order() {
+            if let Some(plugin) = processors.get(&id) {
+                let router = routers.get(&id).expect("validated graph node");
+                connect_node_outputs(plan, &id, plugin.outputs(), router, &processor_inputs, &terminal)?;
+                let (input, session) = plugin.start(router.clone(), Arc::clone(&cancelled))?;
+                processor_inputs.insert(id, input);
+                processor_sessions.push(session);
+            }
+        }
+
+        // Only source engines consume external inputs. They start last, after
+        // every downstream processor and terminal consumer is ready.
+        for id in plan.plugins() {
+            if let Some(plugin) = engines.get(id) {
+                let input = inputs.remove(id).ok_or_else(|| {
+                    PlaybackError::Pipeline(format!("missing input for source engine: {id}"))
+                })?;
+                let router = routers.get(id).expect("validated graph node");
+                connect_node_outputs(plan, id, plugin.capabilities().outputs, router, &processor_inputs, &terminal)?;
+                let session = plugin.start(input, router.clone(), Arc::clone(&cancelled))?;
+                engine_sessions.push(HostedEngineSession {
+                    session: Some(session),
+                    cancelled: Arc::clone(&cancelled),
+                });
+            }
+        }
+        if !inputs.is_empty() {
+            return Err(PlaybackError::Pipeline(format!(
+                "inputs supplied for non-source or unknown plugins: {}",
+                inputs.keys().cloned().collect::<Vec<_>>().join(", ")
+            )));
+        }
+        Ok(EnginePipelineSession {
+            engine_sessions,
+            processor_sessions,
+            cancelled,
+        })
+    }
+}
+
+fn connect_node_outputs(
+    plan: &EnginePipelinePlan,
+    id: &str,
+    outputs: &[EngineOutputKind],
+    router: &EngineOutputRouter,
+    processor_inputs: &HashMap<String, Arc<dyn EngineOutputSink>>,
+    terminal: &Arc<dyn EngineOutputSink>,
+) -> Result<(), PlaybackError> {
+    for kind in outputs {
+        let edges = plan.connections().iter().filter(|edge| edge.from == id && edge.output == *kind);
+        let mut connected = false;
+        for edge in edges {
+            let input = processor_inputs.get(&edge.to).ok_or_else(|| {
+                PlaybackError::Pipeline(format!("processor input is not ready: {}", edge.to))
+            })?;
+            router.connect(*kind, Arc::clone(input))?;
+            connected = true;
+        }
+        if !connected {
+            router.connect(*kind, Arc::clone(terminal))?;
+        }
+    }
+    Ok(())
+}
+
+pub struct EnginePipelineSession {
+    engine_sessions: Vec<HostedEngineSession>,
+    processor_sessions: Vec<Box<dyn EngineProcessorSession>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl EnginePipelineSession {
+    pub fn stop(&mut self) {
+        if self.cancelled.swap(true, Ordering::AcqRel) { return; }
+        for session in &mut self.engine_sessions { session.stop(); }
+        for session in self.processor_sessions.iter_mut().rev() { session.stop(); }
+    }
+
+    pub fn engine_diagnostics(&self) -> Vec<String> {
+        self.engine_sessions.iter().flat_map(HostedEngineSession::diagnostics).collect()
+    }
+}
+
+impl Drop for EnginePipelineSession {
+    fn drop(&mut self) { self.stop(); }
 }
