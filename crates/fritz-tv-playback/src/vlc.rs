@@ -1224,7 +1224,7 @@ fn timeshift_seek_target(
 
 #[cfg(test)]
 mod timeshift_seek_tests {
-    use super::timeshift_seek_target;
+    use super::{timeshift_delivered_offset, timeshift_seek_target};
 
     #[test]
     fn relative_seeks_use_bytes_delivered_to_libvlc_not_read_ahead() {
@@ -1393,10 +1393,11 @@ unsafe extern "C" fn video_lock(
         {
             continue;
         }
-        let guard = match buffer.try_write() {
-            Ok(guard) => guard,
-            Err(_) => continue,
-        };
+        let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> =
+            match buffer.try_write() {
+                Ok(guard) => guard,
+                Err(_) => continue,
+            };
         // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
         let guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
             unsafe { std::mem::transmute(guard) };
