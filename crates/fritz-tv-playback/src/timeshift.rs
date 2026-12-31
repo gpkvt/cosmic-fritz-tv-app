@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
         mpsc::{SyncSender, TrySendError, sync_channel},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use thiserror::Error;
 
@@ -589,7 +589,6 @@ impl TimeshiftWriter {
                             let terminal = matches!(
                                 error,
                                 TimeshiftError::StaleSession
-                                    | TimeshiftError::CaptureStopped
                                     | TimeshiftError::Io(_)
                             );
                             if let Ok(mut slot) = worker_error.lock() {
@@ -691,27 +690,19 @@ mod tests {
     }
 
     #[test]
-    fn unlimited_mode_appends_segments_without_overwriting_history() {
+    fn available_space_capacity_respects_free_space_reserve() {
         let dir = temp_dir();
-        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
-        store.state.lock().unwrap().last_space_check = Instant::now();
-        let input = vec![9; 188 * 6];
-
-        store.append(&input).unwrap();
-
-        let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, 0);
-        assert_eq!(window.live_offset, 188 * 6);
-        assert_eq!(window.capacity_bytes, u64::MAX);
-        assert_eq!(store.state.lock().unwrap().segments.len(), 3);
-        for slot in 0..3 {
-            assert!(segment_path(&dir, slot).exists());
-        }
-
-        store.clear().unwrap();
-        for slot in 0..3 {
-            assert!(!segment_path(&dir, slot).exists());
-        }
+        let segment_bytes = 188 * 2;
+        let reserve_bytes = segment_bytes * 3;
+        let available = available_bytes(&dir).unwrap();
+        let expected = ((available - reserve_bytes) / segment_bytes) as usize;
+        let actual = TimeshiftStore::segments_for_available_space(
+            &dir,
+            segment_bytes,
+            reserve_bytes,
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
         let _ = fs::remove_dir_all(dir);
     }
 
