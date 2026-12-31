@@ -532,6 +532,7 @@ impl Player {
 
     fn start_vlc_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
         self.stop_vlc_plugin();
+        self.using_vlc = false;
         let mut registry = EngineRegistry::new();
         registry.register(Arc::new(VlcEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
