@@ -257,6 +257,7 @@ fn count_appsink_buffers(
     last_buffer_running_time_ns: Arc<AtomicU64>,
     pipeline: gst::Pipeline,
 ) {
+    let pad = pad.clone();
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
         counter.fetch_add(1, Ordering::Relaxed);
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
