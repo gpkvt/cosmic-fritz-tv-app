@@ -801,62 +801,50 @@ impl cosmic::Application for TvApp {
         // Main application navigation uses the native COSMIC tab bar.
         let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3(format!("FRITZ! TV · v{}+{}", env!("CARGO_PKG_VERSION"), env!("COSMIC_TV_BUILD_ID"))));
-        let channel_filter_toggle = widget::button::text(
-            if self.favorites_only { "★ Favourites" } else { "☆ Favourites" }
-        )
-        .on_press(Message::ToggleFavoritesOnly);
-        toolbar = toolbar.push(
-            widget::container(channel_filter_toggle)
-                .padding(0)
-                .center_y(Length::Fill)
-        );
-        let page_tabs = widget::row::with_capacity(6)
-            .push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("video-display-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Tv)).padding(8),
-                widget::text::body("Live TV"),
-                widget::tooltip::Position::Bottom,
-            ))
-            .push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("view-calendar-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Guide)).padding(8),
-                widget::text::body("Programme guide"),
-                widget::tooltip::Position::Bottom,
-            ))
-            .push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("media-record-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Recordings)).padding(8),
-                widget::text::body("Recordings"),
-                widget::tooltip::Position::Bottom,
-            ))
-            .push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("view-text-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Teletext)).padding(8),
-                widget::text::body("Teletext"),
-                widget::tooltip::Position::Bottom,
-            ))
-            .push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("preferences-system-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Settings)).padding(8),
-                widget::text::body("Settings"),
-                widget::tooltip::Position::Bottom,
-            ));
-        let page_tabs = if self.log_tab_visible {
-            page_tabs.push(widget::tooltip(
-                widget::button::icon(widget::icon::from_name("utilities-terminal-symbolic").size(18))
-                    .on_press(Message::SelectPage(Page::Log)).padding(8),
-                widget::text::body("Log"),
-                widget::tooltip::Position::Bottom,
-            ))
+        let favourites_icon = if self.favorites_only {
+            "starred-symbolic"
         } else {
-            page_tabs
-        }.spacing(4).align_y(Alignment::Center);
+            "non-starred-symbolic"
+        };
+        toolbar = toolbar.push(widget::tooltip(
+            widget::button::icon(widget::icon::from_name(favourites_icon).size(18))
+                .on_press(Message::ToggleFavoritesOnly)
+                .padding(8),
+            widget::text::body(if self.favorites_only { "Show all channels" } else { "Show favourites only" }),
+            widget::tooltip::Position::Bottom,
+        ));
+        // Give every visible tab the same share of the remaining toolbar width.
+        // This keeps icon spacing even when the optional Log tab is present.
+        let tab_button = |icon_name: &'static str, label: &'static str, page: Page| {
+            widget::tooltip(
+                widget::container(
+                    widget::button::icon(widget::icon::from_name(icon_name).size(18))
+                        .on_press(Message::SelectPage(page))
+                        .padding(8)
+                )
+                .width(Length::FillPortion(1))
+                .center_x(Length::Fill),
+                widget::text::body(label),
+                widget::tooltip::Position::Bottom,
+            )
+        };
+        let mut page_tabs = widget::row::with_capacity(6)
+            .push(tab_button("video-display-symbolic", "Live TV", Page::Tv))
+            .push(tab_button("view-calendar-symbolic", "Programme guide", Page::Guide))
+            .push(tab_button("media-record-symbolic", "Recordings", Page::Recordings))
+            .push(tab_button("view-text-symbolic", "Teletext", Page::Teletext))
+            .push(tab_button("preferences-system-symbolic", "Settings", Page::Settings));
+        if self.log_tab_visible {
+            page_tabs = page_tabs.push(tab_button("utilities-terminal-symbolic", "Log", Page::Log));
+        }
+        page_tabs = page_tabs
+            .width(Length::Fill)
+            .spacing(0)
+            .align_y(Alignment::Center);
         toolbar = toolbar
             .push(widget::container(page_tabs).width(Length::Fill))
             .spacing(10)
             .align_y(Alignment::Center);
-        // Keep navigation at the tab controls' natural height; never let
-        // the full-height workspace stretch the strip vertically.
         let toolbar: Element<'_, Message> = widget::container(
             toolbar.height(Length::Fixed(36.0)).align_y(Alignment::Center)
         )
