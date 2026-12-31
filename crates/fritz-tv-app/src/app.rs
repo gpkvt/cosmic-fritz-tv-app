@@ -914,25 +914,11 @@ impl cosmic::Application for TvApp {
                 }
                 let timeshift_controls_available = self.timeshift_controls_available();
                 let mut left = widget::row::with_capacity(12);
-                if timeshift_controls_available {
-                    left = left
-                        .push(playbar_tooltip(
-                            widget::button::text("⏮").on_press(Message::TimeshiftGoStart),
-                            "Jump to start of timeshift buffer",
-                        ))
-                        .push(playbar_tooltip(
-                            widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward),
-                            "Rewind",
-                        ))
-                        .push(playbar_tooltip(
-                            widget::button::text("⏩").on_press(Message::TimeshiftSeekForward),
-                            "Fast-forward",
-                        ))
-                        .push(playbar_tooltip(
-                            widget::button::text("◉").on_press(Message::TimeshiftGoLive),
-                            "Return to live TV",
-                        ));
-                }
+                left = left
+                    .push(playbar_tooltip(widget::button::text("⏮").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoStart)), "Jump to start of timeshift buffer"))
+                    .push(playbar_tooltip(widget::button::text("⏪").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekBackward)), "Rewind"))
+                    .push(playbar_tooltip(widget::button::text("⏩").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekForward)), "Fast-forward"))
+                    .push(playbar_tooltip(widget::button::text("◉").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoLive)), "Return to live TV"));
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
@@ -974,14 +960,10 @@ impl cosmic::Application for TvApp {
                         "Increase volume",
                     ))
                     .spacing(8);
-                let left = if self.teletext_enabled && !self.teletext_visible {
-                    left.push(playbar_tooltip(
-                        widget::button::text("▦").on_press(Message::ToggleTeletext),
-                        "Open Teletext",
-                    ))
-                } else {
-                    left
-                };
+                let left = left.push(playbar_tooltip(
+                    widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
+                    "Open Teletext",
+                ));
                 let mut left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
                 } else {
@@ -989,13 +971,10 @@ impl cosmic::Application for TvApp {
                 };
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
-                if has_quality {
-                    left = left.push(playbar_tooltip(
-                        widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
-                            .on_press(Message::ToggleChannelQuality),
-                        if self.prefer_hd { "Switch to SD" } else { "Switch to HD" },
-                    ));
-                }
+                left = left.push(playbar_tooltip(
+                    widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press_maybe(has_quality.then_some(Message::ToggleChannelQuality)),
+                    if has_quality { if self.prefer_hd { "Switch to SD" } else { "Switch to HD" } } else { "Channel quality switching unavailable" },
+                ));
                 // Pin the two essential actions at the right edge. Secondary
                 // controls remain accessible in a horizontal strip when space is tight.
                 // Keep Info and Fullscreen pinned to the right and outside the
@@ -1022,7 +1001,8 @@ impl cosmic::Application for TvApp {
                     .push(left)
                     .push(right)
                     .spacing(8)
-                    .align_y(Alignment::Center);
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill);
                 let mut playbar = widget::column::with_capacity(3)
                     .push(programme_bar)
                     .push(controls);
@@ -1041,7 +1021,7 @@ impl cosmic::Application for TvApp {
                             radius: 14.0.into(),
                         })
                 };
-                let mut controls = widget::column::with_capacity(2).spacing(6);
+                let mut controls = widget::column::with_capacity(2).spacing(6).width(Length::Fill);
                 controls = controls.push(playbar);
                 if self.status_bar_visible {
                     let buffer_state = if !self.playback_active {
@@ -1335,25 +1315,11 @@ impl cosmic::Application for TvApp {
             }
             let timeshift_controls_available = self.timeshift_controls_available();
             let mut controls = widget::row::with_capacity(12);
-            if timeshift_controls_available {
-                controls = controls
-                    .push(playbar_tooltip(
-                        widget::button::text("⏮").on_press(Message::TimeshiftGoStart),
-                        "Jump to start of timeshift buffer",
-                    ))
-                    .push(playbar_tooltip(
-                        widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward),
-                        "Rewind",
-                    ))
-                    .push(playbar_tooltip(
-                        widget::button::text("⏩").on_press(Message::TimeshiftSeekForward),
-                        "Fast-forward",
-                    ))
-                    .push(playbar_tooltip(
-                        widget::button::text("◉").on_press(Message::TimeshiftGoLive),
-                        "Return to live TV",
-                    ));
-            }
+            controls = controls
+                .push(playbar_tooltip(widget::button::text("⏮").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoStart)), "Jump to start of timeshift buffer"))
+                .push(playbar_tooltip(widget::button::text("⏪").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekBackward)), "Rewind"))
+                .push(playbar_tooltip(widget::button::text("⏩").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekForward)), "Fast-forward"))
+                .push(playbar_tooltip(widget::button::text("◉").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoLive)), "Return to live TV"));
             controls = controls
                 .push(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
@@ -1385,12 +1351,10 @@ impl cosmic::Application for TvApp {
                     widget::button::text("+").on_press(Message::VolumeUp),
                     "Increase volume",
                 ));
-            if self.teletext_enabled && !self.teletext_visible {
-                controls = controls.push(playbar_tooltip(
-                    widget::button::text("▦").on_press(Message::ToggleTeletext),
-                    "Open Teletext",
-                ));
-            }
+            controls = controls.push(playbar_tooltip(
+                widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
+                "Open Teletext",
+            ));
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
             }
@@ -1402,19 +1366,18 @@ impl cosmic::Application for TvApp {
                 })
                 .on_press(Message::ToggleProgrammeInfo),
             );
-            if has_quality {
-                controls = controls.push(
-                    widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
-                        .on_press(Message::ToggleChannelQuality),
-                );
-            }
+            controls = controls.push(playbar_tooltip(
+                widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press_maybe(has_quality.then_some(Message::ToggleChannelQuality)),
+                if has_quality { if self.prefer_hd { "Switch to SD" } else { "Switch to HD" } } else { "Channel quality switching unavailable" },
+            ));
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text("⛶").on_press(Message::EnterFullscreen),
                     "Enter fullscreen",
                 ))
                 .spacing(6)
-                .align_y(Alignment::Center);
+                .align_y(Alignment::Center)
+                .width(Length::Fill);
             let channel_logo: Element<'_, Message> = selected_channel
                 .and_then(|channel| channel.logo.as_ref())
                 .map(|path| {
@@ -1439,7 +1402,8 @@ impl cosmic::Application for TvApp {
                 .align_y(Alignment::Center);
             let mut playbar = widget::column::with_capacity(3)
                 .push(programme_section)
-                .push(controls);
+                .push(controls)
+                .width(Length::Fill);
             if self.teletext_enabled && self.teletext_visible {
                 playbar = playbar.push(self.teletext_navigation_controls());
             }
