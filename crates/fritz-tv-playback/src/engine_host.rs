@@ -260,6 +260,42 @@ pub struct EnginePipelineSession {
 }
 
 impl EnginePipelineSession {
+    fn primary(&self) -> Option<&HostedEngineSession> { self.engine_sessions.first() }
+    fn primary_mut(&mut self) -> Option<&mut HostedEngineSession> { self.engine_sessions.first_mut() }
+
+    pub fn set_paused(&mut self, paused: bool) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.set_paused(paused)
+    }
+    pub fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.seek_ns(position_ns)
+    }
+    pub fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.set_volume(volume)
+    }
+    pub fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.set_muted(muted)
+    }
+    pub fn set_equalizer(&mut self, enabled: bool, preamp_db: f32, bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.set_equalizer(enabled, preamp_db, bands_db)
+    }
+    pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> { self.primary()?.timeshift_progress() }
+    pub fn seek_timeshift_relative(&mut self, seconds: i64) -> Result<u64, PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.seek_timeshift_relative(seconds)
+    }
+    pub fn seek_timeshift_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.seek_timeshift_bytes(offset)
+    }
+    pub fn recording_progress(&self) -> Option<(u64, u64, u64)> { self.primary()?.recording_progress() }
+    pub fn seek_recording_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.seek_recording_bytes(offset)
+    }
+    pub fn media_position_ms(&self) -> Option<u64> { self.primary()?.media_position_ms() }
+    pub fn media_duration_ms(&self) -> Option<u64> { self.primary()?.media_duration_ms() }
+    pub fn video_age(&self) -> Option<std::time::Duration> { self.primary()?.video_age() }
+    pub fn set_teletext_page(&mut self, page: u16) { if let Some(session) = self.primary_mut() { session.set_teletext_page(page); } }
+    pub fn set_teletext_transparent(&mut self, value: bool) { if let Some(session) = self.primary_mut() { session.set_teletext_transparent(value); } }
+    pub fn poll_error(&self) -> Option<String> { self.primary()?.poll_error() }
+
     pub fn stop(&mut self) {
         if self.cancelled.swap(true, Ordering::AcqRel) { return; }
         for session in &mut self.engine_sessions { session.stop(); }
