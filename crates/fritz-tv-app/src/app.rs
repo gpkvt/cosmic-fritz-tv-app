@@ -3675,7 +3675,6 @@ impl cosmic::Application for TvApp {
                                     Ok(()) => {
                                         player.set_volume(self.volume);
                                         let _ = self.graphic_eq.apply(player);
-                                        let _ = self.graphic_eq.apply(player);
                     player.set_muted(self.muted);
                                         self.playback_active = true;
                                         self.status = format!(
