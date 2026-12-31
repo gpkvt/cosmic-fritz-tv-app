@@ -35,8 +35,10 @@ impl RecordingCursor {
 
     /// Open an independent reader at the same logical offset.
     pub fn try_clone(&self) -> io::Result<Self> {
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(self.offset))?;
         Ok(Self {
-            file: File::open(&self.path)?,
+            file,
             path: self.path.clone(),
             offset: self.offset,
             bitrate_bits_per_second: self.bitrate_bits_per_second,
