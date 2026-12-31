@@ -951,7 +951,7 @@ impl Player {
             .build()
             .ok();
         if let Some(equalizer) = &equalizer {
-            equalizer.set_property("num-bands", 10i32);
+            equalizer.set_property("num-bands", 10u32);
             for (index, frequency) in [60.0f32, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
                 let prefix = format!("band{index}");
                 if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>() {
