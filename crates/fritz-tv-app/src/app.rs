@@ -1368,11 +1368,11 @@ impl cosmic::Application for TvApp {
                         .into()
                 })
                 .unwrap_or_else(|| {
-                    widget::container(widget::text::title3("TV"))
+                    // Reserve the logo slot while channel artwork is loading,
+                    // without showing a temporary "TV" badge or changing layout.
+                    widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fixed(64.0))
                         .height(Length::Fixed(64.0))
-                        .center_x(Length::Fill)
-                        .center_y(Length::Fill)
                         .into()
                 });
             let programme_section = widget::row::with_capacity(2)
