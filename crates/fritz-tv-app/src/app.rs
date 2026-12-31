@@ -9299,7 +9299,7 @@ fn save_f32_preference(name: &str, value: f32) -> Result<(), String> {
 }
 
 fn load_graphic_eq_plugin() -> fritz_tv_playback::GraphicEqPlugin {
-    let mut plugin = fritz_tv_playback::GraphicEqPlugin::default();
+    let plugin = fritz_tv_playback::GraphicEqPlugin::default();
     let enabled = app_data_dir()
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("graphic-eq-enabled")).ok())
