@@ -902,6 +902,7 @@ impl Player {
         // possible to verify hardware acceleration from the in-app activity log
         // rather than assuming that an installed plugin is being used.
         let decoder_diagnostics = self.diagnostics.clone();
+        let decoder_input_counter = pipeline_counters.decoder_input.clone();
         let video_decode_bin = video_decode
             .clone()
             .downcast::<gst::Bin>()
@@ -910,6 +911,11 @@ impl Player {
             if let Some(factory) = element.factory() {
                 let klass = factory.metadata("klass").unwrap_or("");
                 if klass.contains("Decoder") {
+                    // Count buffers at the selected decoder element's own sink
+                    // pad, not merely at decodebin's external input.
+                    if let Some(pad) = element.static_pad("sink") {
+                        count_pad_buffers(&pad, decoder_input_counter.clone());
+                    }
                     let kind = if klass.contains("Hardware") {
                         "hardware"
                     } else {
@@ -927,9 +933,6 @@ impl Player {
 
         if let Some(pad) = video_queue.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.encoded_video.clone());
-        }
-        if let Some(pad) = video_decode.static_pad("sink") {
-            count_pad_buffers(&pad, pipeline_counters.decoder_input.clone());
         }
         // Queue overrun is emitted on the streaming thread. Keep the callback
         // to one relaxed atomic increment; it must never log or block media flow.
