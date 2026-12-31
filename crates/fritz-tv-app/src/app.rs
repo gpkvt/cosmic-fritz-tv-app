@@ -8,7 +8,7 @@ use fritz_tv_core::{
 };
 use fritz_tv_playback::{
     PlaybackStats, Player, RecordingCursor, TimeshiftCursor, TimeshiftStore, TimeshiftWriter,
-    TsInput, VideoFrame,
+    VideoFrame,
 };
 use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
 use std::time::{Duration, Instant};
@@ -345,11 +345,7 @@ pub struct TvApp {
     recording_return_channel: Option<usize>,
     recording_playback_filename: Option<String>,
     recording_playback_cursor: Arc<Mutex<Option<RecordingCursor>>>,
-    recording_reader_stop: Option<Arc<AtomicBool>>,
     recording_reader_paused: Arc<AtomicBool>,
-    recording_reader_task:
-        Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
-    recording_playback_input: Option<TsInput>,
     recording_playback_growing: Arc<AtomicBool>,
     recording_editing: Option<String>,
     recording_edit_title: String,
@@ -601,10 +597,7 @@ impl cosmic::Application for TvApp {
             recording_return_channel: None,
             recording_playback_filename: None,
             recording_playback_cursor: Arc::new(Mutex::new(None)),
-            recording_reader_stop: None,
             recording_reader_paused: Arc::new(AtomicBool::new(false)),
-            recording_reader_task: None,
-            recording_playback_input: None,
             recording_playback_growing: Arc::new(AtomicBool::new(false)),
             recording_editing: None,
             recording_edit_title: String::new(),
@@ -3847,11 +3840,8 @@ impl cosmic::Application for TvApp {
                 }
                 player.set_muted(self.muted);
                 self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
-                self.recording_playback_input = None;
                 self.recording_playback_growing = growing;
                 self.recording_reader_paused = paused;
-                self.recording_reader_stop = None;
-                self.recording_reader_task = None;
                 self.recording_playback_filename = Some(filename.clone());
                 self.recording_playback_active = true;
                 self.playback_active = true;
@@ -4704,42 +4694,6 @@ impl TvApp {
         }
     }
 
-    fn restart_recording_reader_if_finished(&mut self) {
-        if self
-            .recording_reader_task
-            .as_ref()
-            .is_some_and(|task| !task.is_finished())
-        {
-            return;
-        }
-        if let Some(task) = self.recording_reader_task.take() {
-            match task.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    self.status = format!("Recording playback reader stopped: {error}")
-                }
-                Err(_) => self.status = "Recording playback reader thread panicked.".into(),
-            }
-        }
-        let Some(input) = self.recording_playback_input.clone() else {
-            return;
-        };
-        let Some(stop) = self.recording_reader_stop.clone() else {
-            return;
-        };
-        let reader = fritz_tv_playback::recording::spawn_recording_reader(
-            self.recording_playback_cursor.clone(),
-            input,
-            self.recording_playback_growing.clone(),
-            self.recording_reader_paused.clone(),
-            stop,
-        );
-        match reader {
-            Ok(reader) => self.recording_reader_task = Some(reader),
-            Err(error) => self.status = format!("Could not resume recording reader: {error}"),
-        }
-    }
-
     fn seek_recording(&mut self, seconds: i64) {
         if !self.recording_playback_active {
             return;
@@ -4805,7 +4759,6 @@ impl TvApp {
             });
         match result {
             Some(Ok((offset, behind))) => {
-                self.restart_recording_reader_if_finished();
                 self.status = format!(
                     "Recording seek complete · position {} · {} seconds behind file end.",
                     format_storage_size(offset),
