@@ -1479,6 +1479,9 @@ impl Player {
     /// Age of the latest buffer reaching the appsink pad, timestamped directly
     /// on the GStreamer streaming thread using a lock-free monotonic clock.
     pub fn appsink_age(&self) -> Option<Duration> {
+        if self.using_vlc {
+            return self.vlc_player.as_ref()?.video_age();
+        }
         let last = self
             .pipeline_counters
             .appsink_last_buffer_ns
@@ -1486,6 +1489,16 @@ impl Player {
         (last != 0).then(|| {
             Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last))
         })
+    }
+
+    /// Poll libVLC for terminal playback failures without coupling the UI to
+    /// GStreamer bus messages. Normal EOF and growing-file waits are filtered
+    /// by the backend before an error is returned.
+    pub fn poll_vlc_error(&self) -> Option<String> {
+        if !self.using_vlc {
+            return None;
+        }
+        self.vlc_player.as_ref()?.poll_error()
     }
 
     /// Read live queue occupancy and transport/video sink counters.
