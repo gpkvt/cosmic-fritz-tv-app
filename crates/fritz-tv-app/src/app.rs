@@ -7370,6 +7370,7 @@ fn format_playback_frame_stats(stats: &PlaybackStats, rebuffer_count: u64) -> St
     )
 }
 
+#[cfg(test)]
 fn is_playback_related_log(entry: &str) -> bool {
     let entry = entry.to_ascii_lowercase();
     [
