@@ -95,7 +95,7 @@ impl GraphicEqPlugin {
         }
     }
 
-    /// Apply the profile inside VLC's native audio path when VLC is active.
+    /// Apply the profile inside the active engine's native audio path.
     pub fn apply(&self, player: &Player) -> Result<(), PlaybackError> {
         let settings = self.settings();
         player.set_audio_equalizer(settings.enabled, settings.preamp_db, &settings.bands_db)
