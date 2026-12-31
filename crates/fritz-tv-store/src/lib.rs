@@ -828,7 +828,7 @@ mod tests {
         let job = ScheduledRecording {
             programme_id: "series-1".into(), channel_id: "news".into(), title: "News".into(),
             raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600,
-            ends_at: now + 2400, pre_roll_seconds: 300, post_roll_seconds: 600,
+            ends_at: now + 2400, pre_roll_seconds: 900, post_roll_seconds: 1800,
             status: "pending".into(), recording_path: None, error: None,
         };
         assert!(store.schedule_recording_if_absent(&job).unwrap());
@@ -845,8 +845,8 @@ mod tests {
         let now = now_unix();
         let job = ScheduledRecording {
             programme_id: "scheduled-1".into(), channel_id: "news".into(), title: "Evening News".into(),
-            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 2400,
-            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 1200, ends_at: now + 3000,
+            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
             recording_path: None, error: None,
         };
         store.schedule_recording(&job).unwrap();
@@ -869,7 +869,7 @@ mod tests {
         let job = ScheduledRecording {
             programme_id: "scheduled-missed".into(), channel_id: "news".into(), title: "News".into(),
             raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now - 60, ends_at: now + 1800,
-            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
             recording_path: None, error: None,
         };
         store.schedule_recording(&job).unwrap();
@@ -885,7 +885,7 @@ mod tests {
         let job = ScheduledRecording {
             programme_id: "scheduled-cancel".into(), channel_id: "news".into(), title: "News".into(),
             raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 1200,
-            pre_roll_seconds: 600, post_roll_seconds: 0, status: "pending".into(),
+            pre_roll_seconds: 900, post_roll_seconds: 1800, status: "pending".into(),
             recording_path: None, error: None,
         };
         store.schedule_recording(&job).unwrap();
