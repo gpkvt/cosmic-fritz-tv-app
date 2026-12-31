@@ -302,8 +302,8 @@ impl TimeshiftStore {
     }
 
     /// Whether append-only retention is still active. The store automatically
-    /// switches to its configured circular capacity when free space reaches
-    /// the 25 GiB safety reserve.
+    /// switches to a bounded circular window when free space reaches the
+    /// 25 GB safety reserve.
     pub fn unlimited(&self) -> Result<bool, TimeshiftError> {
         self.state
             .lock()
@@ -428,6 +428,9 @@ fn switch_to_bounded(state: &mut State) -> Result<(), TimeshiftError> {
     }
 
     let had_current = state.current.take().is_some();
+    // Do not let the fallback circular buffer consume more disk than the
+    // history already retained when the free-space reserve was reached.
+    state.max_segments = state.max_segments.min(state.segments.len().max(2));
     let retain_from = state.segments.len().saturating_sub(state.max_segments);
     let previous_segments = std::mem::take(&mut state.segments);
     let mut retained = Vec::with_capacity(previous_segments.len().saturating_sub(retain_from));
@@ -848,6 +851,32 @@ mod tests {
         let window = store.window().unwrap();
         assert_eq!(window.oldest_offset, 188 * 8);
         assert_eq!(window.live_offset, 188 * 12);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn free_space_fallback_does_not_expand_a_small_retained_window() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 8, true).unwrap();
+        store.state.lock().unwrap().last_space_check = Instant::now();
+        store.append(&vec![1; 188 * 4]).unwrap();
+
+        {
+            let mut state = store.state.lock().unwrap();
+            enforce_free_space_reserve(
+                &mut state,
+                Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES),
+            )
+            .unwrap();
+        }
+
+        assert_eq!(store.window().unwrap().capacity_bytes, 188 * 4);
+        store.append(&vec![2; 188 * 20]).unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.capacity_bytes, 188 * 4);
+        assert_eq!(window.live_offset, 188 * 24);
+        assert_eq!(window.oldest_offset, 188 * 20);
+        assert!(!segment_path(&dir, 2).exists());
         let _ = fs::remove_dir_all(dir);
     }
 
