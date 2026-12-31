@@ -60,7 +60,7 @@ struct SharedVideo {
 
 struct CallbackFrame {
     buffer: Arc<std::sync::RwLock<AlignedBuffer>>,
-    _guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
+    _guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer>,
     width: u32,
     height: u32,
     stride: usize,
@@ -222,7 +222,7 @@ mod callback_pool_tests {
 
     #[test]
     fn published_frame_is_not_recycled_until_replaced() {
-        let buffer = Arc::new(RwLock::new(Vec::new()));
+        let buffer = Arc::new(RwLock::new(AlignedBuffer::zeroed(0)));
         let published = buffer.clone();
         assert!(!callback_buffer_reusable(&buffer));
         drop(published);
@@ -231,7 +231,7 @@ mod callback_pool_tests {
 
     #[test]
     fn ui_retained_frame_is_not_overwritten() {
-        let buffer = Arc::new(RwLock::new(Vec::new()));
+        let buffer = Arc::new(RwLock::new(AlignedBuffer::zeroed(0)));
         let published = buffer.clone();
         let ui_snapshot = published.clone();
         assert!(!callback_buffer_reusable(&buffer));
