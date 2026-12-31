@@ -1204,7 +1204,6 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
     };
     let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
     let mandatory_delay = bitrate.saturating_mul(3) / 8;
-    let delayed_live_edge = window.live_offset.saturating_sub(mandatory_delay);
     // libVLC's callback offset is relative to the beginning of this media,
     // not to the underlying ring file. Clamp it to retained history and the
     // mandatory delayed live edge before translating it back to ring space.
