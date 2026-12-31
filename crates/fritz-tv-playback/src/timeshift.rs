@@ -134,24 +134,11 @@ impl TimeshiftStore {
         segment_bytes: u64,
         reserve_bytes: u64,
     ) -> Result<usize, TimeshiftError> {
-        if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
-            return Err(TimeshiftError::InvalidConfig(
-                "segment size must be a positive multiple of 188-byte TS packets",
-            ));
-        }
         let directory = directory.as_ref();
         fs::create_dir_all(directory)?;
         let available = available_bytes(directory)
             .ok_or(TimeshiftError::InvalidConfig("could not determine available disk space"))?;
-        let usable = available.saturating_sub(reserve_bytes);
-        let segments = usable / segment_bytes;
-        if segments < 2 {
-            return Err(TimeshiftError::InvalidConfig(
-                "not enough free disk space for timeshift while keeping the configured reserve",
-            ));
-        }
-        usize::try_from(segments)
-            .map_err(|_| TimeshiftError::InvalidConfig("disk timeshift capacity is too large"))
+        segments_for_space(available, segment_bytes, reserve_bytes)
     }
 
     /// Reconfigure this shared store in place. Existing writer handles are
@@ -469,6 +456,26 @@ fn segment_path(directory: &Path, slot: usize) -> PathBuf {
     directory.join(format!("segment-{slot:04}.ts"))
 }
 
+fn segments_for_space(
+    available: u64,
+    segment_bytes: u64,
+    reserve_bytes: u64,
+) -> Result<usize, TimeshiftError> {
+    if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
+        return Err(TimeshiftError::InvalidConfig(
+            "segment size must be a positive multiple of 188-byte TS packets",
+        ));
+    }
+    let segments = available.saturating_sub(reserve_bytes) / segment_bytes;
+    if segments < 2 {
+        return Err(TimeshiftError::InvalidConfig(
+            "not enough free disk space for timeshift while keeping the configured reserve",
+        ));
+    }
+    usize::try_from(segments)
+        .map_err(|_| TimeshiftError::InvalidConfig("disk timeshift capacity is too large"))
+}
+
 fn available_bytes(directory: &Path) -> Option<u64> {
     let path = CString::new(directory.as_os_str().as_bytes()).ok()?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -744,20 +751,11 @@ mod tests {
 
     #[test]
     fn available_space_capacity_respects_free_space_reserve() {
-        let dir = temp_dir();
         let segment_bytes = 188 * 2;
         let reserve_bytes = segment_bytes * 3;
-        fs::create_dir_all(&dir).unwrap();
-        let available = available_bytes(&dir).unwrap();
-        let expected = ((available.saturating_sub(reserve_bytes)) / segment_bytes) as usize;
-        let actual = TimeshiftStore::segments_for_available_space(
-            &dir,
-            segment_bytes,
-            reserve_bytes,
-        )
-        .unwrap();
-        assert_eq!(actual, expected);
-        let _ = fs::remove_dir_all(dir);
+        let available = segment_bytes * 17 + reserve_bytes;
+        let actual = segments_for_space(available, segment_bytes, reserve_bytes).unwrap();
+        assert_eq!(actual, 17);
     }
 
     #[test]
