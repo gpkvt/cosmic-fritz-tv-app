@@ -324,6 +324,7 @@ mod pipeline_tests {
     use super::*;
     use crate::{AudioChunk, AudioFormat, EngineCapabilities, EngineOutput, EngineOutputKind, EngineProcessorPlugin, EngineProcessorSession, PublishResult};
     use std::sync::mpsc;
+    use std::time::Duration;
 
     struct Source;
     struct SourceSession;
