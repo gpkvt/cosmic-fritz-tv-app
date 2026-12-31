@@ -267,7 +267,7 @@ pub struct PlaybackStats {
     pub appsink_input: u64,
 }
 
-const TELEtext_CACHE_CAPACITY: usize = 32;
+const TELETEXT_CACHE_CAPACITY: usize = 32;
 
 #[derive(Default)]
 struct TeletextPageCache {
@@ -1173,7 +1173,12 @@ impl Player {
 
         // Keep the last complete page snapshot before changing the decoder
         // target. This work is limited to page navigation, never the media path.
-        if let Some(frame) = self.latest_teletext_frame.lock().ok().and_then(|frame| frame.clone()) {
+        if let Some(frame) = self
+            .latest_teletext_frame
+            .lock()
+            .ok()
+            .and_then(|frame| frame.clone())
+        {
             let key = (cache.current_page, cache.current_subpage);
             cache.entries.retain(|(entry_key, _)| *entry_key != key);
             cache.entries.push_back((key, frame));
@@ -1184,7 +1189,11 @@ impl Player {
 
         cache.current_page = page;
         cache.current_subpage = subpage;
-        let cached = cache.entries.iter().find(|(key, _)| *key == (page, subpage)).map(|(_, frame)| frame.clone());
+        let cached = cache
+            .entries
+            .iter()
+            .find(|(key, _)| *key == (page, subpage))
+            .map(|(_, frame)| frame.clone());
         if let Ok(mut latest) = self.latest_teletext_frame.lock() {
             *latest = cached;
         }
