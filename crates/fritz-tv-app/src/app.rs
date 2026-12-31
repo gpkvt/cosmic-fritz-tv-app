@@ -4497,6 +4497,12 @@ impl TvApp {
         if !self.playback_active || self.recording_playback_active {
             return false;
         }
+        if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
+            .and_then(Player::timeshift_progress)
+        {
+            return offset > oldest
+                && live.saturating_sub(oldest) > bitrate.saturating_mul(3) / 8;
+        }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor
             .lock()
@@ -4504,9 +4510,6 @@ impl TvApp {
             .and_then(|slot| {
                 slot.as_ref().and_then(|cursor| {
                     cursor.window().ok().map(|window| {
-                        // The mandatory three-second live delay is not itself
-                        // user-visible timeshift. Show controls only when the
-                        // cursor has older retained data available to rewind.
                         cursor.offset() > window.oldest_offset
                             && window.live_offset.saturating_sub(window.oldest_offset)
                                 > bitrate.saturating_mul(3) / 8
@@ -4523,6 +4526,11 @@ impl TvApp {
         if self.playback_paused {
             return true;
         }
+        if let Some((offset, _, live, bitrate)) = self.player.as_ref()
+            .and_then(Player::timeshift_progress)
+        {
+            return live.saturating_sub(offset).saturating_mul(8) / bitrate.max(1) > 4;
+        }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor
             .lock()
@@ -4538,21 +4546,28 @@ impl TvApp {
         if !self.timeshift_is_active() {
             return None;
         }
+        let format = |seconds: u64| {
+            let hours = seconds / 3600;
+            let minutes = (seconds % 3600) / 60;
+            let seconds = seconds % 60;
+            if hours > 0 {
+                format!("{hours}:{minutes:02}:{seconds:02}")
+            } else {
+                format!("{minutes:02}:{seconds:02}")
+            }
+        };
+        if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
+            .and_then(Player::timeshift_progress)
+        {
+            let buffered = live.saturating_sub(oldest).saturating_mul(8) / bitrate.max(1);
+            let behind = live.saturating_sub(offset).saturating_mul(8) / bitrate.max(1);
+            return Some(format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind)));
+        }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor.lock().ok().and_then(|slot| {
             slot.as_ref().map(|cursor| {
                 let buffered = cursor.buffered_seconds(bitrate);
                 let behind = cursor.behind_live_seconds(bitrate);
-                let format = |seconds: u64| {
-                    let hours = seconds / 3600;
-                    let minutes = (seconds % 3600) / 60;
-                    let seconds = seconds % 60;
-                    if hours > 0 {
-                        format!("{hours}:{minutes:02}:{seconds:02}")
-                    } else {
-                        format!("{minutes:02}:{seconds:02}")
-                    }
-                };
                 format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
             })
         })
@@ -4761,6 +4776,12 @@ impl TvApp {
                 return Some(Err(error.to_string()));
             }
             Some((|| {
+                if let Some(player) = &self.player
+                    && player.is_vlc_active()
+                    && let Some((offset, _, _, _)) = player.timeshift_progress()
+                {
+                    cursor.seek_to(offset).map_err(|error| error.to_string())?;
+                }
                 let window = cursor.window().map_err(|error| error.to_string())?;
                 let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
                 let requested = if seconds < 0 {
