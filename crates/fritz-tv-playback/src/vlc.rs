@@ -895,7 +895,7 @@ impl VlcPlayer {
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
-        let frame = shared.published.lock().ok()?.latest.clone()?;
+        let frame = shared.published.try_lock().ok()?.latest.clone()?;
         let (par_n, par_d) = self.pixel_aspect_ratio(frame.width, frame.height);
         Some(VideoFrame {
             width: frame.width,
