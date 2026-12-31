@@ -9,7 +9,7 @@ The visible tabs are:
 - **Live TV** — channel and station browsing with the active playback controls.
 - **Programme Guide** — the electronic programme guide (EPG).
 - **Recordings** — scheduled and completed recordings.
-- **Teletext** — broadcast Teletext for the currently playing service, when available.
+- **TXT (Teletext)** — broadcast Teletext for the currently playing service, when available.
 - **Settings** — application, playback and picture settings.
 - **Log** — available when the log view is enabled.
 
@@ -31,9 +31,9 @@ The Guide uses the available screen height for its programme table. Search is op
 
 Guide data can come from imported XMLTV files and from DVB EIT data collected by the background scanner. Programme reminders are scheduled five minutes before a programme starts; the application must be running to deliver them.
 
-## Teletext
+## TXT (Teletext)
 
-The Teletext tab uses broadcast Teletext from the currently selected channel. Availability depends on whether the service's multiplex carries Teletext. Page 100 is the initial page. Use the page controls to enter a page, move to adjacent pages, select a common page or choose a subpage. Zoom and transparent-background options affect the Teletext presentation, not the underlying live video.
+The TXT tab uses broadcast Teletext from the currently selected channel. Availability depends on whether the service's multiplex carries Teletext. Page 100 is the initial page. Use the page controls to enter a page, move to adjacent pages, select a common page or choose a subpage. Zoom and transparent-background options affect the Teletext presentation, not the underlying live video.
 
 Teletext decoding requires the GStreamer Bad Plug-ins package containing the `teletextdec` element (Ubuntu/Pop!_OS package: `gstreamer1.0-plugins-bad`).
 
