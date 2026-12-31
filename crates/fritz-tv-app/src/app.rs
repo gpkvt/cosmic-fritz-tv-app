@@ -147,6 +147,7 @@ pub enum Message {
     VideoGammaChanged(f32),
     VideoZoomChanged(f32),
     VideoAspectRatioChanged(String),
+    SaveVideoSettings,
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
@@ -1436,37 +1437,27 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
-            Message::VideoBrightnessChanged(value) => {
-                self.video_brightness = value.clamp(-0.5, 0.5);
-                if let Err(error) = save_f32_preference("video-brightness", self.video_brightness) {
-                    self.status = format!("Could not save brightness: {error}");
-                }
-            }
-            Message::VideoContrastChanged(value) => {
-                self.video_contrast = value.clamp(0.5, 1.5);
-                if let Err(error) = save_f32_preference("video-contrast", self.video_contrast) {
-                    self.status = format!("Could not save contrast: {error}");
-                }
-            }
-            Message::VideoGammaChanged(value) => {
-                self.video_gamma = value.clamp(0.5, 2.0);
-                if let Err(error) = save_f32_preference("video-gamma", self.video_gamma) {
-                    self.status = format!("Could not save gamma: {error}");
-                }
-            }
-            Message::VideoZoomChanged(value) => {
-                self.video_zoom = value.clamp(1.0, 2.0);
-                if let Err(error) = save_f32_preference("video-zoom", self.video_zoom) {
-                    self.status = format!("Could not save zoom: {error}");
-                }
-            }
+            Message::VideoBrightnessChanged(value) => self.video_brightness = value.clamp(-0.5, 0.5),
+            Message::VideoContrastChanged(value) => self.video_contrast = value.clamp(0.5, 1.5),
+            Message::VideoGammaChanged(value) => self.video_gamma = value.clamp(0.5, 2.0),
+            Message::VideoZoomChanged(value) => self.video_zoom = value.clamp(1.0, 2.0),
             Message::VideoAspectRatioChanged(value) => {
                 if matches!(value.as_str(), "Auto" | "4:3" | "16:9" | "Stretch") {
                     self.video_aspect_ratio = value;
-                    if let Err(error) = save_video_aspect_ratio(&self.video_aspect_ratio) {
-                        self.status = format!("Could not save aspect ratio: {error}");
-                    }
                 }
+            }
+            Message::SaveVideoSettings => {
+                let saved = (|| {
+                    save_f32_preference("video-brightness", self.video_brightness)?;
+                    save_f32_preference("video-contrast", self.video_contrast)?;
+                    save_f32_preference("video-gamma", self.video_gamma)?;
+                    save_f32_preference("video-zoom", self.video_zoom)?;
+                    save_video_aspect_ratio(&self.video_aspect_ratio)
+                })();
+                self.status = match saved {
+                    Ok(()) => "Picture settings saved.".into(),
+                    Err(error) => format!("Could not save picture settings: {error}"),
+                };
             }
             Message::TimeshiftDirectoryChanged(value) => {
                 self.timeshift_directory = value;
@@ -4429,6 +4420,8 @@ impl TvApp {
                     Message::VideoAspectRatioChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
+            .push(widget::button::text("Save picture settings").on_press(Message::SaveVideoSettings))
+            .push(widget::text::caption("Adjustments apply immediately; save them to keep these values after restarting the app."))
             .spacing(10);
 
         let timeshift_location: Element<'_, Message> = if self.timeshift_ram {
