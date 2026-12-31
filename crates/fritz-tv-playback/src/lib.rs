@@ -572,35 +572,17 @@ impl Player {
     /// Use embedded libVLC for ordinary network or file URLs while keeping
     /// the same decoded-frame surface and application controls.
     pub fn play_uri_vlc(&mut self, uri: &str) -> Result<(), PlaybackError> {
-        self.using_vlc = false;
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
-        if let Some(pipeline) = self.ts_pipeline.take() {
-            pipeline.set_state(gst::State::Null)?;
-        }
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin {
-            playbin.set_state(gst::State::Null)?;
-        }
-        if let Ok(mut frame) = self.latest_frame.lock() {
-            *frame = None;
-        }
-        let player = match self.vlc_player.take() {
-            Some(mut player) => {
-                player.stop();
-                player
-            }
-            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
-        };
-        self.vlc_player = Some(player);
-        self.vlc_player.as_mut().expect("VLC player was stored")
-            .play_uri(uri).map_err(|error| PlaybackError::Vlc(error.to_string()))?;
-        self.using_vlc = true;
-        Ok(())
+        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        self.start_vlc_plugin(EngineInput::Uri(uri.to_owned()))
     }
 
     /// Play a recording (including an actively growing capture) through
@@ -611,35 +593,16 @@ impl Player {
         growing: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
     ) -> Result<(), PlaybackError> {
-        self.using_vlc = false;
-        if let Some(pipeline) = self.ts_pipeline.take() {
-            pipeline.set_state(gst::State::Null)?;
-        }
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin {
-            playbin.set_state(gst::State::Null)?;
-        }
-        if let Ok(mut frame) = self.latest_frame.lock() {
-            *frame = None;
-        }
-        let player = match self.vlc_player.take() {
-            Some(mut player) => {
-                player.stop();
-                player
-            }
-            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
-        };
-        self.vlc_player = Some(player);
-        self.vlc_player.as_mut().expect("VLC player was stored")
-            .play_recording_cursor(cursor, growing, paused)
-            .map_err(|error| PlaybackError::Vlc(error.to_string()))?;
-        self.using_vlc = true;
-        Ok(())
+        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        self.start_vlc_plugin(EngineInput::Recording { cursor, growing, paused })
     }
 
     /// Use libVLC to consume the existing bounded SAT>IP timeshift store.
@@ -648,35 +611,16 @@ impl Player {
         cursor: TimeshiftCursor,
         bitrate_bits_per_second: Arc<AtomicU64>,
     ) -> Result<(), PlaybackError> {
-        self.using_vlc = false;
-        if let Some(pipeline) = self.ts_pipeline.take() {
-            pipeline.set_state(gst::State::Null)?;
-        }
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin {
-            playbin.set_state(gst::State::Null)?;
-        }
-        if let Ok(mut frame) = self.latest_frame.lock() {
-            *frame = None;
-        }
-        let player = match self.vlc_player.take() {
-            Some(mut player) => {
-                player.stop();
-                player
-            }
-            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
-        };
-        self.vlc_player = Some(player);
-        self.vlc_player.as_mut().expect("VLC player was stored")
-            .play_timeshift(cursor, bitrate_bits_per_second)
-            .map_err(|error| PlaybackError::Vlc(error.to_string()))?;
-        self.using_vlc = true;
-        Ok(())
+        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        self.start_vlc_plugin(EngineInput::Timeshift { cursor, bitrate_bits_per_second })
     }
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
