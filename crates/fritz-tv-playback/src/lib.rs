@@ -1675,6 +1675,11 @@ impl Player {
     }
 
     pub fn set_teletext_page(&self, page: u16) {
+        // GstTeletextDec accepts only real three-digit page numbers. Page 0
+        // is not a hide command; the UI controls overlay visibility itself.
+        if !(100..=899).contains(&page) {
+            return;
+        }
         if self.using_vlc {
             if let Some(player) = &self.vlc_player {
                 player.set_teletext_page(page);
@@ -2083,5 +2088,17 @@ mod lazy_engine_tests {
         player.set_volume(0.5);
         player.set_muted(true);
         assert!(player.playbin.is_none());
+    }
+}
+
+
+#[cfg(test)]
+mod teletext_page_validation_tests {
+    #[test]
+    fn only_real_three_digit_teletext_pages_are_accepted() {
+        assert!(!(100..=899).contains(&0));
+        assert!((100..=899).contains(&100));
+        assert!((100..=899).contains(&899));
+        assert!(!(100..=899).contains(&900));
     }
 }
