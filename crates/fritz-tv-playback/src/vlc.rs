@@ -847,7 +847,7 @@ impl VlcPlayer {
     }
 
     fn pixel_aspect_ratio(&self, width: u32, height: u32) -> (u32, u32) {
-        if let Ok(cache) = self.aspect_ratio_cache.lock()
+        if let Ok(cache) = self.aspect_ratio_cache.try_lock()
             && let Some((cached_width, cached_height, par_n, par_d)) = *cache
             && cached_width == width
             && cached_height == height
@@ -878,7 +878,7 @@ impl VlcPlayer {
             unsafe { (self.api.free)(aspect_ptr.cast()) };
         }
         if cache_result
-            && let Ok(mut cache) = self.aspect_ratio_cache.lock()
+            && let Ok(mut cache) = self.aspect_ratio_cache.try_lock()
         {
             *cache = Some((width, height, par.0, par.1));
         }
