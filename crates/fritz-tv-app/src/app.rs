@@ -4417,7 +4417,7 @@ impl cosmic::Application for TvApp {
                     if let Some(error) = player.poll_error() {
                         self.status = format!("Playback error: {error}");
                         self.log_entries.push(format!(
-                            "{}  GStreamer playback error: {error}",
+                            "{}  Playback engine error: {error}",
                             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                         ));
                     }
