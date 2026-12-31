@@ -336,13 +336,12 @@ impl RtspSession {
 
     /// Keep a SAT>IP session alive before the server-advertised timeout expires.
     ///
-    /// Keep the specific SAT>IP stream session alive. Some servers accept
-    /// OPTIONS on the root URI but treat it as a capability query rather than
-    /// activity on the SETUP session. Address /stream=<id> and include Session
-    /// so the keepalive is unambiguously associated with this stream.
+    /// SAT>IP 1.2.2 specifies OPTIONS against the server root URI for
+    /// session keepalive. The Session header associates the request with the
+    /// active SETUP session; the stream URI is not used for this method.
     pub async fn keep_alive(&self) -> Result<(String, String), SatIpError> {
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
-        let uri = self.stream_uri();
+        let uri = format!("rtsp://{}/", self.target.server);
         // Keepalive must use the same persistent RTSP control connection that
         // created the session. Opening a new TCP connection and sending
         // Connection: close can receive a harmless 200 OPTIONS response without
