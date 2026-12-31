@@ -51,6 +51,9 @@ struct ChannelEntry {
     sd_url: Option<String>,
 }
 
+// Some message variants remain intentionally available for programmatic teletext navigation
+// even when the current minimal UI does not construct them directly.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectPage(Page),
@@ -5696,10 +5699,6 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    // The disk capture writer needs RTP sequence order; live playback passes
-    // packets directly to GStreamer's jitterbuffer without this reorder stage.
-    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
-
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
     // independently on this async receive task and the writer worker.
