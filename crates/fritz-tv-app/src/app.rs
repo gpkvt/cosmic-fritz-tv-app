@@ -889,9 +889,9 @@ impl cosmic::Application for TvApp {
                         ))
                         .push(idle_progress);
                 }
-                let timeshift_active = self.timeshift_is_active();
+                let timeshift_controls_available = self.timeshift_controls_available();
                 let mut left = widget::row::with_capacity(12);
-                if timeshift_active {
+                if timeshift_controls_available {
                     left = left
                         .push(playbar_tooltip(
                             widget::button::text("⏮").on_press(Message::TimeshiftGoStart),
@@ -4338,6 +4338,29 @@ impl TvApp {
             })
             .filter(|rate| *rate > 0)
             .unwrap_or(8_000_000)
+    }
+
+    fn timeshift_controls_available(&self) -> bool {
+        if !self.playback_active || self.recording_playback_active {
+            return false;
+        }
+        let bitrate = self.current_timeshift_bitrate();
+        self.timeshift_cursor
+            .lock()
+            .ok()
+            .and_then(|slot| {
+                slot.as_ref().and_then(|cursor| {
+                    cursor.window().ok().map(|window| {
+                        // The mandatory three-second live delay is not itself
+                        // user-visible timeshift. Show controls only when the
+                        // cursor has older retained data available to rewind.
+                        cursor.offset() > window.oldest_offset
+                            && window.live_offset.saturating_sub(window.oldest_offset)
+                                > bitrate.saturating_mul(3) / 8
+                    })
+                })
+            })
+            .unwrap_or(false)
     }
 
     fn timeshift_is_active(&self) -> bool {
