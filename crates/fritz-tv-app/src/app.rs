@@ -1638,13 +1638,20 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::CopyLatestPlaybackLog => {
-                let contents = self
+                // Copy the complete log for the current channel session. A
+                // deliberate channel change writes a new boundary marker;
+                // same-channel recovery/reconnects leave this window intact.
+                let start = self
                     .log_entries
                     .iter()
-                    .rev()
-                    .find(|entry| is_playback_related_log(entry))
-                    .cloned()
-                    .unwrap_or_else(|| "No playback-related log entry found.".into());
+                    .rposition(|entry| entry.contains("Channel started:"))
+                    .unwrap_or(0);
+                let contents = self.log_entries[start..].join("\n");
+                let contents = if contents.is_empty() {
+                    "No channel log entries available.".into()
+                } else {
+                    contents
+                };
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
@@ -3200,6 +3207,16 @@ impl cosmic::Application for TvApp {
                         let _ = stop.send(());
                     }
                     self.selected_channel = Some(index);
+                    if !reconnecting {
+                        self.log_entries.push(format!(
+                            "{}  Channel started: {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                            channel.name
+                        ));
+                        if self.log_entries.len() > 500 {
+                            self.log_entries.drain(..self.log_entries.len() - 500);
+                        }
+                    }
                     self.playback_bitrate = None;
                     self.selected_channel_page = Some(target_page);
                     let now = chrono::Utc::now().timestamp();
