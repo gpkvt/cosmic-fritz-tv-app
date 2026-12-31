@@ -3909,6 +3909,11 @@ impl TvApp {
         }
         if let Some(image) = &self.teletext_image {
             display = display.push(video_image_view(image));
+        } else {
+            display = display.push(widget::container(
+                widget::text::title3("Waiting for broadcast Teletext page…")
+            ).width(Length::Fill).height(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Fill));
         }
         widget::column::with_capacity(2)
             .push(widget::container(self.teletext_navigation_controls())
@@ -3939,7 +3944,7 @@ impl TvApp {
             _ => None,
         };
         widget::row::with_capacity(10)
-            .push(widget::button::text("TV").on_press(Message::ToggleTeletext))
+            .push(widget::button::text("Live TV").on_press(Message::SelectPage(Page::Tv)))
             .push(widget::button::text("−").on_press(Message::TeletextPreviousPage))
             .push(widget::text_input("Page", &self.teletext_page)
                 .on_input(Message::TeletextPageChanged).width(Length::Fixed(64.0)))
