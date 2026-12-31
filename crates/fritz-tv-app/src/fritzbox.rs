@@ -109,9 +109,6 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
     }).collect())
 }
 
-/// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed by
-/// FRITZ!OS but are not part of AVM's documented public API.
-
 /// Fetch FRITZ!Box DVB-C playlists. These endpoints are commonly exposed
 /// by FRITZ!OS but are not part of AVM's documented public API.
 pub async fn fetch_channel_playlist(address: &str, username: &str, password: &str) -> Result<Playlist, String> {
