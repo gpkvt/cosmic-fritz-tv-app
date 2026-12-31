@@ -14,7 +14,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -135,6 +135,7 @@ struct PipelineCounters {
     video_convert_input: Arc<AtomicU64>,
     video_convert_output: Arc<AtomicU64>,
     appsink_input: Arc<AtomicU64>,
+    appsink_last_buffer_ns: Arc<AtomicU64>,
 }
 
 /// Lock-free RFC 3550 interarrival-jitter estimator for the single SAT>IP
@@ -242,6 +243,18 @@ fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
     });
 }
 
+fn count_appsink_buffers(
+    pad: &gst::Pad,
+    counter: Arc<AtomicU64>,
+    last_buffer_ns: Arc<AtomicU64>,
+) {
+    let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
+        gst::PadProbeReturn::Ok
+    });
+}
+
 /// Snapshot of live SAT>IP pipeline queue levels and sink/transport counters.
 #[derive(Debug, Clone, Default)]
 pub struct PlaybackStats {
@@ -283,6 +296,8 @@ pub struct PlaybackStats {
     pub video_convert_input: u64,
     pub video_convert_output: u64,
     pub appsink_input: u64,
+    /// Age of the most recent buffer arriving at appsink, timestamped on the streaming thread.
+    pub appsink_age: Option<Duration>,
 }
 
 const TELETEXT_CACHE_CAPACITY: usize = 8;
@@ -971,7 +986,11 @@ impl Player {
             count_pad_buffers(&pad, pipeline_counters.video_convert_output.clone());
         }
         if let Some(pad) = video_sink_element.static_pad("sink") {
-            count_pad_buffers(&pad, pipeline_counters.appsink_input.clone());
+            count_appsink_buffers(
+                &pad,
+                pipeline_counters.appsink_input.clone(),
+                pipeline_counters.appsink_last_buffer_ns.clone(),
+            );
         }
 
         let video_target = video_decode_queue
@@ -1228,6 +1247,15 @@ impl Player {
                 .video_convert_output
                 .load(Ordering::Relaxed),
             appsink_input: self.pipeline_counters.appsink_input.load(Ordering::Relaxed),
+            appsink_age: {
+                let last = self
+                    .pipeline_counters
+                    .appsink_last_buffer_ns
+                    .load(Ordering::Relaxed);
+                (last != 0).then(|| {
+                    Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last))
+                })
+            },
         })
     }
 
