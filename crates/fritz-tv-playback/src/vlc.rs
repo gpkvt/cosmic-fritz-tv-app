@@ -1118,7 +1118,11 @@ unsafe extern "C" fn timeshift_read(
     copied as isize
 }
 
-fn timeshift_delivered_offset(cursor_offset: u64, pending_len: usize, pending_offset: usize) -> u64 {
+fn timeshift_delivered_offset(
+    cursor_offset: u64,
+    pending_len: usize,
+    pending_offset: usize,
+) -> u64 {
     cursor_offset.saturating_sub(pending_len.saturating_sub(pending_offset) as u64)
 }
 
