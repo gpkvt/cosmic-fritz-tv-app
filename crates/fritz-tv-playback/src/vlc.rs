@@ -9,7 +9,7 @@ use crate::{TimeshiftCursor, VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
@@ -174,7 +174,7 @@ impl Api {
 
 struct TimeshiftStream {
     cursor: TimeshiftCursor,
-    bitrate_bits_per_second: u64,
+    bitrate_bits_per_second: Arc<AtomicU64>,
     pending: Vec<u8>,
     pending_offset: usize,
     stop: Arc<AtomicBool>,
@@ -262,8 +262,8 @@ impl VlcPlayer {
 
     /// Feed libVLC from the bounded timeshift ring, preserving the minimum
     /// three-second live delay while capture continues independently.
-    pub fn play_timeshift(&mut self, mut cursor: TimeshiftCursor, bitrate_bits_per_second: u64) -> Result<(), VlcError> {
-        let bitrate = bitrate_bits_per_second.max(1);
+    pub fn play_timeshift(&mut self, mut cursor: TimeshiftCursor, bitrate_bits_per_second: Arc<AtomicU64>) -> Result<(), VlcError> {
+        let bitrate = bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
         let delay_bytes = bitrate.saturating_mul(3) / 8;
         let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
         // If a full delayed window already exists, start at its delayed edge.
@@ -275,7 +275,7 @@ impl VlcPlayer {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
-            cursor, bitrate_bits_per_second: bitrate, pending: Vec::new(),
+            cursor, bitrate_bits_per_second, pending: Vec::new(),
             pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(), capture_started_at: None,
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
@@ -355,7 +355,8 @@ impl VlcPlayer {
         })?;
         let window = stream.cursor.window()
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
-        let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let delay = bitrate.saturating_mul(3) / 8;
         let delayed_edge = window.live_offset.saturating_sub(delay);
         let position = stream.cursor.seek_to(requested.min(delayed_edge))
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
@@ -476,7 +477,7 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         if window.live_offset > 0 && stream.capture_started_at.is_none() {
             stream.capture_started_at = Some(Instant::now());
         }
-        let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+        let delay = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1).saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
         let capture_age_ready = stream.capture_started_at
@@ -486,7 +487,7 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         // This keeps VLC's own demux queues from consuming the mandatory
         // three-second delay in a burst, while leaving SAT>IP capture independent.
         let elapsed = stream.last_delivery.elapsed().as_secs_f64();
-        let rate_budget = (elapsed * (stream.bitrate_bits_per_second as f64 / 8.0)) as usize;
+        let rate_budget = (elapsed * (bitrate as f64 / 8.0)) as usize;
         let aligned_budget = rate_budget / 188 * 188;
         if !capture_age_ready || aligned_readable == 0 || aligned_budget == 0 {
             // Never hold the cursor mutex while waiting; seek/stop callbacks
