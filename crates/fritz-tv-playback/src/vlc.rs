@@ -374,8 +374,8 @@ unsafe extern "C" fn timeshift_open(opaque: *mut c_void, data: *mut *mut c_void,
 unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
     if data.is_null() || output.is_null() { return -1; }
     if length == 0 { return 0; }
-    let stream = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
-    let Ok(mut stream) = stream.lock() else { return -1; };
+    let stream_mutex = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
+    let Ok(mut stream) = stream_mutex.lock() else { return -1; };
     let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
     let mut copied = 0usize;
     while copied < output.len() {
@@ -393,11 +393,22 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
             Err(_) => return if copied > 0 { copied as isize } else { -1 },
         };
         let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
-        if stream.cursor.offset() >= window.live_offset.saturating_sub(delay) {
+        let readable_edge = window.live_offset.saturating_sub(delay);
+        let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
+        let aligned_readable = readable_bytes / 188 * 188;
+        if aligned_readable == 0 {
+            // Do not hold the cursor mutex while waiting: a seek callback must
+            // remain able to reposition the stream at the live edge.
+            drop(stream);
             std::thread::sleep(Duration::from_millis(10));
+            stream = match stream_mutex.lock() {
+                Ok(stream) => stream,
+                Err(_) => return if copied > 0 { copied as isize } else { -1 },
+            };
             continue;
         }
-        match stream.cursor.read_next(64 * 1024) {
+        let read_limit = (64 * 1024).min(aligned_readable as usize);
+        match stream.cursor.read_next(read_limit) {
             Ok(Some(bytes)) => { stream.pending = bytes; stream.pending_offset = 0; }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(_) => return if copied > 0 { copied as isize } else { -1 },
