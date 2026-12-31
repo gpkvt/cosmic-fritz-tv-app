@@ -3,9 +3,10 @@ use cosmic::prelude::*;
 use cosmic::widget;
 use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
-use fritz_tv_store::{RecordingRule, Store};
+use fritz_tv_store::{RecordingRule, ScheduledRecording, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
 use std::time::{Duration, Instant};
+use chrono::Datelike;
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -49,6 +50,14 @@ struct ChannelEntry {
     tvg_id: Option<String>,
     hd_url: Option<String>,
     sd_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SeriesRuleDraft {
+    channel_id: String,
+    identity_title: String,
+    search_title: String,
+    weekday: String,
 }
 
 // Some message variants remain intentionally available for programmatic teletext navigation
@@ -149,7 +158,15 @@ pub enum Message {
     EpgLoaded(Result<Vec<Programme>, String>),
     EitPersisted(Result<Vec<Programme>, String>),
     SetReminder(usize),
+    ScheduleRecording(usize, i64),
+    CancelScheduledRecording(String),
+    RecordingSchedulerTick,
     AddSeriesRecording(usize),
+    EditSeriesRecording(String, String),
+    SeriesRuleSearchTitleChanged(String),
+    SeriesRuleWeekdayChanged(String),
+    SaveSeriesRule,
+    CancelSeriesRule,
     RemoveSeriesRecording(String, String),
     ReminderTick,
     CopyStatus,
@@ -201,7 +218,10 @@ pub struct TvApp {
     volume: f64,
     muted: bool,
     programmes: Vec<Programme>,
+    scheduled_recordings: Vec<ScheduledRecording>,
     recording_rules: Vec<RecordingRule>,
+    series_rule_draft: Option<SeriesRuleDraft>,
+    last_series_schedule_scan: Option<Instant>,
     programme_index: HashMap<String, Vec<usize>>,
     guide_search: String,
     guide_search_visible: bool,
@@ -335,6 +355,12 @@ impl cosmic::Application for TvApp {
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
         let page_tab_model = build_page_tab_model(log_tab_visible);
+        let scheduled_recordings = app_data_dir().ok().and_then(|dir| {
+            std::fs::create_dir_all(&dir).ok()?;
+            let store = Store::open(dir.join("tv.sqlite3")).ok()?;
+            let _ = store.recover_interrupted_recordings();
+            store.load_scheduled_recordings().ok()
+        }).unwrap_or_default();
         let mut app = Self {
             core,
             page: Page::Tv,
@@ -374,7 +400,10 @@ impl cosmic::Application for TvApp {
             volume: 1.0,
             muted: false,
             programmes: Vec::new(),
+            scheduled_recordings,
             recording_rules: load_recording_rules(),
+            series_rule_draft: None,
+            last_series_schedule_scan: None,
             programme_index: HashMap::new(),
             guide_search: String::new(),
             guide_search_visible: false,
@@ -1057,6 +1086,7 @@ impl cosmic::Application for TvApp {
     fn subscription(&self) -> Subscription<Self::Message> {
         let mut subscriptions = vec![
             cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::ReminderTick),
+            cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::RecordingSchedulerTick),
             cosmic::iced::time::every(Duration::from_secs(5)).map(|_| Message::EpgTick),
             cosmic::iced::keyboard::listen().filter_map(keyboard_shortcut),
         ];
@@ -1653,29 +1683,79 @@ impl cosmic::Application for TvApp {
             },
             Message::AddSeriesRecording(index) => {
                 if let Some(programme) = self.programmes.get(index).cloned() {
-                    let result = app_data_dir().and_then(|dir| {
-                        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                        let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
-                        store.add_recording_rule(&programme.channel_id, &programme.title).map_err(|error| error.to_string())?;
-                        store.load_recording_rules().map_err(|error| error.to_string())
+                    self.series_rule_draft = Some(SeriesRuleDraft {
+                        channel_id: programme.channel_id,
+                        identity_title: programme.title.clone(),
+                        search_title: programme.title,
+                        weekday: "Every day".into(),
                     });
-                    match result {
-                        Ok(rules) => {
-                            self.recording_rules = rules;
-                            self.status = format!("Series rule saved for “{}” on {}. Future EPG matches are listed in Recordings.", programme.title, programme.channel_id);
-                        }
-                        Err(error) => self.status = format!("Could not save series rule: {error}"),
-                    }
+                    return self.update(Message::SelectPage(Page::Recordings));
                 }
             }
+            Message::EditSeriesRecording(channel_id, identity_title) => {
+                if let Some(rule) = self.recording_rules.iter().find(|rule|
+                    rule.channel_id == channel_id && rule.title == identity_title
+                ) {
+                    self.series_rule_draft = Some(SeriesRuleDraft {
+                        channel_id: rule.channel_id.clone(),
+                        identity_title: rule.title.clone(),
+                        search_title: rule.search_title.clone(),
+                        weekday: rule.weekday.map(weekday_name).unwrap_or("Every day").to_owned(),
+                    });
+                }
+            }
+            Message::SeriesRuleSearchTitleChanged(value) => {
+                if let Some(draft) = self.series_rule_draft.as_mut() { draft.search_title = value; }
+            }
+            Message::SeriesRuleWeekdayChanged(value) => {
+                if let Some(draft) = self.series_rule_draft.as_mut() { draft.weekday = value; }
+            }
+            Message::SaveSeriesRule => {
+                let Some(draft) = self.series_rule_draft.clone() else { return Task::none(); };
+                if draft.search_title.trim().is_empty() {
+                    self.status = "Enter a search title before saving the series rule.".into();
+                    return Task::none();
+                }
+                let weekday = weekday_from_label(&draft.weekday);
+                let exists = self.recording_rules.iter().any(|rule|
+                    rule.channel_id == draft.channel_id && rule.title == draft.identity_title
+                );
+                let result = app_data_dir().and_then(|dir| {
+                    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    if exists {
+                        store.clear_pending_series_occurrences(&draft.channel_id, &draft.identity_title)
+                            .map_err(|error| error.to_string())?;
+                        store.update_recording_rule(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
+                    } else {
+                        store.add_recording_rule_with_options(&draft.channel_id, &draft.identity_title, &draft.search_title, weekday)
+                    }.map_err(|error| error.to_string())?;
+                    store.load_recording_rules().map_err(|error| error.to_string())
+                });
+                match result {
+                    Ok(rules) => {
+                        self.recording_rules = rules;
+                        self.series_rule_draft = None;
+                        self.last_series_schedule_scan = None;
+                        self.status = format!("Series rule saved: “{}” · {}.", draft.search_title.trim(), draft.weekday);
+                    }
+                    Err(error) => self.status = format!("Could not save series rule: {error}"),
+                }
+            }
+            Message::CancelSeriesRule => self.series_rule_draft = None,
             Message::RemoveSeriesRecording(channel_id, title) => {
                 let result = app_data_dir().and_then(|dir| {
                     let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    store.clear_pending_series_occurrences(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.remove_recording_rule(&channel_id, &title).map_err(|error| error.to_string())?;
                     store.load_recording_rules().map_err(|error| error.to_string())
                 });
                 match result {
-                    Ok(rules) => { self.recording_rules = rules; self.status = format!("Removed series rule for “{title}”."); }
+                    Ok(rules) => {
+                        self.recording_rules = rules;
+                        self.last_series_schedule_scan = None;
+                        self.status = format!("Removed series rule for “{title}”.");
+                    }
                     Err(error) => self.status = format!("Could not remove series rule: {error}"),
                 }
             }
@@ -1723,6 +1803,141 @@ impl cosmic::Application for TvApp {
                         self.rebuild_programme_index();
                     }
                     Err(error) => self.status = format!("Could not update DVB EPG data: {error}"),
+                }
+            }
+            Message::ScheduleRecording(index, pre_roll_seconds) => {
+                if pre_roll_seconds != 900 {
+                    self.status = "Scheduled recordings use a 15-minute pre-roll and 30-minute post-roll.".into();
+                } else if let Some(programme) = self.programmes.get(index).cloned() {
+                    let now = chrono::Utc::now().timestamp();
+                    if programme.end <= now {
+                        self.status = "This programme has already ended.".into();
+                    } else if let Some(channel) = self.tv_channels.iter().find(|channel| programme_matches_channel(&programme, channel)) {
+                        let raw_url = if self.prefer_hd {
+                            channel.hd_url.as_deref().unwrap_or(&channel.url)
+                        } else { channel.sd_url.as_deref().unwrap_or(&channel.url) }.to_owned();
+                        let supported = Url::parse(&raw_url).ok()
+                            .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten()).is_some();
+                        if !supported {
+                            self.status = "Scheduled recording currently requires a SAT>IP DVB-C channel.".into();
+                            return Task::none();
+                        }
+                        let job = ScheduledRecording {
+                            programme_id: programme.id.clone(),
+                            channel_id: programme.channel_id.clone(),
+                            title: programme.title.clone(),
+                            raw_url,
+                            starts_at: programme.start,
+                            ends_at: programme.end,
+                            pre_roll_seconds: 900,
+                            post_roll_seconds: 1800,
+                            status: "pending".into(),
+                            recording_path: None,
+                            error: None,
+                        };
+                        let result = app_data_dir().and_then(|dir| {
+                            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                            let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                            let inserted = store.schedule_recording_if_absent(&job).map_err(|error| error.to_string())?;
+                            store.load_scheduled_recordings().map(|jobs| (inserted, jobs)).map_err(|error| error.to_string())
+                        });
+                        match result {
+                            Ok((true, jobs)) => {
+                                self.scheduled_recordings = jobs;
+                                self.status = format!("Scheduled “{}” with 15-minute pre-roll and 30-minute post-roll.", programme.title);
+                            }
+                            Ok((false, _)) => self.status = "This programme is already scheduled.".into(),
+                            Err(error) => self.status = format!("Could not schedule recording: {error}"),
+                        }
+                    } else {
+                        self.status = "Could not match this programme to an imported channel.".into();
+                    }
+                }
+            }
+            Message::CancelScheduledRecording(programme_id) => {
+                let result = app_data_dir().and_then(|dir| {
+                    let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
+                    let cancelled = store.cancel_scheduled_recording(&programme_id).map_err(|error| error.to_string())?;
+                    store.load_scheduled_recordings().map(|jobs| (cancelled, jobs)).map_err(|error| error.to_string())
+                });
+                match result {
+                    Ok((true, jobs)) => {
+                        self.scheduled_recordings = jobs;
+                        self.status = "Scheduled recording cancelled.".into();
+                    }
+                    Ok((false, _)) => self.status = "Only pending recordings can be cancelled.".into(),
+                    Err(error) => self.status = format!("Could not cancel scheduled recording: {error}"),
+                }
+            }
+            Message::RecordingSchedulerTick => {
+                let now = chrono::Utc::now().timestamp();
+                if let Ok(dir) = app_data_dir() {
+                    let database = dir.join("tv.sqlite3");
+                    if let Ok(store) = Store::open(&database) {
+                        let scan_series = self.last_series_schedule_scan
+                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60));
+                        if scan_series {
+                            self.last_series_schedule_scan = Some(Instant::now());
+                            let rules = store.load_recording_rules().unwrap_or_default();
+                            let mut added = 0usize;
+                            for programme in self.programmes.iter().filter(|programme| programme.end > now) {
+                                let Some(rule) = rules.iter().find(|rule|
+                                    recording_title_matches(&rule.search_title, &programme.title)
+                                        && rule.weekday.is_none_or(|day| local_weekday(programme.start) == day)
+                                        && normalize_epg_channel_name(&rule.channel_id)
+                                            == normalize_epg_channel_name(&programme.channel_id)
+                                ) else { continue; };
+                                let Some(channel) = self.tv_channels.iter().find(|channel|
+                                    programme_matches_channel(programme, channel)
+                                ) else { continue; };
+                                let raw_url = if self.prefer_hd {
+                                    channel.hd_url.as_deref().unwrap_or(&channel.url)
+                                } else {
+                                    channel.sd_url.as_deref().unwrap_or(&channel.url)
+                                }.to_owned();
+                                let supported = Url::parse(&raw_url).ok()
+                                    .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten())
+                                    .is_some();
+                                if !supported { continue; }
+                                let job = ScheduledRecording {
+                                    programme_id: programme.id.clone(),
+                                    channel_id: programme.channel_id.clone(),
+                                    title: programme.title.clone(),
+                                    raw_url,
+                                    starts_at: programme.start,
+                                    ends_at: programme.end,
+                                    pre_roll_seconds: 900,
+                                    post_roll_seconds: 1800,
+                                    status: "pending".into(),
+                                    recording_path: None,
+                                    error: None,
+                                };
+                                match store.schedule_series_recording_if_absent(&job, &rule.channel_id, &rule.title) {
+                                    Ok(true) => added += 1,
+                                    Ok(false) => {},
+                                    Err(error) => {
+                                        self.status = format!("Could not schedule series occurrence: {error}");
+                                        break;
+                                    }
+                                }
+                            }
+                            if added > 0 {
+                                self.status = format!("Series rules scheduled {added} new recording(s).");
+                                let _ = notify_rust::Notification::new()
+                                    .summary("Series recordings scheduled")
+                                    .body(&format!("{added} future programme occurrence(s) added to the recording schedule."))
+                                    .appname("COSMIC FRITZ! TV").show();
+                            }
+                        }
+                        if let Err(error) = crate::recording_scheduler::start_due(
+                            database.clone(), self.tuner_pools.clone(), now,
+                        ) {
+                            self.status = format!("Recording scheduler error: {error}");
+                        }
+                        self.scheduled_recordings = store.load_scheduled_recordings().unwrap_or_default();
+                    } else if let Err(error) = Store::open(database) {
+                        self.status = format!("Could not open recording schedule: {error}");
+                    }
                 }
             }
             Message::ReminderTick => {
@@ -5188,6 +5403,39 @@ mod xmltv_encoding_tests {
         let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv><programme><title>Caf\xe9</title></programme></tv>";
         assert!(decode_xmltv_bytes(xml).is_err());
     }
+}
+
+fn weekday_name(day: u8) -> &'static str {
+    match day {
+        0 => "Monday", 1 => "Tuesday", 2 => "Wednesday", 3 => "Thursday",
+        4 => "Friday", 5 => "Saturday", 6 => "Sunday", _ => "Every day",
+    }
+}
+
+fn weekday_from_label(label: &str) -> Option<u8> {
+    match label {
+        "Monday" => Some(0), "Tuesday" => Some(1), "Wednesday" => Some(2),
+        "Thursday" => Some(3), "Friday" => Some(4), "Saturday" => Some(5),
+        "Sunday" => Some(6), _ => None,
+    }
+}
+
+fn local_weekday(timestamp: i64) -> u8 {
+    chrono::DateTime::from_timestamp(timestamp, 0)
+        .map(|value| value.with_timezone(&chrono::Local).weekday().num_days_from_monday() as u8)
+        .unwrap_or(0)
+}
+
+fn recording_title_matches(search_title: &str, epg_title: &str) -> bool {
+    let tokens = |value: &str| -> Vec<String> {
+        value.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let search = tokens(search_title);
+    let epg = tokens(epg_title);
+    !search.is_empty() && epg.len() >= search.len() && epg[..search.len()] == search
 }
 
 fn load_recording_rules() -> Vec<RecordingRule> {
