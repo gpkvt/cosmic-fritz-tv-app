@@ -17,7 +17,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Fixed WGSL shader validation: brightness/contrast/gamma now update a complete `vec4<f32>` instead of assigning to unsupported RGB swizzles; awaiting local build and runtime verification.
 - [ ] DVB-C transport-silence recovery now starts at five seconds; decoder stalls with active RTP retain an eight-second grace period and a 30-second reconnect cooldown.
 - [ ] Tuner-facing UI uses DVB-C terminology while SAT>IP remains in protocol diagnostics and implementation names.
-- [ ] App displays SemVer plus a unique per-build identifier, e.g. 0.1.0+g<commit>.b<build-id>. Build ID is sourced from GitHub's run ID or a local build timestamp.
+- [x] Display the full SemVer + unique build identifier only in Settings → About; keep the main toolbar title version-free.
 - [ ] CI is manual-only and is intended to run at release checkpoints, not on development commits.
 
 ## In progress
