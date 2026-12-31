@@ -3159,13 +3159,18 @@ impl cosmic::Application for TvApp {
                         return Task::none();
                     }
                 };
-                let network_buffer_ms = self
-                    .network_buffer_ms
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|ms| (200..=15_000).contains(ms))
-                    .unwrap_or(500);
-                let input = match pip_player.start_mpeg_ts(network_buffer_ms) {
+                let pip_store = app_data_dir().ok().and_then(|directory| {
+                    let path = directory.join("pip-timeshift");
+                    open_timeshift_store(&path.to_string_lossy(), "1").ok()
+                });
+                let pip_writer = pip_store.as_ref().and_then(|store| {
+                    TimeshiftWriter::spawn(store.clone(), 256).ok()
+                });
+                if pip_store.is_none() || pip_writer.is_none() {
+                    self.status = "Could not initialise the independent PiP timeshift ring.".into();
+                    return Task::none();
+                }
+                let input = match pip_player.start_timeshift_ts() {
                     Ok(input) => input,
                     Err(error) => {
                         self.status = format!("Could not start PiP decoder: {error}");
@@ -3221,8 +3226,8 @@ impl cosmic::Application for TvApp {
                         watch_ready,
                         generation_counter,
                         1,
-                        None,
-                        None,
+                        pip_writer,
+                        pip_store,
                         cursor,
                     )
                     .await;
