@@ -1610,6 +1610,14 @@ impl cosmic::Application for TvApp {
                         | cosmic::iced::mouse::Event::ButtonPressed(_)
                         | cosmic::iced::mouse::Event::WheelScrolled { .. },
                     ) => Some(Message::FullscreenActivity),
+                    cosmic::iced::Event::Keyboard(
+                        cosmic::iced::keyboard::Event::KeyPressed {
+                            key: cosmic::iced::keyboard::Key::Named(
+                                cosmic::iced::keyboard::key::Named::Space,
+                            ),
+                            ..
+                        },
+                    ) => None,
                     cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
                         ..
                     }) => Some(Message::FullscreenActivity),
