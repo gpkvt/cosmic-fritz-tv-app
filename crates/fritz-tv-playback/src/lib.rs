@@ -1364,6 +1364,10 @@ impl Player {
             .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
+    pub fn recording_progress(&self) -> Option<(u64, u64, u64)> {
+        self.using_vlc.then(|| self.vlc_player.as_ref()?.recording_progress()).flatten()
+    }
+
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if !self.using_vlc {
             return Err(PlaybackError::Stream("active backend is not libVLC".into()));
