@@ -419,12 +419,16 @@ fn switch_to_bounded(state: &mut State) -> Result<(), TimeshiftError> {
 
     let had_current = state.current.take().is_some();
     let retain_from = state.segments.len().saturating_sub(state.max_segments);
-    let mut retained: Vec<Segment> = state.segments.drain(..).skip(retain_from).collect();
-
-    for segment in state.segments.drain(..) {
-        let path = segment_path(&state.directory, segment.slot);
-        if path.exists() {
-            fs::remove_file(path)?;
+    let previous_segments = std::mem::take(&mut state.segments);
+    let mut retained = Vec::with_capacity(previous_segments.len().saturating_sub(retain_from));
+    for (index, segment) in previous_segments.into_iter().enumerate() {
+        if index < retain_from {
+            let path = segment_path(&state.directory, segment.slot);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        } else {
+            retained.push(segment);
         }
     }
 
