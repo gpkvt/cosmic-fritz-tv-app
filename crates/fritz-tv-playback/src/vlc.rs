@@ -675,12 +675,12 @@ impl VlcPlayer {
         if self.paused.load(Ordering::Acquire) {
             return None;
         }
-        let started_at = self.started_at.lock().ok().and_then(|started| *started)?;
+        let started_at = self.started_at.try_lock().ok().and_then(|started| *started)?;
         if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
             return None;
         }
         if let Some(stream) = &self.timeshift_stream
-            && let Ok(stream) = stream.lock()
+            && let Ok(stream) = stream.try_lock()
         {
             let Some(capture_started_at) = stream.capture_started_at else {
                 return None;
@@ -694,12 +694,12 @@ impl VlcPlayer {
                 return None;
             }
             let shared = unsafe { &*self.callback_state };
-            if shared.published.lock().ok()?.sequence == 0 {
+            if shared.published.try_lock().ok()?.sequence == 0 {
                 return None;
             }
         }
         if let Some(stream) = &self.recording_stream
-            && let Ok(stream) = stream.lock()
+            && let Ok(stream) = stream.try_lock()
         {
             let length = stream.cursor.recorded_bytes().unwrap_or(u64::MAX);
             let at_end = stream.cursor.offset() >= length;
