@@ -4669,11 +4669,6 @@ impl TvApp {
     }
 
     fn stop_recording_playback(&mut self) {
-        if let Some(stop) = self.recording_reader_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        self.recording_reader_task.take();
-        self.recording_playback_input = None;
         self.recording_playback_growing = Arc::new(AtomicBool::new(false));
         self.recording_reader_paused.store(false, Ordering::Release);
         if let Ok(mut cursor) = self.recording_playback_cursor.lock() {
@@ -4805,7 +4800,6 @@ impl TvApp {
                     self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
                     return;
                 }
-                self.restart_recording_reader_if_finished();
                 self.status = format!(
                     "Moved to the latest recorded data · {} of {}.",
                     format_storage_size(offset),
