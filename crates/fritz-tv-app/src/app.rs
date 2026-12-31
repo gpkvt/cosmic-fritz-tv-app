@@ -3453,6 +3453,7 @@ impl cosmic::Application for TvApp {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
+                                        player.set_teletext_transparent(self.teletext_transparent);
                                         if reconnecting {
                                             player.set_teletext_page(
                                                 retained_teletext_page
@@ -4026,6 +4027,9 @@ impl cosmic::Application for TvApp {
             }
             Message::ToggleTeletextTransparency => {
                 self.teletext_transparent = !self.teletext_transparent;
+                if let Some(player) = &self.player {
+                    player.set_teletext_transparent(self.teletext_transparent);
+                }
                 self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
                 self.teletext_frame = None;
                 self.teletext_image = None;
