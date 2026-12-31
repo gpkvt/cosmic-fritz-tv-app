@@ -3959,7 +3959,20 @@ impl cosmic::Application for TvApp {
                 {
                     let is_new = self.video_frame.as_ref().map(|current| current.sequence)
                         != Some(frame.sequence);
-                    if is_new {
+                    // Do not display a frame before its media presentation
+                    // time on the same pipeline clock that paces audio. A small
+                    // tolerance absorbs UI scheduling jitter without adding a
+                    // fixed delay to the live stream.
+                    let frame_is_due = self
+                        .player
+                        .as_ref()
+                        .and_then(Player::current_running_time_ns)
+                        .is_none_or(|clock_ns| {
+                            frame.running_time.is_none_or(|pts| {
+                                pts.nseconds() <= clock_ns.saturating_add(5_000_000)
+                            })
+                        });
+                    if is_new && frame_is_due {
                         let first_frame = self.video_frame.is_none();
                         self.video_frame = Some(frame);
                         self.last_video_frame_at = Some(Instant::now());
