@@ -124,8 +124,17 @@ impl HostedEngineSession {
     pub fn latest_frame(&self) -> Option<crate::VideoFrame> {
         self.session.as_ref()?.latest_frame()
     }
+    pub fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> {
+        self.session.as_ref()?.latest_teletext_frame()
+    }
+    pub fn playback_stats(&self) -> Option<crate::PlaybackStats> {
+        self.session.as_ref()?.playback_stats()
+    }
     pub fn set_teletext_page(&mut self, page: u16) {
         if let Some(session) = self.session.as_mut() { session.set_teletext_page(page); }
+    }
+    pub fn set_teletext_subpage(&mut self, subpage: i32) {
+        if let Some(session) = self.session.as_mut() { session.set_teletext_subpage(subpage); }
     }
     pub fn set_teletext_transparent(&mut self, transparent: bool) {
         if let Some(session) = self.session.as_mut() { session.set_teletext_transparent(transparent); }
@@ -299,7 +308,11 @@ impl EnginePipelineSession {
     pub fn media_position_ms(&self) -> Option<u64> { self.primary()?.media_position_ms() }
     pub fn media_duration_ms(&self) -> Option<u64> { self.primary()?.media_duration_ms() }
     pub fn video_age(&self) -> Option<std::time::Duration> { self.primary()?.video_age() }
+    pub fn latest_frame(&self) -> Option<crate::VideoFrame> { self.primary()?.latest_frame() }
+    pub fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> { self.primary()?.latest_teletext_frame() }
+    pub fn playback_stats(&self) -> Option<crate::PlaybackStats> { self.primary()?.playback_stats() }
     pub fn set_teletext_page(&mut self, page: u16) { if let Some(session) = self.primary_mut() { session.set_teletext_page(page); } }
+    pub fn set_teletext_subpage(&mut self, subpage: i32) { if let Some(session) = self.primary_mut() { session.set_teletext_subpage(subpage); } }
     pub fn set_teletext_transparent(&mut self, value: bool) { if let Some(session) = self.primary_mut() { session.set_teletext_transparent(value); } }
     pub fn poll_error(&self) -> Option<String> { self.primary()?.poll_error() }
 
