@@ -575,6 +575,7 @@ impl Player {
     fn start_gstreamer_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
         self.stop_vlc_plugin();
         self.stop_gstreamer_plugin();
+        self.using_vlc = false;
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         let mut registry = EngineRegistry::new();
