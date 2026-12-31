@@ -3401,10 +3401,6 @@ impl TvApp {
         let current_title = current.map(|p| p.title.as_str()).unwrap_or("Programme information unavailable");
         let current_time = current.map(|p| format!("{} – {}", clock(p.start), clock(p.end)))
             .unwrap_or_else(|| "Import an XMLTV guide or wait for DVB EIT data".into());
-        let progress = current.map(|p| {
-            let duration = (p.end - p.start).max(1) as f64;
-            ((now - p.start) as f64 / duration).clamp(0.0, 1.0) as f32
-        }).unwrap_or(0.0);
         // Preserve the complete EPG synopsis when the channel-change
         // information overlay is shown. Keep subtitle and description separate
         // so neither field silently replaces the other.
@@ -3505,7 +3501,6 @@ impl TvApp {
                 .push(widget::text::caption(current_time))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                 .align_y(Alignment::Center))
-            .push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress))
             .spacing(8)
             .width(Length::Fill);
 
