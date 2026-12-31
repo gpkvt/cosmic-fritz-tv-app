@@ -163,6 +163,9 @@ impl TimeshiftStore {
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
         state.unlimited = unlimited;
+        if unlimited {
+            remove_segment_files(&state.directory)?;
+        }
         state.current_slot = 0;
         reset_store_state(&mut state)?;
         Ok(())
