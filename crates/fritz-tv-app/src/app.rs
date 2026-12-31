@@ -1659,20 +1659,53 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::CopyLatestPlaybackLog => {
-                // Copy the complete log for the current channel session. A
-                // deliberate channel change writes a new boundary marker;
-                // same-channel recovery/reconnects leave this window intact.
+                // Include every visible status-bar field plus the playback
+                // events for this channel session (including rebuffer events).
+                let buffer_state = if !self.playback_active {
+                    "Stopped"
+                } else if self.playback_paused {
+                    "Paused"
+                } else if self.last_video_decode_progress_at
+                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                {
+                    "Buffering"
+                } else if self.video_frame.is_none() {
+                    "Starting"
+                } else {
+                    "Live"
+                };
+                let stats = self.player.as_ref().and_then(Player::playback_stats);
+                let buffer_detail = self
+                    .timeshift_status_text()
+                    .or_else(|| stats.as_ref().map(format_playback_buffer))
+                    .unwrap_or_else(|| "Buffer: n/a".to_owned());
+                let frame_detail = stats
+                    .as_ref()
+                    .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
+                    .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                let bitrate = self
+                    .playback_bitrate
+                    .as_deref()
+                    .unwrap_or("Unavailable");
                 let start = self
                     .log_entries
                     .iter()
                     .rposition(|entry| entry.contains("Channel started:"))
                     .unwrap_or(0);
-                let contents = self.log_entries[start..].join("\n");
-                let contents = if contents.is_empty() {
-                    "No channel log entries available.".into()
-                } else {
-                    contents
-                };
+                let session_log = self.log_entries[start..].join("\n");
+                let contents = format!(
+                    "STATUS BAR\nStatus: {}\nState: {}\nBitrate: {}\n{}\n{}\n\nPLAYBACK LOG\n{}",
+                    self.status,
+                    buffer_state,
+                    bitrate,
+                    buffer_detail,
+                    frame_detail,
+                    if session_log.is_empty() {
+                        "No channel log entries available."
+                    } else {
+                        &session_log
+                    }
+                );
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
