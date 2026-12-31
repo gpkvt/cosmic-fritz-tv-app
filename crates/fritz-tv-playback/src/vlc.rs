@@ -179,6 +179,7 @@ struct TimeshiftStream {
     pending_offset: usize,
     stop: Arc<AtomicBool>,
     last_delivery: Instant,
+    capture_started_at: Instant,
 }
 
 pub struct VlcPlayer {
@@ -265,15 +266,17 @@ impl VlcPlayer {
         let bitrate = bitrate_bits_per_second.max(1);
         let delay_bytes = bitrate.saturating_mul(3) / 8;
         let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
-        if window.live_offset.saturating_sub(window.oldest_offset) < delay_bytes {
-            return Err(VlcError::TimeshiftNotReady);
+        // If a full delayed window already exists, start at its delayed edge.
+        // Otherwise retain the oldest cursor and let the input callback wait
+        // until both the three-second age and byte-distance conditions hold.
+        if window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes {
+            cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
+                .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         }
-        cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
-            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
             cursor, bitrate_bits_per_second: bitrate, pending: Vec::new(),
-            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(),
+            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(), capture_started_at: Instant::now(),
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
         let media = unsafe {
@@ -435,6 +438,7 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
+        let capture_age_ready = stream.capture_started_at.elapsed() >= Duration::from_secs(3);
         let aligned_readable = readable_bytes / 188 * 188;
         // Rate-limit data delivered to VLC to the measured transport bitrate.
         // This keeps VLC's own demux queues from consuming the mandatory
@@ -442,7 +446,7 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         let elapsed = stream.last_delivery.elapsed().as_secs_f64();
         let rate_budget = (elapsed * (stream.bitrate_bits_per_second as f64 / 8.0)) as usize;
         let aligned_budget = rate_budget / 188 * 188;
-        if aligned_readable == 0 || aligned_budget == 0 {
+        if !capture_age_ready || aligned_readable == 0 || aligned_budget == 0 {
             // Never hold the cursor mutex while waiting; seek/stop callbacks
             // must remain able to proceed.
             drop(stream);
