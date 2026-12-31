@@ -267,7 +267,7 @@ pub struct PlaybackStats {
     pub appsink_input: u64,
 }
 
-const TELETEXT_CACHE_CAPACITY: usize = 32;
+const TELETEXT_CACHE_CAPACITY: usize = 8;
 
 #[derive(Default)]
 struct TeletextPageCache {
