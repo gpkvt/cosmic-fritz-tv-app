@@ -121,8 +121,8 @@ impl Store {
                  raw_url TEXT NOT NULL,
                  starts_at INTEGER NOT NULL,
                  ends_at INTEGER NOT NULL,
-                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 900),
-                 post_roll_seconds INTEGER NOT NULL DEFAULT 1800,
+                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 900)),
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1800)),
                  status TEXT NOT NULL DEFAULT 'pending',
                  recording_path TEXT,
                  error TEXT,
@@ -183,15 +183,17 @@ impl Store {
             self.connection
                 .execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
-        // Upgrade existing schedules to the single programme-guide policy:
-        // fifteen minutes before and thirty minutes after each programme.
-        // Rebuild the table because SQLite cannot alter an existing CHECK constraint.
+        // Programme recordings use a five-minute pre-roll and ten-minute
+        // post-roll. Retain the old values only for already-started historical
+        // rows; pending schedules are migrated to the current policy.
+        // Rebuild when upgrading databases created with the former 15/30-minute
+        // CHECK constraint because SQLite cannot alter it in place.
         let schedule_sql: String = self.connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='scheduled_recordings'",
             [],
             |row| row.get(0),
         )?;
-        if schedule_sql.contains("IN (300, 600)") {
+        if !schedule_sql.contains("pre_roll_seconds IN (300, 900)") {
             self.connection.execute_batch(
                 "BEGIN IMMEDIATE;
                  ALTER TABLE scheduled_recordings RENAME TO scheduled_recordings_old;
@@ -202,8 +204,8 @@ impl Store {
                      raw_url TEXT NOT NULL,
                      starts_at INTEGER NOT NULL,
                      ends_at INTEGER NOT NULL,
-                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 900),
-                     post_roll_seconds INTEGER NOT NULL DEFAULT 1800,
+                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 900)),
+                     post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1800)),
                      status TEXT NOT NULL DEFAULT 'pending',
                      recording_path TEXT,
                      error TEXT,
@@ -213,16 +215,19 @@ impl Store {
                      (programme_id, channel_id, title, raw_url, starts_at, ends_at,
                       pre_roll_seconds, post_roll_seconds, status, recording_path, error, created_at)
                  SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at,
-                        900, 1800, status, recording_path, error, created_at
+                        CASE WHEN status='pending' THEN 300 ELSE pre_roll_seconds END,
+                        CASE WHEN status='pending' THEN 600 ELSE post_roll_seconds END,
+                        status, recording_path, error, created_at
                  FROM scheduled_recordings_old;
                  DROP TABLE scheduled_recordings_old;
                  CREATE INDEX scheduled_recordings_due ON scheduled_recordings(status, starts_at);
                  COMMIT;"
             )?;
         }
-        // Pending jobs are safe to update; never alter a recording already underway.
+        // Existing pending jobs are safe to update; never alter a recording
+        // that has already started.
         self.connection.execute(
-            "UPDATE scheduled_recordings SET pre_roll_seconds=900, post_roll_seconds=1800
+            "UPDATE scheduled_recordings SET pre_roll_seconds=300, post_roll_seconds=600
              WHERE status='pending'",
             [],
         )?;
