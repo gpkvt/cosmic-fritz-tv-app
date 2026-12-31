@@ -691,7 +691,8 @@ impl cosmic::Application for TvApp {
                 .height(Length::Fill);
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
-                && self.last_video_frame_at
+                && self
+                    .last_video_decode_progress_at
                     .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
             {
                 let channel = self
@@ -1414,7 +1415,7 @@ impl cosmic::Application for TvApp {
             } else if self.playback_paused {
                 "Paused"
             } else if self
-                .last_video_frame_at
+                .last_video_decode_progress_at
                 .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
             {
                 "Buffering"
@@ -4047,7 +4048,7 @@ impl cosmic::Application for TvApp {
                         self.last_video_decode_progress_at = Some(Instant::now());
                     }
                     let rebuffering = self
-                        .last_video_frame_at
+                        .last_video_decode_progress_at
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     if rebuffering && self.video_frame.is_some() && !self.rebuffering_active {
                         self.rebuffer_count = self.rebuffer_count.saturating_add(1);
