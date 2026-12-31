@@ -3568,8 +3568,7 @@ impl cosmic::Application for TvApp {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         let _ = self.graphic_eq.apply(player);
-                                        let _ = self.graphic_eq.apply(player);
-                    player.set_muted(self.muted);
+                                        player.set_muted(self.muted);
                                         if self.teletext_visible {
                                             player.set_teletext_page(
                                                 self.teletext_page.parse::<u16>().unwrap_or(100),
