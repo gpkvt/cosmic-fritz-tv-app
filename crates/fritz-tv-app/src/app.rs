@@ -1081,15 +1081,15 @@ impl cosmic::Application for TvApp {
                 let bottom = widget::container(controls)
                     .width(Length::Fill)
                     .style(glass_style);
-                let overlay_content = widget::column::with_capacity(2)
-                    .push(cosmic::iced::widget::Space::new().height(Length::Fill))
-                    .push(bottom)
-                    .width(Length::Fill)
-                    .height(Length::Fill);
-                let overlay: Element<'_, Message> = widget::container(overlay_content)
+                // Anchor the playback bar to the actual bottom edge of the
+                // fullscreen surface. Using a fill-height spacer here can leave
+                // the controls floating too high when the overlay is measured
+                // against the video surface.
+                let overlay: Element<'_, Message> = widget::container(bottom)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .padding(24)
+                    .align_y(Alignment::End)
+                    .padding([0, 24, 8, 24])
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
