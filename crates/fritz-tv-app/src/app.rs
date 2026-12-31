@@ -2213,6 +2213,10 @@ impl cosmic::Application for TvApp {
             }
             Message::SelectChannel(index) | Message::ReconnectChannel(_, index) => {
                 if let Ok(mut cursor) = self.timeshift_cursor.lock() { *cursor = None; }
+                let reconnecting = matches!(&message, Message::ReconnectChannel(_, _));
+                let teletext_was_visible = reconnecting && self.teletext_visible;
+                let retained_teletext_page = self.teletext_page.clone();
+                let retained_teletext_subpage = self.teletext_subpage.clone();
                 let target_page = match &message {
                     Message::ReconnectChannel(page, _) => *page,
                     _ => self.page,
@@ -2262,9 +2266,9 @@ impl cosmic::Application for TvApp {
                     self.teletext_frame = None;
                     self.teletext_image = None;
                     self.pending_teletext_frame = None;
-                    self.teletext_visible = false;
-                    self.teletext_page = "100".into();
-                    self.teletext_subpage.clear();
+                    self.teletext_visible = teletext_was_visible;
+                    self.teletext_page = if reconnecting { retained_teletext_page.clone() } else { "100".into() };
+                    self.teletext_subpage = if reconnecting { retained_teletext_subpage.clone() } else { String::new() };
                     self.status = format!("Opening {}…", channel.name);
                     if let Ok(url) = Url::parse(&channel.url) {
                         if url.scheme().eq_ignore_ascii_case("rtsp") {
@@ -2334,6 +2338,10 @@ impl cosmic::Application for TvApp {
                                     Ok(input) => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
+                                        if reconnecting {
+                                            player.set_teletext_page(retained_teletext_page.parse::<u16>().unwrap_or(100));
+                                            player.set_teletext_subpage(retained_teletext_subpage.trim().parse::<i32>().unwrap_or(-1));
+                                        }
                                         let url = parsed_url.expect("parsed SAT>IP URL exists");
                                         let host = url.host_str().unwrap_or_default().to_owned();
                                         let port = url.port().unwrap_or(554);
