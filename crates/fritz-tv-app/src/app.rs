@@ -2698,9 +2698,19 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::TeletextSubpageChanged(subpage) => self.teletext_subpage = subpage,
-            Message::TeletextZoomChanged(zoom) => self.teletext_zoom = zoom.clamp(1.0, 2.0),
+            Message::TeletextZoomChanged(zoom) => {
+                self.teletext_zoom = zoom.clamp(1.0, 2.0);
+                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                self.teletext_frame = None;
+                self.teletext_image = None;
+                self.pending_teletext_frame = None;
+            }
             Message::ToggleTeletextTransparency => {
                 self.teletext_transparent = !self.teletext_transparent;
+                self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                self.teletext_frame = None;
+                self.teletext_image = None;
+                self.pending_teletext_frame = None;
                 self.status = if self.teletext_transparent {
                     "Teletext black background made transparent.".into()
                 } else {
