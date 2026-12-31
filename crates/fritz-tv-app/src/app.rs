@@ -975,6 +975,9 @@ impl cosmic::Application for TvApp {
                 }
                 // Pin the two essential actions at the right edge. Secondary
                 // controls remain accessible in a horizontal strip when space is tight.
+                // Keep Info and Fullscreen pinned to the right and outside the
+                // scrollable secondary controls. They must remain visible even
+                // when the playbar is too narrow to show the other buttons.
                 let right = widget::row::with_capacity(2)
                     .push(playbar_tooltip(
                         widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
@@ -985,7 +988,8 @@ impl cosmic::Application for TvApp {
                         widget::button::text("⛶").on_press(Message::ExitFullscreen),
                         "Exit fullscreen",
                     ))
-                    .spacing(8);
+                    .spacing(8)
+                    .width(Length::Shrink);
                 let left = widget::scrollable(left)
                     .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
                         cosmic::iced::widget::scrollable::Scrollbar::new(),
