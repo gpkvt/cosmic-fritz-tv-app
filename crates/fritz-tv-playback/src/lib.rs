@@ -117,6 +117,8 @@ pub enum PlaybackError {
     Pipeline(String),
     #[error("MPEG transport-stream input failed: {0}")]
     Stream(String),
+    #[error("libVLC playback failed: {0}")]
+    Vlc(String),
 }
 
 /// Report available hardware decoders without overriding GStreamer's ranking.
@@ -420,6 +422,8 @@ pub struct Player {
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
     last_pipeline_counts: Mutex<Option<[u64; 15]>>,
+    vlc_player: Option<vlc::VlcPlayer>,
+    using_vlc: bool,
 }
 
 /// Input topology for a SAT>IP channel session.
@@ -591,10 +595,81 @@ impl Player {
             pipeline_counters,
             last_pipeline_report: Mutex::new(None),
             last_pipeline_counts: Mutex::new(None),
+            vlc_player: None,
+            using_vlc: false,
         })
     }
 
+    /// Use embedded libVLC for ordinary network or file URLs while keeping
+    /// the same decoded-frame surface and application controls.
+    pub fn play_uri_vlc(&mut self, uri: &str) -> Result<(), PlaybackError> {
+        url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
+        self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
+        self.playbin.set_state(gst::State::Null)?;
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        let player = match self.vlc_player.take() {
+            Some(mut player) => {
+                player.stop();
+                player
+            }
+            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
+        };
+        self.vlc_player = Some(player);
+        self.vlc_player.as_mut().expect("VLC player was stored")
+            .play_uri(uri).map_err(|error| PlaybackError::Vlc(error.to_string()))?;
+        self.using_vlc = true;
+        Ok(())
+    }
+
+    /// Use libVLC to consume the existing bounded SAT>IP timeshift store.
+    pub fn play_timeshift_vlc(
+        &mut self,
+        cursor: TimeshiftCursor,
+        bitrate_bits_per_second: u64,
+    ) -> Result<(), PlaybackError> {
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
+        self.ts_appsrc = None;
+        self.ts_jitterbuffer = None;
+        self.ts_prebuffer_queue = None;
+        self.ts_video_queue = None;
+        self.ts_audio_queue = None;
+        self.ts_video_sink = None;
+        self.playbin.set_state(gst::State::Null)?;
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        let player = match self.vlc_player.take() {
+            Some(mut player) => {
+                player.stop();
+                player
+            }
+            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
+        };
+        self.vlc_player = Some(player);
+        self.vlc_player.as_mut().expect("VLC player was stored")
+            .play_timeshift(cursor, bitrate_bits_per_second)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))?;
+        self.using_vlc = true;
+        Ok(())
+    }
+
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
+        if let Some(player) = self.vlc_player.as_mut() {
+            player.stop();
+        }
+        self.using_vlc = false;
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
@@ -633,6 +708,10 @@ impl Player {
         network_buffer_ms: u32,
         rtp_source: bool,
     ) -> Result<TsInput, PlaybackError> {
+        if let Some(player) = self.vlc_player.as_mut() {
+            player.stop();
+        }
+        self.using_vlc = false;
         // Recreate the MPEG-TS pipeline for each tuned service. A flush of
         // appsrc alone does not reliably reset tsdemux's program state and
         // dynamically linked audio/video pads when the SAT>IP service changes.
@@ -1203,6 +1282,12 @@ impl Player {
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
     /// it does not create a rewindable timeshift buffer.
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
+        if self.using_vlc {
+            if let Some(player) = &self.vlc_player {
+                player.set_paused(paused);
+                return Ok(());
+            }
+        }
         let state = if paused {
             gst::State::Paused
         } else {
@@ -1220,6 +1305,9 @@ impl Player {
     /// a timeshift cursor jump. The capture writer is independent and is not
     /// affected by this playback-only state transition.
     pub fn restart_timeshift_source(&self, remain_paused: bool) -> Result<(), PlaybackError> {
+        if self.using_vlc {
+            return Ok(());
+        }
         if self.ts_jitterbuffer.is_some() {
             return Err(PlaybackError::Stream(
                 "timeshift seek is unavailable on the direct RTP playback source".into(),
@@ -1239,6 +1327,10 @@ impl Player {
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
+        if let Some(player) = self.vlc_player.as_mut() {
+            player.stop();
+        }
+        self.using_vlc = false;
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
         }
@@ -1253,6 +1345,12 @@ impl Player {
     }
 
     pub fn set_volume(&self, volume: f64) {
+        if self.using_vlc {
+            if let Some(player) = &self.vlc_player {
+                let _ = player.set_volume(volume);
+                return;
+            }
+        }
         let value = volume.clamp(0.0, 1.0);
         if let Some(pipeline) = &self.ts_pipeline {
             if let Some(element) = pipeline.by_name("audio_volume") {
@@ -1264,6 +1362,12 @@ impl Player {
     }
 
     pub fn set_muted(&self, muted: bool) {
+        if self.using_vlc {
+            if let Some(player) = &self.vlc_player {
+                player.set_muted(muted);
+                return;
+            }
+        }
         if let Some(pipeline) = &self.ts_pipeline {
             if let Some(element) = pipeline.by_name("audio_volume") {
                 element.set_property("mute", muted);
@@ -1288,6 +1392,9 @@ impl Player {
     /// Read live queue occupancy and transport/video sink counters.
     /// Queue levels are actual queued data, not the configured maximum latency.
     pub fn playback_stats(&self) -> Option<PlaybackStats> {
+        if self.using_vlc {
+            return None;
+        }
         let appsrc = self.ts_appsrc.as_ref()?;
         let video_queue = self.ts_video_queue.as_ref()?;
         let audio_queue = self.ts_audio_queue.as_ref()?;
@@ -1384,6 +1491,9 @@ impl Player {
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
+        if self.using_vlc {
+            return self.vlc_player.as_ref()?.latest_frame();
+        }
         self.latest_frame.lock().ok()?.clone()
     }
 
