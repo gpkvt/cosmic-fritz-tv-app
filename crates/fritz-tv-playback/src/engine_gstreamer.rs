@@ -60,7 +60,7 @@ impl EnginePlugin for GStreamerEnginePlugin {
                     bitrate_bits_per_second,
                 });
             }
-            EngineInput::Recording { cursor, growing, paused } => {
+            EngineInput::Recording { cursor, growing: _, paused } => {
                 let ts_input = player.start_timeshift_ts()?;
                 active_ts_input = Some(ts_input.clone());
                 ts_input.start_playback()?;
@@ -68,7 +68,6 @@ impl EnginePlugin for GStreamerEnginePlugin {
                 reader = Some(ReaderKind::Recording {
                     input: ts_input,
                     cursor: recording_cursor.as_ref().expect("cursor was just set").clone(),
-                    growing,
                     externally_paused: paused,
                 });
             }
@@ -138,7 +137,6 @@ enum ReaderKind {
     Recording {
         input: TsInput,
         cursor: Arc<Mutex<Option<RecordingCursor>>>,
-        growing: Arc<AtomicBool>,
         externally_paused: Arc<AtomicBool>,
     },
 }
@@ -203,7 +201,7 @@ fn spawn_reader(
                     }
                     Ok(())
                 }
-                ReaderKind::Recording { input, cursor, growing, externally_paused } => {
+                ReaderKind::Recording { input, cursor, externally_paused } => {
                     while !cancellation_requested(&cancelled) {
                         if paused.load(Ordering::Acquire) || externally_paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
