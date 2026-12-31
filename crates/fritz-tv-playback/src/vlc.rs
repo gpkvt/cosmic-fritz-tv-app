@@ -61,6 +61,7 @@ struct Api {
     instance_new: unsafe extern "C" fn(c_int, *const *const c_char) -> *mut c_void,
     instance_release: unsafe extern "C" fn(*mut c_void),
     media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     media_release: unsafe extern "C" fn(*mut c_void),
     player_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -68,6 +69,12 @@ struct Api {
     player_play: unsafe extern "C" fn(*mut c_void) -> c_int,
     player_stop: unsafe extern "C" fn(*mut c_void),
     player_set_pause: unsafe extern "C" fn(*mut c_void, c_int),
+    player_set_time: unsafe extern "C" fn(*mut c_void, i64),
+    player_get_time: unsafe extern "C" fn(*mut c_void) -> i64,
+    player_get_length: unsafe extern "C" fn(*mut c_void) -> i64,
+    player_is_playing: unsafe extern "C" fn(*mut c_void) -> c_int,
+    player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
+    player_audio_set_mute: unsafe extern "C" fn(*mut c_void, c_int),
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
         Option<LockCallback>,
@@ -168,10 +175,25 @@ impl VlcPlayer {
         })
     }
 
+    /// Start a local media file, including an MPEG-TS recording.
+    pub fn play_path(&mut self, path: &std::path::Path) -> Result<(), VlcError> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| VlcError::InvalidUri)?;
+        let media = unsafe { (self.api.media_new_path)(self.instance, path.as_ptr()) };
+        self.play_media(media)
+    }
+
     /// Start a network or local media URL. libVLC owns demux, decode and audio.
     pub fn play_uri(&mut self, uri: &str) -> Result<(), VlcError> {
         let uri = CString::new(uri).map_err(|_| VlcError::InvalidUri)?;
         let media = unsafe { (self.api.media_new_location)(self.instance, uri.as_ptr()) };
+        if media.is_null() {
+            return Err(VlcError::InvalidUri);
+        }
+        self.play_media(media)
+    }
+
+    fn play_media(&mut self, media: *mut c_void) -> Result<(), VlcError> {
         if media.is_null() {
             return Err(VlcError::InvalidUri);
         }
@@ -202,6 +224,37 @@ impl VlcPlayer {
 
     pub fn set_paused(&self, paused: bool) {
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
+    }
+
+    /// Set desktop output volume as a percentage (0–100).
+    pub fn set_volume(&self, percent: u8) -> Result<(), VlcError> {
+        let result = unsafe {
+            (self.api.player_audio_set_volume)(self.player, i32::from(percent.min(100)))
+        };
+        if result == 0 { Ok(()) } else { Err(VlcError::Start) }
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        unsafe { (self.api.player_audio_set_mute)(self.player, i32::from(muted)) };
+    }
+
+    /// Seek to a media timestamp in milliseconds.
+    pub fn seek_ms(&self, position: u64) {
+        unsafe { (self.api.player_set_time)(self.player, position.min(i64::MAX as u64) as i64) };
+    }
+
+    pub fn position_ms(&self) -> Option<u64> {
+        let position = unsafe { (self.api.player_get_time)(self.player) };
+        (position >= 0).then_some(position as u64)
+    }
+
+    pub fn duration_ms(&self) -> Option<u64> {
+        let duration = unsafe { (self.api.player_get_length)(self.player) };
+        (duration >= 0).then_some(duration as u64)
+    }
+
+    pub fn is_playing(&self) -> bool {
+        unsafe { (self.api.player_is_playing)(self.player) == 1 }
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
