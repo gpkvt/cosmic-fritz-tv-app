@@ -9,7 +9,7 @@ use crate::{VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -49,7 +49,7 @@ struct SharedVideo {
 
 struct CallbackFrame {
     buffer: Arc<std::sync::RwLock<Vec<u8>>>,
-    guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
+    _guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
 }
 
 type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
@@ -322,7 +322,7 @@ unsafe extern "C" fn video_lock(
         unsafe { *planes = guard.as_ptr() as *mut c_void };
         return Box::into_raw(Box::new(CallbackFrame {
             buffer: buffer.clone(),
-            guard,
+            _guard: guard,
         }))
         .cast();
     }
