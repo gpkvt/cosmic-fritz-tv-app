@@ -624,25 +624,25 @@ impl cosmic::Application for TvApp {
                 }
                 let timeshift_active = self.timeshift_cursor.lock()
                     .map(|cursor| cursor.is_some()).unwrap_or(false);
-                let mut left = widget::row::with_capacity(9);
+                let mut left = widget::row::with_capacity(12);
                 if timeshift_active {
                     left = left
-                        .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
-                        .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
-                        .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
+                        .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
+                        .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
+                        .push(widget::button::text("◉").on_press(Message::TimeshiftGoLive));
                 }
                 left = left
-                    .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
+                    .push(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
                         .on_press(Message::TogglePlaybackPause))
-                    .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
-                    .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
-                    .push(widget::button::text("Stop").on_press(Message::StopPlayback))
+                    .push(widget::button::text(if self.recording_active { "■" } else { "●" })
+                        .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
+                    .push(widget::button::text("⏹").on_press(Message::StopPlayback))
                     .push(widget::button::text("−").on_press(Message::VolumeDown))
-                    .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                    .push(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute))
                     .push(widget::button::text("+").on_press(Message::VolumeUp))
                     .spacing(8);
                     let left = if self.teletext_enabled && !self.teletext_visible {
-                        left.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext))
+                        left.push(widget::button::text("▦").on_press(Message::ToggleTeletext))
                     } else { left };
                     let left = if let Some(status) = self.timeshift_status_text() {
                         left.push(widget::text::caption(status))
@@ -650,14 +650,14 @@ impl cosmic::Application for TvApp {
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
-                    .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
+                    .push(widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
                         .on_press(Message::ToggleProgrammeInfo));
                 if has_quality {
                     right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                         .on_press(Message::ToggleChannelQuality));
                 }
                 right = right
-                    .push(widget::button::text("Exit fullscreen")
+                    .push(widget::button::text("⛶")
                         .on_press(Message::ExitFullscreen)).spacing(8);
                 let controls = widget::row::with_capacity(3)
                     .push(left)
