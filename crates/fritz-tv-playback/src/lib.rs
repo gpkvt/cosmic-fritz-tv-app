@@ -632,36 +632,6 @@ impl Player {
         Ok(())
     }
 
-    /// Play a local recording through libVLC's native demux, decode and audio path.
-    pub fn play_path_vlc(&mut self, path: &std::path::Path) -> Result<(), PlaybackError> {
-        self.using_vlc = false;
-        if let Some(pipeline) = self.ts_pipeline.take() {
-            pipeline.set_state(gst::State::Null)?;
-        }
-        self.ts_appsrc = None;
-        self.ts_jitterbuffer = None;
-        self.ts_prebuffer_queue = None;
-        self.ts_video_queue = None;
-        self.ts_audio_queue = None;
-        self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
-        if let Ok(mut frame) = self.latest_frame.lock() {
-            *frame = None;
-        }
-        let player = match self.vlc_player.take() {
-            Some(mut player) => {
-                player.stop();
-                player
-            }
-            None => vlc::VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?,
-        };
-        self.vlc_player = Some(player);
-        self.vlc_player.as_mut().expect("VLC player was stored")
-            .play_path(path).map_err(|error| PlaybackError::Vlc(error.to_string()))?;
-        self.using_vlc = true;
-        Ok(())
-    }
-
     /// Play a recording (including an actively growing capture) through
     /// libVLC's custom stream callbacks.
     pub fn play_recording_vlc(
