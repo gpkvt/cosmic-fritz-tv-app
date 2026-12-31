@@ -9945,9 +9945,8 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    // Delayed playback runs on its own thread. It waits for a measured three-second
-    // capture window and maintains that delay while feeding the bounded appsrc
-    // queue. SAT>IP reception and timeshift writing remain independent.
+    // The selected engine plugin owns the delayed playback reader. This task
+    // remains dedicated to SAT>IP reception, metadata and timeshift recording.
     let cursor = TimeshiftCursor::at_oldest(store.clone())
         .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
     if let Ok(mut slot) = timeshift_cursor.lock() {
