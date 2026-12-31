@@ -508,7 +508,9 @@ impl VlcPlayer {
         // If a full delayed window already exists, start at its delayed edge.
         // Otherwise retain the oldest cursor and let the input callback wait
         // until both the three-second age and byte-distance conditions hold.
-        if delay_bytes > 0 && window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes {
+        if delay_bytes > 0
+            && window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes
+        {
             cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
                 .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         }
