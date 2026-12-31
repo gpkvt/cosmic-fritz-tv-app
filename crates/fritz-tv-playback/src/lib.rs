@@ -1921,7 +1921,10 @@ fn configure_video_sink(
                 }
                 let id = frame_sequence.fetch_add(1, Ordering::Relaxed) + 1;
                 let pixel_aspect = info.par();
-                if let Ok(mut latest) = frame_target.lock() {
+                // Never let the streaming thread wait for the UI while
+                // publishing a decoded frame. If the previous frame is being
+                // inspected, discard this one; the next decoded frame is newer.
+                if let Ok(mut latest) = frame_target.try_lock() {
                     *latest = Some(VideoFrame {
                         width,
                         height,
