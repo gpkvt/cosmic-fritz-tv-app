@@ -64,6 +64,10 @@ struct SeriesRuleDraft {
 // even when the current minimal UI does not construct them directly.
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
+fn playbar_tooltip<'a>(content: impl Into<Element<'a, Message>>, label: &'static str) -> Element<'a, Message> {
+    widget::tooltip(content, widget::text::body(label), widget::tooltip::Position::Top)
+}
+
 pub enum Message {
     SelectPage(Page),
     ActivatePageTab(cosmic::widget::segmented_button::Entity),
@@ -714,22 +718,22 @@ impl cosmic::Application for TvApp {
                 let mut left = widget::row::with_capacity(12);
                 if timeshift_active {
                     left = left
-                        .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
-                        .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                        .push(widget::button::text("◉").on_press(Message::TimeshiftGoLive));
+                        .push(playbar_tooltip(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward), "Rewind"))
+                        .push(playbar_tooltip(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward), "Fast-forward"))
+                        .push(playbar_tooltip(widget::button::text("◉").on_press(Message::TimeshiftGoLive), "Return to live TV"));
                 }
                 left = left
-                    .push(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press(Message::TogglePlaybackPause))
-                    .push(widget::button::text(if self.recording_active { "■" } else { "●" })
-                        .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
-                    .push(widget::button::text("⏹").on_press(Message::StopPlayback))
-                    .push(widget::button::text("−").on_press(Message::VolumeDown))
-                    .push(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute))
-                    .push(widget::button::text("+").on_press(Message::VolumeUp))
+                    .push(playbar_tooltip(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
+                        .on_press(Message::TogglePlaybackPause), if self.playback_paused { "Resume playback" } else { "Pause playback" }))
+                    .push(playbar_tooltip(widget::button::text(if self.recording_active { "■" } else { "●" })
+                        .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }), if self.recording_active { "Stop recording" } else { "Start recording" }))
+                    .push(playbar_tooltip(widget::button::text("⏹").on_press(Message::StopPlayback), "Stop playback"))
+                    .push(playbar_tooltip(widget::button::text("−").on_press(Message::VolumeDown), "Decrease volume"))
+                    .push(playbar_tooltip(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute), if self.muted { "Unmute" } else { "Mute" }))
+                    .push(playbar_tooltip(widget::button::text("+").on_press(Message::VolumeUp), "Increase volume"))
                     .spacing(8);
                     let left = if self.teletext_enabled && !self.teletext_visible {
-                        left.push(widget::button::text("▦").on_press(Message::ToggleTeletext))
+                        left.push(playbar_tooltip(widget::button::text("▦").on_press(Message::ToggleTeletext), "Open Teletext"))
                     } else { left };
                     let left = if let Some(status) = self.timeshift_status_text() {
                         left.push(widget::text::caption(status))
@@ -737,15 +741,15 @@ impl cosmic::Application for TvApp {
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
                 let mut right = widget::row::with_capacity(3)
-                    .push(widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
-                        .on_press(Message::ToggleProgrammeInfo));
+                    .push(playbar_tooltip(widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
+                        .on_press(Message::ToggleProgrammeInfo), "Programme information"));
                 if has_quality {
-                    right = right.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
-                        .on_press(Message::ToggleChannelQuality));
+                    right = right.push(playbar_tooltip(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                        .on_press(Message::ToggleChannelQuality), if self.prefer_hd { "Switch to SD" } else { "Switch to HD" }));
                 }
                 right = right
-                    .push(widget::button::text("⛶")
-                        .on_press(Message::ExitFullscreen)).spacing(8);
+                    .push(playbar_tooltip(widget::button::text("⛶")
+                        .on_press(Message::ExitFullscreen), "Exit fullscreen")).spacing(8);
                 let controls = widget::row::with_capacity(3)
                     .push(left)
                     .push(cosmic::iced::widget::Space::new().width(Length::Fill))
@@ -957,21 +961,21 @@ impl cosmic::Application for TvApp {
             let mut controls = widget::row::with_capacity(12);
             if timeshift_active {
                 controls = controls
-                    .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
-                    .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
-                    .push(widget::button::text("◉").on_press(Message::TimeshiftGoLive));
+                    .push(playbar_tooltip(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward), "Rewind"))
+                    .push(playbar_tooltip(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward), "Fast-forward"))
+                    .push(playbar_tooltip(widget::button::text("◉").on_press(Message::TimeshiftGoLive), "Return to live TV"));
             }
             controls = controls
                 .push(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
                     .on_press(Message::TogglePlaybackPause))
                 .push(widget::button::text(if self.recording_active { "■" } else { "●" })
                     .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
-                .push(widget::button::text("⏹").on_press(Message::StopPlayback))
-                .push(widget::button::text("−").on_press(Message::VolumeDown))
-                .push(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute))
-                .push(widget::button::text("+").on_press(Message::VolumeUp));
+                .push(playbar_tooltip(widget::button::text("⏹").on_press(Message::StopPlayback), "Stop playback"))
+                .push(playbar_tooltip(widget::button::text("−").on_press(Message::VolumeDown), "Decrease volume"))
+                .push(playbar_tooltip(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute), if self.muted { "Unmute" } else { "Mute" }))
+                .push(playbar_tooltip(widget::button::text("+").on_press(Message::VolumeUp), "Increase volume"));
             if self.teletext_enabled && !self.teletext_visible {
-                controls = controls.push(widget::button::text("▦").on_press(Message::ToggleTeletext));
+                controls = controls.push(playbar_tooltip(widget::button::text("▦").on_press(Message::ToggleTeletext), "Open Teletext"));
             }
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
@@ -984,7 +988,7 @@ impl cosmic::Application for TvApp {
                     .on_press(Message::ToggleChannelQuality));
             }
             controls = controls
-                .push(widget::button::text("⛶").on_press(Message::EnterFullscreen))
+                .push(playbar_tooltip(widget::button::text("⛶").on_press(Message::EnterFullscreen), "Enter fullscreen"))
                 .spacing(6)
                 .align_y(Alignment::Center);
             let channel_logo: Element<'_, Message> = selected_channel
@@ -3945,23 +3949,23 @@ impl TvApp {
             _ => None,
         };
         widget::row::with_capacity(10)
-            .push(widget::button::text("Live TV").on_press(Message::SelectPage(Page::Tv)))
-            .push(widget::button::text("−").on_press(Message::TeletextPreviousPage))
+            .push(playbar_tooltip(widget::button::text("Live TV").on_press(Message::SelectPage(Page::Tv)), "Return to Live TV"))
+            .push(playbar_tooltip(widget::button::text("−").on_press(Message::TeletextPreviousPage), "Previous Teletext page"))
             .push(widget::text_input("Page", &self.teletext_page)
                 .on_input(Message::TeletextPageChanged).width(Length::Fixed(64.0)))
-            .push(widget::button::text("+").on_press(Message::TeletextNextPage))
-            .push(widget::button::text("Go").on_press(
+            .push(playbar_tooltip(widget::button::text("+").on_press(Message::TeletextNextPage), "Next Teletext page"))
+            .push(playbar_tooltip(widget::button::text("Go").on_press(
                 self.teletext_page.trim().parse::<u16>().ok()
                     .filter(|page| (100..=899).contains(page))
-                    .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
+                    .map(Message::SetTeletextPage).unwrap_or(Message::Noop)), "Go to Teletext page"))
             .push(cosmic::iced::widget::pick_list(
                 common_pages, selected_common_page, Message::TeletextCommonPageChanged,
             ).placeholder("Common pages").width(Length::Fixed(150.0)))
             .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
             .push(widget::slider(1.0..=2.0, self.teletext_zoom, Message::TeletextZoomChanged)
                 .width(Length::Fixed(100.0)))
-            .push(widget::button::text(if self.teletext_transparent { "Opaque" } else { "Transparent" })
-                .on_press(Message::ToggleTeletextTransparency))
+            .push(playbar_tooltip(widget::button::text(if self.teletext_transparent { "Opaque" } else { "Transparent" })
+                .on_press(Message::ToggleTeletextTransparency), if self.teletext_transparent { "Make Teletext opaque" } else { "Make Teletext transparent" }))
             .spacing(5)
             .into()
     }
