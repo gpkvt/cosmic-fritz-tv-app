@@ -142,6 +142,11 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     NetworkBufferChanged(String),
+    VideoBrightnessChanged(f32),
+    VideoContrastChanged(f32),
+    VideoGammaChanged(f32),
+    VideoZoomChanged(f32),
+    VideoAspectRatioChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
     SetTimeshiftEnabled(bool),
@@ -218,6 +223,11 @@ pub struct TvApp {
     teletext_visible: bool,
     teletext_enabled: bool,
     network_buffer_ms: String,
+    video_brightness: f32,
+    video_contrast: f32,
+    video_gamma: f32,
+    video_zoom: f32,
+    video_aspect_ratio: String,
     teletext_page: String,
     teletext_subpage: String,
     volume: f64,
@@ -412,6 +422,11 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             network_buffer_ms: load_network_buffer_ms(),
+            video_brightness: load_f32_preference("video-brightness", 0.0, -0.5, 0.5),
+            video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
+            video_gamma: load_f32_preference("video-gamma", 1.0, 0.5, 2.0),
+            video_zoom: load_f32_preference("video-zoom", 1.0, 1.0, 2.0),
+            video_aspect_ratio: load_video_aspect_ratio(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
             volume: 1.0,
@@ -525,7 +540,7 @@ impl cosmic::Application for TvApp {
             // picture. The info panel is shown briefly after channel changes,
             // then FrameTick hides it automatically.
             let video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, true)
+                video_shader_view(frame, true, self.video_adjustments())
             } else {
                 widget::container(widget::text::title2("Waiting for live video…"))
                     .width(Length::Fill)
@@ -1043,7 +1058,7 @@ impl cosmic::Application for TvApp {
                 .push(toolbar);
             if self.playback_active && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active) {
                 let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true)
+                    video_shader_view(frame, true, self.video_adjustments())
                 } else {
                     widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
@@ -1420,6 +1435,38 @@ impl cosmic::Application for TvApp {
                                 self.status = format!("RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
+                    }
+                }
+            }
+            Message::VideoBrightnessChanged(value) => {
+                self.video_brightness = value.clamp(-0.5, 0.5);
+                if let Err(error) = save_f32_preference("video-brightness", self.video_brightness) {
+                    self.status = format!("Could not save brightness: {error}");
+                }
+            }
+            Message::VideoContrastChanged(value) => {
+                self.video_contrast = value.clamp(0.5, 1.5);
+                if let Err(error) = save_f32_preference("video-contrast", self.video_contrast) {
+                    self.status = format!("Could not save contrast: {error}");
+                }
+            }
+            Message::VideoGammaChanged(value) => {
+                self.video_gamma = value.clamp(0.5, 2.0);
+                if let Err(error) = save_f32_preference("video-gamma", self.video_gamma) {
+                    self.status = format!("Could not save gamma: {error}");
+                }
+            }
+            Message::VideoZoomChanged(value) => {
+                self.video_zoom = value.clamp(1.0, 2.0);
+                if let Err(error) = save_f32_preference("video-zoom", self.video_zoom) {
+                    self.status = format!("Could not save zoom: {error}");
+                }
+            }
+            Message::VideoAspectRatioChanged(value) => {
+                if matches!(value.as_str(), "Auto" | "4:3" | "16:9" | "Stretch") {
+                    self.video_aspect_ratio = value;
+                    if let Err(error) = save_video_aspect_ratio(&self.video_aspect_ratio) {
+                        self.status = format!("Could not save aspect ratio: {error}");
                     }
                 }
             }
@@ -3487,6 +3534,21 @@ impl TvApp {
             .into()
     }
 
+    fn video_adjustments(&self) -> VideoAdjustments {
+        VideoAdjustments {
+            brightness: self.video_brightness,
+            contrast: self.video_contrast,
+            gamma: self.video_gamma,
+            zoom: self.video_zoom,
+            aspect_mode: match self.video_aspect_ratio.as_str() {
+                "4:3" => 1,
+                "16:9" => 2,
+                "Stretch" => 3,
+                _ => 0,
+            },
+        }
+    }
+
     fn recordings_page(&self) -> Element<'_, Message> {
         let now = chrono::Utc::now().timestamp();
         let bitrate_mbps = self.recording_bitrate_mbps.trim().parse::<f64>()
@@ -3996,13 +4058,13 @@ impl TvApp {
             if let Some(tiles) = &self.teletext_image {
                 video_image_view(tiles)
             } else if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, false)
+                video_shader_view(frame, false, self.video_adjustments())
             } else {
                 widget::container(cosmic::iced::widget::Space::new())
                     .width(Length::Fill).height(Length::Fill).into()
             }
         } else if let Some(frame) = &self.video_frame {
-            video_shader_view(frame, false)
+            video_shader_view(frame, false, self.video_adjustments())
         } else {
             // Keep the preview surface visually clean while idle or tuning.
             widget::container(cosmic::iced::widget::Space::new())
@@ -4111,7 +4173,7 @@ impl TvApp {
             right = right.push(playbar);
         }
         if let Some(frame) = &self.pip_frame {
-            let pip_content = video_shader_view(frame, false);
+            let pip_content = video_shader_view(frame, false, self.video_adjustments());
             let pip_label = self.pip_channel.and_then(|index| self.tv_channels.get(index))
                 .map(|channel| channel.name.clone()).unwrap_or_else(|| "PiP".into());
             let pip_panel: Element<'_, Message> = widget::container(
@@ -4352,6 +4414,33 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .spacing(10);
 
+        let picture = widget::column::with_capacity(5)
+            .push(widget::row::with_capacity(3)
+                .push(widget::text::body(format!("Brightness · {:.2}", self.video_brightness)).width(Length::Fixed(180.0)))
+                .push(widget::slider(-0.5..=0.5, self.video_brightness, Message::VideoBrightnessChanged).width(Length::Fill))
+                .align_y(Alignment::Center))
+            .push(widget::row::with_capacity(3)
+                .push(widget::text::body(format!("Contrast · {:.2}", self.video_contrast)).width(Length::Fixed(180.0)))
+                .push(widget::slider(0.5..=1.5, self.video_contrast, Message::VideoContrastChanged).width(Length::Fill))
+                .align_y(Alignment::Center))
+            .push(widget::row::with_capacity(3)
+                .push(widget::text::body(format!("Gamma · {:.2}", self.video_gamma)).width(Length::Fixed(180.0)))
+                .push(widget::slider(0.5..=2.0, self.video_gamma, Message::VideoGammaChanged).width(Length::Fill))
+                .align_y(Alignment::Center))
+            .push(widget::row::with_capacity(3)
+                .push(widget::text::body(format!("Zoom · {:.2}×", self.video_zoom)).width(Length::Fixed(180.0)))
+                .push(widget::slider(1.0..=2.0, self.video_zoom, Message::VideoZoomChanged).width(Length::Fill))
+                .align_y(Alignment::Center))
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::body("Aspect ratio"))
+                .push(cosmic::iced::widget::pick_list(
+                    vec!["Auto".to_owned(), "4:3".to_owned(), "16:9".to_owned(), "Stretch".to_owned()],
+                    Some(self.video_aspect_ratio.clone()),
+                    Message::VideoAspectRatioChanged,
+                ).width(Length::Fixed(180.0)))
+                .spacing(8).align_y(Alignment::Center))
+            .spacing(10);
+
         let timeshift_location: Element<'_, Message> = if self.timeshift_ram {
             widget::text::caption("RAM location: /dev/shm/cosmic-fritz-tv-timeshift").into()
         } else {
@@ -4495,6 +4584,7 @@ impl TvApp {
         let sections = widget::column::with_capacity(6)
             .push(settings_section("INTERFACE", "Navigation, accessibility and on-screen controls", interface.into()))
             .push(settings_section("PLAYBACK", "Network buffering and stream stability", playback.into()))
+            .push(settings_section("PICTURE", "Adjust video levels, zoom and display aspect ratio without restarting playback", picture.into()))
             .push(settings_section("RECORDING STORAGE", "Recording list behaviour, estimates and retention preferences", recordings.into()))
             .push(settings_section("CHANNEL ARTWORK", "Logos and cached channel images", artwork.into()))
             .push(settings_section("TV SOURCES", "FRITZ!Box SAT>IP servers and M3U playlists", sources.into()))
@@ -4542,9 +4632,19 @@ fn settings_section<'a>(
 /// without a per-frame CPU resample or Iced image allocation.
 
 #[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
+struct VideoAdjustments {
+    brightness: f32,
+    contrast: f32,
+    gamma: f32,
+    zoom: f32,
+    aspect_mode: u32,
+}
+
 struct VideoProgram {
     frame: VideoFrame,
     top_aligned: bool,
+    adjustments: VideoAdjustments,
 }
 
 impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
@@ -4557,7 +4657,7 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
         _cursor: cosmic::iced::mouse::Cursor,
         _bounds: cosmic::iced::Rectangle,
     ) -> Self::Primitive {
-        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned }
+        VideoPrimitive { frame: self.frame.clone(), top_aligned: self.top_aligned, adjustments: self.adjustments }
     }
 }
 
@@ -4565,6 +4665,7 @@ impl<Message> cosmic::iced::widget::shader::Program<Message> for VideoProgram {
 struct VideoPrimitive {
     frame: VideoFrame,
     top_aligned: bool,
+    adjustments: VideoAdjustments,
 }
 
 impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
@@ -4671,11 +4772,26 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
-        let image_aspect = (width as f32 * self.frame.par_n.max(1) as f32
+        let source_aspect = (width as f32 * self.frame.par_n.max(1) as f32
             / self.frame.par_d.max(1) as f32)
             / height as f32;
-        let mut uniform = Vec::with_capacity(16);
-        for value in [screen_aspect, image_aspect, if self.top_aligned { 1.0_f32 } else { 0.0_f32 }, 0.0_f32] {
+        let image_aspect = match self.adjustments.aspect_mode {
+            1 => 4.0 / 3.0,
+            2 => 16.0 / 9.0,
+            3 => screen_aspect,
+            _ => source_aspect,
+        };
+        let mut uniform = Vec::with_capacity(32);
+        for value in [
+            screen_aspect,
+            image_aspect,
+            if self.top_aligned { 1.0_f32 } else { 0.0_f32 },
+            self.adjustments.zoom,
+            self.adjustments.brightness,
+            self.adjustments.contrast,
+            self.adjustments.gamma,
+            0.0_f32,
+        ] {
             uniform.extend_from_slice(&value.to_ne_bytes());
         }
         queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
@@ -4717,7 +4833,12 @@ impl cosmic::iced::widget::shader::Pipeline for VideoPipeline {
 struct VideoUniforms {
     screen_aspect: f32,
     image_aspect: f32,
-    padding: vec2<f32>,
+    top_aligned: f32,
+    zoom: f32,
+    brightness: f32,
+    contrast: f32,
+    gamma: f32,
+    padding: f32,
 };
 
 @group(0) @binding(0) var video_texture: texture_2d<f32>;
@@ -4755,16 +4876,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         uv.x = (uv.x - 0.5) / content_width + 0.5;
     } else {
         let content_height = video_uniforms.screen_aspect / video_uniforms.image_aspect;
-        if (video_uniforms.padding.x > 0.5) {
+        if (video_uniforms.top_aligned > 0.5) {
             uv.y = uv.y / content_height;
         } else {
             uv.y = (uv.y - 0.5) / content_height + 0.5;
         }
     }
+    uv = (uv - vec2<f32>(0.5, 0.5)) / max(video_uniforms.zoom, 1.0) + vec2<f32>(0.5, 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    return textureSample(video_texture, video_sampler, uv);
+    var color = textureSample(video_texture, video_sampler, uv);
+    color.rgb = max((color.rgb - vec3<f32>(0.5, 0.5, 0.5)) * video_uniforms.contrast
+        + vec3<f32>(0.5 + video_uniforms.brightness), vec3<f32>(0.0, 0.0, 0.0));
+    color.rgb = pow(color.rgb, vec3<f32>(1.0 / max(video_uniforms.gamma, 0.01)));
+    return color;
 }
 "#;
 
@@ -4801,7 +4927,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("COSMIC FRITZ TV video uniforms"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -4862,12 +4988,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 }
 
-fn video_shader_view(frame: &VideoFrame, top_aligned: bool) -> Element<'_, Message> {
+fn video_shader_view(frame: &VideoFrame, top_aligned: bool, adjustments: VideoAdjustments) -> Element<'_, Message> {
     // The shader fills the viewport and preserves display aspect ratio. In
     // fullscreen, unused vertical space stays below the picture instead of
     // centring the image; windowed preview remains centred.
     let video: Element<'_, Message> = cosmic::iced::widget::shader::Shader::new(
-        VideoProgram { frame: frame.clone(), top_aligned },
+        VideoProgram { frame: frame.clone(), top_aligned, adjustments },
     )
     .width(Length::Fill)
     .height(Length::Fill)
