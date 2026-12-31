@@ -4076,10 +4076,18 @@ impl cosmic::Application for TvApp {
                     {
                         return None;
                     }
-                    let video_progress_at = self
-                        .last_video_decode_progress_at
-                        .or(self.last_video_frame_at);
-                    let video_age = video_progress_at.map(|at| at.elapsed()).unwrap_or_default();
+                    // Prefer the appsink pad's own monotonic timestamp. This is
+                    // updated on the streaming thread and cannot be delayed by UI ticks.
+                    let video_age = self
+                        .player
+                        .as_ref()
+                        .and_then(Player::appsink_age)
+                        .or_else(|| {
+                            self.last_video_decode_progress_at
+                                .or(self.last_video_frame_at)
+                                .map(|at| at.elapsed())
+                        })
+                        .unwrap_or_default();
                     let last_rtp_activity = self
                         .satip_rtp_activity
                         .lock()
@@ -4088,9 +4096,9 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
                     stream_recovery_decision(video_age, last_rtp_age, cooldown_age)
-                        .map(|(cause, threshold)| (index, cause, threshold))
+                        .map(|(cause, threshold)| (index, cause, threshold, video_age, last_rtp_age))
                 });
-                if let Some((index, cause, threshold)) = recovery_channel {
+                if let Some((index, cause, threshold, video_age, rtp_age)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
@@ -4114,8 +4122,10 @@ impl cosmic::Application for TvApp {
                         }
                     };
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for {} seconds; {recovery_reason}; reconnecting channel.",
+                        "{}  Watching tuner: recovery triggered ({recovery_reason}); appsink age={:.1}s, RTP age={}; threshold={}s; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        video_age.as_secs_f64(),
+                        rtp_age.map_or_else(|| "not observed".to_owned(), |age| format!("{:.1}s", age.as_secs_f64())),
                         threshold.as_secs()
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
