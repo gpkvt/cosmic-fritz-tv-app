@@ -9835,8 +9835,8 @@ async fn run_satip_stream(
                 // previously captured rewind history.
                 if let Some(writer) = &timeshift_writer {
                     // Store the MPEG-TS payloads in RTP sequence order rather
-                    // than UDP arrival order. A bounded gap forces the writer
-                    // to invalidate the previous window before later packets.
+                    // than UDP arrival order. A gap drops only missing payloads;
+                    // already-retained rewind history remains available.
                     let reordered = rtp_reorder.push(packet.sequence_number, transport_stream);
                     if reordered.discontinuity {
                         timeshift_sequence = timeshift_sequence.wrapping_add(1);
