@@ -107,6 +107,7 @@ The following earlier user requests were compared against the current source. Ke
 ### Corrected in this audit
 - [x] Restore scheduled recording margins to **5 minutes before / 10 minutes after**. Migrate stored schedules from the former 15/30-minute values while preserving their state and paths; regression coverage added.
 - [x] Correct timeshift writer documentation: a queue overflow drops the incoming chunk only and does not erase retained rewind history.
+- [x] Add optional unlimited HDD timeshift: append-only segment rollover preserves the full current channel session; RAM and default HDD modes remain bounded.
 
 ### Requested features still missing or incomplete
 - [x] **Radio mode intentionally removed:** the user later explicitly requested removal of all radio functions on 2026-12-29. Do not restore radio UI, radio channels, ICY metadata or DAB+ support unless the user asks again.
