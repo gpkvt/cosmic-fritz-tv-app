@@ -79,7 +79,7 @@ pub fn deduplicate_programmes(mut programmes: Vec<Programme>) -> Vec<Programme> 
             unique.push(programme);
         }
     }
-    unique.sort_by(|left, right| left.start.cmp(&right.start));
+    unique.sort_by_key(|programme| programme.start);
     unique
 }
 
