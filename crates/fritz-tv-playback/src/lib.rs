@@ -337,13 +337,12 @@ impl TsInput {
     }
 
     /// Transfer an owned timeshift read buffer to GStreamer without copying it.
-    #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_ts_owned(&self, transport_bytes: Vec<u8>) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::MpegTs {
             return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
         }
         if transport_bytes.is_empty()
-            || transport_bytes.len() % 188 != 0
+            || !transport_bytes.len().is_multiple_of(188)
             || transport_bytes.chunks_exact(188).any(|packet| packet[0] != 0x47)
         {
             return Err(PlaybackError::Stream("input is not a sequence of complete MPEG-TS packets".into()));

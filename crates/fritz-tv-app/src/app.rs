@@ -1433,25 +1433,21 @@ impl cosmic::Application for TvApp {
             Message::RecordingRetentionDaysChanged(value) => {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.recording_retention_days = value.clone();
-                    if let Ok(days) = value.parse::<u32>() {
-                        if (1..=3650).contains(&days) {
-                            if let Err(error) = save_recording_retention_days(days) {
+                    if let Ok(days) = value.parse::<u32>()
+                        && (1..=3650).contains(&days)
+                            && let Err(error) = save_recording_retention_days(days) {
                                 self.status = format!("Could not save recording retention period: {error}");
                             }
-                        }
-                    }
                 }
             }
             Message::RecordingBitrateChanged(value) => {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit() || character == '.') {
                     self.recording_bitrate_mbps = value.clone();
-                    if let Ok(rate) = value.parse::<f64>() {
-                        if (0.5..=100.0).contains(&rate) {
-                            if let Err(error) = save_recording_bitrate_mbps(rate) {
+                    if let Ok(rate) = value.parse::<f64>()
+                        && (0.5..=100.0).contains(&rate)
+                            && let Err(error) = save_recording_bitrate_mbps(rate) {
                                 self.status = format!("Could not save estimated recording bitrate: {error}");
                             }
-                        }
-                    }
                 }
             }
             Message::SetKeepRecordingsForever(enabled) => {
@@ -1469,27 +1465,24 @@ impl cosmic::Application for TvApp {
             Message::RecordingListRetentionDaysChanged(value) => {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.recording_list_retention_days = value.clone();
-                    if let Ok(days) = value.parse::<u32>() {
-                        if (1..=3650).contains(&days) {
-                            if let Err(error) = save_recording_list_retention_days(days) {
+                    if let Ok(days) = value.parse::<u32>()
+                        && (1..=3650).contains(&days)
+                            && let Err(error) = save_recording_list_retention_days(days) {
                                 self.status = format!("Could not save recordings-list retention period: {error}");
                             }
-                        }
-                    }
                 }
             }
             Message::NetworkBufferChanged(value) => {
                 if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
                     self.network_buffer_ms = value.clone();
-                    if let Ok(milliseconds) = value.parse::<u32>() {
-                        if (200..=15_000).contains(&milliseconds) {
+                    if let Ok(milliseconds) = value.parse::<u32>()
+                        && (200..=15_000).contains(&milliseconds) {
                             if let Err(error) = save_network_buffer_ms(milliseconds) {
                                 self.status = format!("Could not save network buffer: {error}");
                             } else {
                                 self.status = format!("RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune.");
                             }
                         }
-                    }
                 }
             }
             Message::VideoBrightnessChanged(value) => {
@@ -1548,7 +1541,7 @@ impl cosmic::Application for TvApp {
                         match saved {
                             Err(error) => self.status = format!("Could not save timeshift storage settings: {error}"),
                             Ok(()) if self.playback_active => {
-                                self.status = format!("Timeshift storage settings saved. They will be applied safely on the next channel tune.");
+                                self.status = "Timeshift storage settings saved. They will be applied safely on the next channel tune.".to_string();
                             }
                             Ok(()) => {
                                 if !self.timeshift_enabled {
@@ -1641,25 +1634,23 @@ impl cosmic::Application for TvApp {
             }
             Message::DropChannel(page, target) => {
                 self.drag_target = None;
-                if let Some((source_page, source)) = self.drag_source.take() {
-                    if source_page == page {
+                if let Some((source_page, source)) = self.drag_source.take()
+                    && source_page == page {
                         if source == target {
                             self.page = page;
                             return Task::done(cosmic::Action::App(Message::SelectChannel(target)));
                         }
                         self.move_channel_to(page, source, target);
                     }
-                }
             }
             Message::FavoriteRightPress(page, url) => {
                 self.favorite_right_press = Some((page, url, Instant::now()));
             }
             Message::FavoriteRightRelease(page, url) => {
-                if let Some((pressed_page, pressed_url, started)) = self.favorite_right_press.take() {
-                    if pressed_page == page && pressed_url == url && started.elapsed() >= Duration::from_millis(550) {
+                if let Some((pressed_page, pressed_url, started)) = self.favorite_right_press.take()
+                    && pressed_page == page && pressed_url == url && started.elapsed() >= Duration::from_millis(550) {
                         self.toggle_favorite_url(&url);
                     }
-                }
             }
             Message::FritzBoxAddressChanged(address) => {
                 self.fritzbox_address = address;
@@ -1742,13 +1733,11 @@ impl cosmic::Application for TvApp {
                 });
             }
             Message::FritzBoxDiscoveryTick => {
-                if self.fritzbox_discovery_active {
-                    if let Ok(progress) = self.fritzbox_discovery_progress.lock() {
-                        if let Some(message) = progress.as_ref() {
+                if self.fritzbox_discovery_active
+                    && let Ok(progress) = self.fritzbox_discovery_progress.lock()
+                        && let Some(message) = progress.as_ref() {
                             self.status = message.clone();
                         }
-                    }
-                }
             }
             Message::FritzBoxDiscovered(result) => {
                 self.fritzbox_discovery_active = false;
@@ -1901,8 +1890,7 @@ impl cosmic::Application for TvApp {
                     && self.selected_channel_page == Some(Page::Tv)
                     && self.video_frame.is_some()
                     && self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
-                {
-                    if let Some(channel) = self.selected_channel.and_then(|index| self.tv_channels.get(index)) {
+                    && let Some(channel) = self.selected_channel.and_then(|index| self.tv_channels.get(index)) {
                         let now = chrono::Utc::now().timestamp();
                         let current_id = self.programme_candidates(channel).iter()
                             .filter_map(|index| self.programmes.get(*index))
@@ -1916,7 +1904,6 @@ impl cosmic::Application for TvApp {
                             self.last_current_programme_id = Some(current_id);
                         }
                     }
-                }
                 if let Some(task) = self.persist_incoming_eit() { return task; }
             }
             Message::EitPersisted(result) => {
@@ -2066,9 +2053,9 @@ impl cosmic::Application for TvApp {
             }
             Message::ReminderTick => {
                 let now = chrono::Utc::now().timestamp();
-                if let Ok(dir) = app_data_dir() {
-                    if let Ok(store) = Store::open(dir.join("tv.sqlite3")) {
-                        if let Ok(due) = store.due_reminders(now) {
+                if let Ok(dir) = app_data_dir()
+                    && let Ok(store) = Store::open(dir.join("tv.sqlite3"))
+                        && let Ok(due) = store.due_reminders(now) {
                             for programme in due {
                                 let summary = format!("Programme starting soon: {}", programme.title);
                                 let start = chrono::DateTime::from_timestamp(programme.start, 0)
@@ -2080,8 +2067,6 @@ impl cosmic::Application for TvApp {
                                 }
                             }
                         }
-                    }
-                }
             }
             Message::DownloadAllChannelLogos => {
                 if self.logo_download_active { return Task::none(); }
@@ -2120,9 +2105,8 @@ impl cosmic::Application for TvApp {
                     // Background resolution must never replace artwork already
                     // displayed from the local cache, nor clear it on a miss.
                     for channel in &mut self.tv_channels {
-                        if channel.logo.is_none() {
-                            if let Some(Some(logo)) = tv_by_url.get(&channel.url) { channel.logo = Some(logo.clone()); }
-                        }
+                        if channel.logo.is_none()
+                            && let Some(Some(logo)) = tv_by_url.get(&channel.url) { channel.logo = Some(logo.clone()); }
                     }
                     if total > 0 { self.status = format!("Loaded cached channel list; resolved logos for {downloaded} of {total} channels."); }
                 }
@@ -2264,9 +2248,8 @@ impl cosmic::Application for TvApp {
                         rtp_activity, watch_ready, generation_counter, 1, None, None,
                         cursor,
                     ).await;
-                    if let Err(error) = result {
-                        if let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
-                    }
+                    if let Err(error) = result
+                        && let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
                 }));
                 self.pip_stop = Some(stop_sender);
                 self.pip_player = Some(pip_player);
@@ -2300,11 +2283,10 @@ impl cosmic::Application for TvApp {
                 let remembered_url = (target_page == Page::Tv)
                     .then(|| self.tv_channels.get(index).map(|channel| channel.url.as_str()))
                     .flatten();
-                if let Some(url) = remembered_url {
-                    if let Err(error) = save_last_channel(target_page, url) {
+                if let Some(url) = remembered_url
+                    && let Err(error) = save_last_channel(target_page, url) {
                         self.status = format!("Could not remember the last channel: {error}");
                     }
-                }
                 let selected = if target_page == Page::Tv { self.tv_channels.get(index).cloned() } else { None };
                 if let Some(mut channel) = selected {
                     if target_page == Page::Tv {
@@ -2321,9 +2303,8 @@ impl cosmic::Application for TvApp {
                     // occupied, TunerPool::tune naturally waits for a slot.
                     self.satip_tuner_ready.store(false, Ordering::Release);
                     let watch_generation = self.satip_generation.fetch_add(1, Ordering::AcqRel) + 1;
-                    if self.satip_task.take().is_some() {
-                        if let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
-                    }
+                    if self.satip_task.take().is_some()
+                        && let Some(stop) = self.satip_stop.take() { let _ = stop.send(()); }
                     self.selected_channel = Some(index);
                     self.playback_bitrate = None;
                     self.selected_channel_page = Some(target_page);
@@ -2348,14 +2329,13 @@ impl cosmic::Application for TvApp {
                     self.teletext_page = if reconnecting { retained_teletext_page.clone() } else { "100".into() };
                     self.teletext_subpage = if reconnecting { retained_teletext_subpage.clone() } else { String::new() };
                     self.status = format!("Opening {}…", channel.name);
-                    if let Ok(url) = Url::parse(&channel.url) {
-                        if url.scheme().eq_ignore_ascii_case("rtsp") {
+                    if let Ok(url) = Url::parse(&channel.url)
+                        && url.scheme().eq_ignore_ascii_case("rtsp") {
                             self.log_entries.push(format!("{}  RTSP request: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), url));
                             if self.log_entries.len() > 500 {
                                 self.log_entries.drain(..self.log_entries.len() - 500);
                             }
                         }
-                    }
                     if let Ok(mut slot) = self.satip_progress.lock() { *slot = None; }
                     if let Ok(mut slot) = self.satip_bitrate.lock() { *slot = None; }
                     self.playback_bitrate = None;
@@ -2443,9 +2423,8 @@ impl cosmic::Application for TvApp {
                                         let timeshift_cursor = self.timeshift_cursor.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
                                             let result = run_satip_stream(host, port, params, input, stop_receiver, channel_names, eit_queue, progress, bitrate, satip_log, tuner_pools, signal_quality, rtp_activity, watch_ready, generation_counter, watch_generation, timeshift_writer, timeshift_store, timeshift_cursor).await;
-                                            if let Err(error) = result {
-                                                if let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
-                                            }
+                                            if let Err(error) = result
+                                                && let Ok(mut slot) = error_slot.lock() { *slot = Some(error); }
                                         }));
                                         self.playback_active = true;
                                     }
@@ -2740,13 +2719,12 @@ impl cosmic::Application for TvApp {
                     self.status = "DVB Teletext is available on DVB-C channels.".into();
                 } else {
                     self.teletext_visible = !self.teletext_visible;
-                    if self.teletext_visible {
-                        if let Some(player) = &self.player {
+                    if self.teletext_visible
+                        && let Some(player) = &self.player {
                             player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
                             let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
                             player.set_teletext_subpage(subpage);
                         }
-                    }
                     self.status = if self.teletext_visible {
                         "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
                     } else {
@@ -2845,8 +2823,8 @@ impl cosmic::Application for TvApp {
             Message::VideoFrameTick => {
                 // Publish only the newest decoded frame. This path runs at
                 // presentation cadence even when the TV workspace is hidden.
-                if self.playback_active && !self.playback_paused {
-                    if let Some(frame) = self.player.as_ref().and_then(Player::latest_frame) {
+                if self.playback_active && !self.playback_paused
+                    && let Some(frame) = self.player.as_ref().and_then(Player::latest_frame) {
                         let is_new = self.video_frame.as_ref()
                             .map(|current| current.sequence) != Some(frame.sequence);
                         if is_new {
@@ -2859,30 +2837,25 @@ impl cosmic::Application for TvApp {
                             }
                         }
                     }
-                }
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if let Some((_, url, started)) = self.favorite_right_press.clone() {
-                    if started.elapsed() >= Duration::from_millis(550) {
+                if let Some((_, url, started)) = self.favorite_right_press.clone()
+                    && started.elapsed() >= Duration::from_millis(550) {
                         self.favorite_right_press = None;
                         self.toggle_favorite_url(&url);
                     }
-                }
                 if self.recording_task.as_ref().is_some_and(|task| task.is_finished()) {
                     self.recording_task.take();
                     self.recording_stop = None;
                     self.recording_active = false;
                     self.recording_growing.store(false, Ordering::Release);
-                    if let Ok(path) = self.recording_current_path.lock() {
-                        if let Some(name) = path.as_ref().and_then(|path| path.file_name())
+                    if let Ok(path) = self.recording_current_path.lock()
+                        && let Some(name) = path.as_ref().and_then(|path| path.file_name())
                             .and_then(|name| name.to_str())
-                        {
-                            if self.recording_playback_filename.as_deref().is_some_and(|playing| playing.ends_with(".part")) {
+                            && self.recording_playback_filename.as_deref().is_some_and(|playing| playing.ends_with(".part")) {
                                 self.recording_playback_filename = Some(name.to_owned());
                             }
-                        }
-                    }
                     if let Ok(value) = self.recording_status.lock() {
                         self.status = value.clone();
                     }
@@ -2893,12 +2866,11 @@ impl cosmic::Application for TvApp {
                     // one-buffer live handoff or skipped by a busy UI tick.
                     // Decoder-to-appsink progress is the health signal; frame
                     // presentation timestamps are not.
-                    if let Some(stats) = self.player.as_ref().and_then(Player::playback_stats) {
-                        if stats.appsink_input > self.last_video_appsink_input {
+                    if let Some(stats) = self.player.as_ref().and_then(Player::playback_stats)
+                        && stats.appsink_input > self.last_video_appsink_input {
                             self.last_video_appsink_input = stats.appsink_input;
                             self.last_video_decode_progress_at = Some(Instant::now());
                         }
-                    }
                     let video_progress_at = self.last_video_decode_progress_at.or(self.last_video_frame_at);
                     let rebuffering = video_progress_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
@@ -2938,16 +2910,15 @@ impl cosmic::Application for TvApp {
                     let excess = self.log_entries.len() - 500;
                     self.log_entries.drain(..excess);
                 }
-                if let Ok(slot) = self.satip_progress.lock() {
-                    if let Some(progress) = slot.as_ref() {
+                if let Ok(slot) = self.satip_progress.lock()
+                    && let Some(progress) = slot.as_ref() {
                         self.status = progress.clone();
                     }
-                }
                 if let Ok(slot) = self.satip_bitrate.lock() {
                     self.playback_bitrate = slot.clone();
                 }
-                if let Ok(mut slot) = self.satip_error.lock() {
-                    if let Some(error) = slot.take() {
+                if let Ok(mut slot) = self.satip_error.lock()
+                    && let Some(error) = slot.take() {
                         self.status = format!("DVB-C playback interrupted: {error}");
                         let is_satip = self.selected_channel
                             .and_then(|index| self.tv_channels.get(index))
@@ -2962,7 +2933,6 @@ impl cosmic::Application for TvApp {
                             self.log_entries.push(format!("{}  DVB-C stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
-                }
                 // Recover the channel actually playing on the selected tuner.
                 // The primary channel selection is independent of secondary tabs.
                 let active_channel = self.selected_channel;
@@ -3004,25 +2974,20 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
-                if let Some(error_slot) = &self.pip_error {
-                    if let Ok(mut slot) = error_slot.lock() {
-                        if let Some(error) = slot.take() {
+                if let Some(error_slot) = &self.pip_error
+                    && let Ok(mut slot) = error_slot.lock()
+                        && let Some(error) = slot.take() {
                             self.status = format!("PiP playback interrupted: {error}");
                             self.log_entries.push(format!("{}  PiP playback error: {error}",
                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
-                    }
-                }
-                if let Some(player) = &self.pip_player {
-                    if self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)) {
-                        if let Some(frame) = player.latest_frame() {
-                            if self.pip_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence) {
+                if let Some(player) = &self.pip_player
+                    && self.pip_last_frame_update.is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
+                        && let Some(frame) = player.latest_frame()
+                            && self.pip_frame.as_ref().map(|current| current.sequence) != Some(frame.sequence) {
                                 self.pip_frame = Some(frame);
                                 self.pip_last_frame_update = Some(Instant::now());
                             }
-                        }
-                    }
-                }
                 if let Some(player) = &self.player {
                     for entry in player.take_diagnostics() {
                         self.log_entries.push(format!(
@@ -3160,13 +3125,12 @@ impl TvApp {
         // Flush the bounded appsrc handoff before locking the cursor. This
         // releases a reader blocked on downstream back-pressure and prevents
         // stale pre-seek chunks from being published after the seek.
-        if let Some(player) = &self.player {
-            if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+        if let Some(player) = &self.player
+            && let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                 self.status = format!("Could not prepare recording seek: {error}");
                 self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
                 return;
             }
-        }
         let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
             Some(cursor.seek_seconds(seconds).map(|offset| {
@@ -3189,13 +3153,12 @@ impl TvApp {
     fn recording_go_live(&mut self) {
         if !self.recording_playback_active { return; }
         self.recording_reader_paused.store(true, Ordering::Release);
-        if let Some(player) = &self.player {
-            if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+        if let Some(player) = &self.player
+            && let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                 self.status = format!("Could not prepare recording live-edge seek: {error}");
                 self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
                 return;
             }
-        }
         let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
             slot.as_mut().map(|cursor| cursor.go_live().map(|offset| (offset, cursor.recorded_bytes().unwrap_or(offset))))
         });
@@ -3218,11 +3181,10 @@ impl TvApp {
         // reader while the appsrc pipeline is being restarted.
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
-            if let Some(player) = &self.player {
-                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+            if let Some(player) = &self.player
+                && let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                     return Some(Err(error.to_string()));
                 }
-            }
             Some(cursor.seek_seconds(seconds, bitrate)
                 .map(|_| cursor.behind_live_seconds(bitrate))
                 .map_err(|error| error.to_string()))
@@ -3239,11 +3201,10 @@ impl TvApp {
     fn seek_timeshift_start(&mut self) {
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
-            if let Some(player) = &self.player {
-                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+            if let Some(player) = &self.player
+                && let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                     return Some(Err(error.to_string()));
                 }
-            }
             Some(cursor.window()
                 .and_then(|window| cursor.seek_to(window.oldest_offset))
                 .map(|_| cursor.behind_live_seconds(self.current_timeshift_bitrate()))
@@ -3259,11 +3220,10 @@ impl TvApp {
     fn seek_timeshift_live(&mut self) {
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
-            if let Some(player) = &self.player {
-                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+            if let Some(player) = &self.player
+                && let Err(error) = player.restart_timeshift_source(self.playback_paused) {
                     return Some(Err(error.to_string()));
                 }
-            }
             Some(cursor.go_live().map_err(|error| error.to_string()))
         });
         match result {
@@ -3322,15 +3282,15 @@ impl TvApp {
         Some(Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let result = (|| -> Result<Vec<Programme>, String> {
+                    
+                    (|| -> Result<Vec<Programme>, String> {
                         let dir = app_data_dir().map_err(|error| error.to_string())?;
                         let store = Store::open(dir.join("tv.sqlite3")).map_err(|error| error.to_string())?;
                         for programme in &incoming {
                             store.upsert_programme(programme).map_err(|error| error.to_string())?;
                         }
                         store.load_programmes().map_err(|error| error.to_string())
-                    })();
-                    result
+                    })()
                 })
                 .await
                 .map_err(|error| format!("EPG database worker failed: {error}"))?
@@ -3532,15 +3492,14 @@ impl TvApp {
             .spacing(8)
             .width(Length::Fill);
 
-        if let Some(programme) = current {
-            if let Some(index) = self.programmes.iter().position(|entry| entry.id == programme.id) {
+        if let Some(programme) = current
+            && let Some(index) = self.programmes.iter().position(|entry| entry.id == programme.id) {
                 details = details.push(
                     widget::button::text("Record all future occurrences")
                         .class(cosmic::theme::Button::Suggested)
                         .on_press(Message::AddSeriesRecording(index))
                 );
             }
-        }
 
         if !subtitle.is_empty() && !description.is_empty() && subtitle != description {
             details = details.push(widget::text::body(subtitle));
@@ -5455,11 +5414,10 @@ async fn iptv_org_logo_catalog() -> HashMap<String, String> {
 
 async fn iptv_org_logo_url(name: &str, tvg_id: Option<&str>) -> Option<Url> {
     let catalog = IPTV_ORG_LOGO_CATALOG.get_or_init(iptv_org_logo_catalog).await;
-    if let Some(id) = tvg_id.filter(|id| !id.trim().is_empty()) {
-        if let Some(url) = catalog.get(&format!("id:{}", id.trim())) {
+    if let Some(id) = tvg_id.filter(|id| !id.trim().is_empty())
+        && let Some(url) = catalog.get(&format!("id:{}", id.trim())) {
             return Url::parse(url).ok();
         }
-    }
     let base_name = channel_variant_suffix(name).map(|(base, _)| base).unwrap_or(name);
     let key = normalized_channel_identity(base_name);
     catalog.get(&format!("name:{key}")).and_then(|url| Url::parse(url).ok())
@@ -5473,7 +5431,7 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
     // while AVM's public download archive uses underscored names
     // (e.g. wdr_koeln_hd.png) in a flat directory. Try both conventions.
     if url.host_str() == Some("download.avm.de") && url.path().starts_with("/tv/logos/") {
-        let filename = url.path_segments()?.last()?.to_owned();
+        let filename = url.path_segments()?.next_back()?.to_owned();
         let stem = filename.strip_suffix(".png")?;
         let compact = stem.replace('_', "");
         let is_hd = stem.ends_with("_hd");
@@ -5511,22 +5469,20 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         } else {
             format!("{stem}_hd.png")
         };
-        if alternate_filename != filename {
-            if let Ok(alternate) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate_filename}")) {
+        if alternate_filename != filename
+            && let Ok(alternate) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate_filename}")) {
                 candidates.push(alternate);
             }
-        }
         // Older imports may have stored concatenated ZDF names. The AVM
         // archive uses zdf_neo*.png and zdf_info*.png instead.
         let canonical = stem
             .strip_prefix("zdfneo")
             .map(|suffix| format!("zdf_neo{suffix}.png"))
             .or_else(|| stem.strip_prefix("zdfinfo").map(|suffix| format!("zdf_info{suffix}.png")));
-        if let Some(canonical) = canonical {
-            if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{canonical}")) {
+        if let Some(canonical) = canonical
+            && let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{canonical}")) {
                 candidates.push(public);
             }
-        }
 
         // AVM's public archive contains broadcaster-level logos for regional
         // variants (for example wdr_hd.png, ndr_hd.png and swr_hd.png), not
@@ -5538,20 +5494,18 @@ async fn cached_logo(url: Option<&Url>) -> Option<String> {
         if let Some(brand) = broadcaster {
             let suffix = if is_hd { "_hd.png" } else { ".png" };
             let brand_filename = format!("{brand}{suffix}");
-            if brand_filename != filename {
-                if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{brand_filename}")) {
+            if brand_filename != filename
+                && let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{brand_filename}")) {
                     candidates.push(public);
                 }
-            }
             // Some regional SD labels only have a broadcaster HD asset in
             // AVM's archive (and vice versa); try the base logo as a final
             // fallback without changing the channel's stream quality.
             let alternate = if is_hd { format!("{brand}.png") } else { format!("{brand}_hd.png") };
-            if alternate != filename {
-                if let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate}")) {
+            if alternate != filename
+                && let Ok(public) = Url::parse(&format!("https://download.avm.de/tv/logos/{alternate}")) {
                     candidates.push(public);
                 }
-            }
         }
     }
 
@@ -5725,9 +5679,8 @@ async fn channel_entries<'a>(channels: impl Iterator<Item = &'a fritz_tv_core::C
             // Explicit M3U artwork is authoritative; only consult the shared
             // catalogue when the playlist does not provide a usable image.
             if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
-            if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-                if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-            }
+            if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await
+                && let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
         } else {
             // Resolve FRITZ!Box service names against AVM's DVB logo catalogue
             // before third-party name aliases, which can collide across
@@ -5825,9 +5778,8 @@ async fn download_all_channel_logos(progress: Arc<Mutex<(usize, usize)>>) -> Res
                 });
                 if !avm_generated {
                     if let Some(path) = cached_logo(channel.logo.as_ref()).await { return Some(path); }
-                    if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await {
-                        if let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
-                    }
+                    if let Some(url) = iptv_org_logo_url(&channel.name, channel.tvg_id.as_deref()).await
+                        && let Some(path) = cached_logo(Some(&url)).await { return Some(path); }
                 } else if let Some(path) = cached_logo(channel.logo.as_ref()).await {
                     return Some(path);
                 }
@@ -5936,7 +5888,7 @@ async fn import_xmltv() -> Result<Vec<Programme>, String> {
     for programme in &guide.programmes {
         store.replace_xmltv_programme(programme).map_err(|e| e.to_string())?;
     }
-    Ok(store.load_programmes().map_err(|e| e.to_string())?)
+    store.load_programmes().map_err(|e| e.to_string())
 }
 
 
@@ -6000,7 +5952,7 @@ fn decode_xmltv_bytes(bytes: &[u8]) -> Result<String, String> {
 }
 
 fn decode_xmltv_utf16(bytes: &[u8], little_endian: bool) -> Result<(String, String), String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err("XMLTV UTF-16 data has an incomplete code unit".into());
     }
     let units = bytes.chunks_exact(2).map(|pair| {
@@ -6591,11 +6543,10 @@ pub(crate) async fn shared_tuner_pool(
 }
 
 fn enqueue_eit(queue: &Arc<Mutex<Vec<Programme>>>, programme: Programme) {
-    if let Ok(mut entries) = queue.lock() {
-        if entries.len() < 10_000 && !entries.iter().any(|entry| entry.id == programme.id) {
+    if let Ok(mut entries) = queue.lock()
+        && entries.len() < 10_000 && !entries.iter().any(|entry| entry.id == programme.id) {
             entries.push(programme);
         }
-    }
 }
 
 /// Continuously collect DVB EIT from each distinct multiplex. It only uses
@@ -6662,8 +6613,8 @@ async fn run_background_epg_scan(
                     lease.session().receive_rtp(&mut buffer),
                 ).await {
                     Ok(Ok((length, source))) if source == expected_rtp => {
-                        if let Ok(packet) = RtpPacket::parse(&buffer[..length]) {
-                            if let Ok(ts) = packet.mpeg_ts() {
+                        if let Ok(packet) = RtpPacket::parse(&buffer[..length])
+                            && let Ok(ts) = packet.mpeg_ts() {
                                 for ts_packet in ts.chunks_exact(188) {
                                     if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
                                         for section in sections {
@@ -6679,11 +6630,10 @@ async fn run_background_epg_scan(
                                             if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                                 for event in events {
                                                     let mut programme = event.programme;
-                                                    if let Some(service_name) = service_names.get(&event.service_id) {
-                                                        if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                                    if let Some(service_name) = service_names.get(&event.service_id)
+                                                        && let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
                                                             programme.channel_id = channel_name.clone();
                                                         }
-                                                    }
                                                     enqueue_eit(&eit_queue, programme);
                                                 }
                                             }
@@ -6691,7 +6641,6 @@ async fn run_background_epg_scan(
                                     }
                                 }
                             }
-                        }
                     }
                     Ok(Ok((_length, _other_source))) => {}
                     Err(_) => {}
@@ -6994,13 +6943,12 @@ async fn run_satip_stream(
                         invalid_rtp_packets += 1;
                         *invalid_rtp_reasons.entry(error.to_string()).or_default() += 1;
                         let packet_info = format!("invalid RTP from {source}: {error} ({} bytes)", length);
-                        if received_packets == 1 || received_packets % 100 == 0 {
-                            if let Ok(mut slot) = progress.lock() {
+                        if (received_packets == 1 || received_packets.is_multiple_of(100))
+                            && let Ok(mut slot) = progress.lock() {
                                 *slot = Some(format!(
                                     "SAT>IP: {received_packets} UDP packets; {valid_rtp_packets} valid RTP; {invalid_rtp_packets} invalid. {packet_info}"
                                 ));
                             }
-                        }
                         if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
                     last_timeshift_error_check = Instant::now();
                     if let Some(writer) = &timeshift_writer {
@@ -7030,11 +6978,10 @@ async fn run_satip_stream(
                 }
                 // Track valid media RTP independently of MPEG-TS inspection:
                 // parser/demux errors must not be mistaken for a dead UDP link.
-                if packet.payload_type == 33 {
-                    if let Ok(mut activity) = rtp_activity.lock() {
+                if packet.payload_type == 33
+                    && let Ok(mut activity) = rtp_activity.lock() {
                         *activity = Some(Instant::now());
                     }
-                }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
                         valid_ts_packets += (data.len() / 188) as u64;
@@ -7044,13 +6991,12 @@ async fn run_satip_stream(
                         invalid_ts_packets += 1;
                         *invalid_ts_reasons.entry(error.to_string()).or_default() += 1;
                         let packet_info = format!("RTP parsed, MPEG-TS rejected: {error}");
-                        if received_packets == 1 || received_packets % 100 == 0 {
-                            if let Ok(mut slot) = progress.lock() {
+                        if (received_packets == 1 || received_packets.is_multiple_of(100))
+                            && let Ok(mut slot) = progress.lock() {
                                 *slot = Some(format!(
                                     "SAT>IP: {received_packets} UDP; {valid_rtp_packets} valid RTP; {valid_ts_packets} TS packets; {invalid_ts_packets} invalid TS. {packet_info}"
                                 ));
                             }
-                        }
                         log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
                         continue;
                     }
@@ -7077,11 +7023,10 @@ async fn run_satip_stream(
                             Ok(true) => {}
                             Ok(false) => {
                                 timeshift_queue_drops = timeshift_queue_drops.saturating_add(1);
-                                if timeshift_queue_drops == 1 || timeshift_queue_drops % 100 == 0 {
-                                    if let Ok(mut entries) = satip_log.lock() {
+                                if (timeshift_queue_drops == 1 || timeshift_queue_drops.is_multiple_of(100))
+                                    && let Ok(mut entries) = satip_log.lock() {
                                         entries.push(format!("Timeshift writer queue full; {timeshift_queue_drops} capture chunks dropped. The rewind window resets at the next accepted chunk."));
                                     }
-                                }
                             }
                             Err(error) => {
                                 if let Ok(mut entries) = satip_log.lock() {
@@ -7091,8 +7036,8 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                if timeshift_store.is_none() {
-                    if let Err(error) = input.push_rtp(&buffer[..length]) {
+                if timeshift_store.is_none()
+                    && let Err(error) = input.push_rtp(&buffer[..length]) {
                         // Channel changes stop the receiver and replace the shared
                         // GStreamer pipeline immediately. The old appsrc can therefore
                         // return "Pad is flushing" before the stop branch wins the
@@ -7107,7 +7052,6 @@ async fn run_satip_stream(
                             }
                         }
                     }
-                }
                 for ts_packet in transport_stream.chunks_exact(188) {
                     // DVB SDT and EIT are carried on dedicated PIDs. Avoid
                     // invoking either section assembler for every video/audio
@@ -7123,32 +7067,29 @@ async fn run_satip_stream(
                                 }
                             }
                         }
-                    } else if pid == 0x0012 {
-                        if let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
+                    } else if pid == 0x0012
+                        && let Ok(sections) = eit_assembler.push_ts_packet(ts_packet) {
                             for section in sections {
                                 if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                     for event in events {
                                         let mut programme = event.programme;
-                                        if let Some(service_name) = service_names.get(&event.service_id) {
-                                            if let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
+                                        if let Some(service_name) = service_names.get(&event.service_id)
+                                            && let Some(channel_name) = channel_names.get(&normalize_epg_channel_name(service_name)) {
                                                 programme.channel_id = channel_name.clone();
                                             }
-                                        }
                                         enqueue_eit(&eit_queue, programme);
                                     }
                                 }
                             }
                         }
-                    }
                 }
                 log_satip_packet_diagnostics(&satip_log, received_packets, empty_rtp_packets, &packet_sizes, &payload_types, &invalid_rtp_reasons, &invalid_ts_reasons, &packet_samples, &mut packet_diagnostics_logged);
             }
             Err(SatIpError::Timeout) => {
-                if received_packets == 0 {
-                    if let Ok(mut slot) = progress.lock() {
+                if received_packets == 0
+                    && let Ok(mut slot) = progress.lock() {
                         *slot = Some("SAT>IP RTSP session is active, but no RTP packets have arrived yet.".into());
                     }
-                }
                 // The independent 25-second keepalive timer above handles
                 // RTSP session maintenance. RTP receive timeouts are only
                 // useful for reporting an idle transport stream.

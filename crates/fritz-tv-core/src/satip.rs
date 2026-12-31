@@ -436,7 +436,7 @@ impl<'a> RtpPacket<'a> {
         if self.payload_type != 33 {
             return Err(SatIpError::Protocol(format!("expected MPEG-TS RTP payload type 33, received {}", self.payload_type)));
         }
-        if self.payload.is_empty() || self.payload.len() % 188 != 0 {
+        if self.payload.is_empty() || !self.payload.len().is_multiple_of(188) {
             return Err(SatIpError::Protocol("RTP payload is not a whole number of 188-byte TS packets".into()));
         }
         if self.payload.as_chunks::<188>().0.iter().any(|ts| ts[0] != 0x47) {

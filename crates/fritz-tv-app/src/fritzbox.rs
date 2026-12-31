@@ -71,13 +71,12 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
                 if location.is_some() && is_satip {
                     // LOCATION is untrusted. Only use the private IPv4 address
                     // of the SSDP responder, never a hostname/IP from the header.
-                    if let IpAddr::V4(peer_ip) = peer.ip() {
-                        if peer_ip.is_private() {
+                    if let IpAddr::V4(peer_ip) = peer.ip()
+                        && peer_ip.is_private() {
                             let base = Url::parse(&format!("http://{peer_ip}/"))
                                 .map_err(|error| error.to_string())?;
                             found.entry(base.to_string()).or_insert(server);
                         }
-                    }
                 }
             }
             Ok(Err(error)) => return Err(error.to_string()),
@@ -87,8 +86,8 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
 
     if found.is_empty() {
         set_progress(&progress, "No SAT>IP SSDP response found · resolving fritz.box as a fallback…");
-        if let Ok(addresses) = lookup_host(("fritz.box", 80)).await {
-            if let Some(address) = addresses.into_iter().find(|address| {
+        if let Ok(addresses) = lookup_host(("fritz.box", 80)).await
+            && let Some(address) = addresses.into_iter().find(|address| {
                 address.is_ipv4() && match address.ip() {
                     IpAddr::V4(ip) => ip.is_private(),
                     IpAddr::V6(_) => false,
@@ -98,7 +97,6 @@ async fn discover_satip_locations(progress: Arc<Mutex<Option<String>>>) -> Resul
                     .map_err(|error| error.to_string())?;
                 found.insert(base.to_string(), Some("FRITZ!Box via fritz.box DNS".into()));
             }
-        }
     }
 
     if found.is_empty() {
@@ -143,8 +141,7 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
         let mut response_result = None;
         let mut last_error = String::new();
         for attempt in 0..3 {
-            match request.try_clone().ok_or_else(|| "FRITZ!Box request could not be cloned".to_owned())
-                .and_then(|retry| Ok(retry)) {
+            match request.try_clone().ok_or_else(|| "FRITZ!Box request could not be cloned".to_owned()) {
                 Ok(retry) => match retry.send().await {
                     Ok(response) if response.status().is_server_error() && attempt < 2 => {
                         last_error = format!("HTTP {}", response.status());
@@ -205,14 +202,13 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
                     // station artwork. The playlist endpoints omit tvg-logo,
                     // so construct AVM's conventional logo path from the
                     // station name unless an explicit logo was supplied.
-                    if channel.logo.is_none() {
-                        if let Some(filename) = avm_logo_filename(&channel.name) {
+                    if channel.logo.is_none()
+                        && let Some(filename) = avm_logo_filename(&channel.name) {
                             let path = if quality == "hd" { format!("hd/{filename}") } else { filename };
                             if let Ok(logo) = Url::parse(&format!("https://download.avm.de/tv/logos/{path}")) {
                                 channel.logo = Some(logo);
                             }
                         }
-                    }
                 }
                 successes.push(format!("{name} ({} channels)", playlist.channels.len()));
                 combined.channels.append(&mut playlist.channels);
@@ -312,8 +308,8 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
 pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
     let lower = name.to_ascii_lowercase();
     let mut filename = String::new();
-    let mut chars = lower.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let chars = lower.chars().peekable();
+    for ch in chars {
         if ch == '&' {
             filename.push_str("and");
         } else if ch.is_ascii_alphanumeric() {
@@ -337,7 +333,7 @@ pub(crate) fn fritzbox_logo_url(name: &str, quality: &str) -> Option<Url> {
 
 fn avm_logo_filename(name: &str) -> Option<String> {
     avm_logo_url(name, if name.to_ascii_lowercase().ends_with(" hd") { "hd" } else { "sd" })
-        .and_then(|url| url.path_segments()?.last().map(str::to_owned))
+        .and_then(|url| url.path_segments()?.next_back().map(str::to_owned))
 }
 
 async fn login(client: &reqwest::Client, base: &str, username: &str, password: &str) -> Result<String, String> {
@@ -405,7 +401,7 @@ fn challenge_response_value(challenge: &str, password: &str) -> Result<String, S
 }
 
 fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
-    if value.len() % 2 != 0 { return Err("Invalid hexadecimal salt in FRITZ!Box challenge.".into()); }
+    if !value.len().is_multiple_of(2) { return Err("Invalid hexadecimal salt in FRITZ!Box challenge.".into()); }
     (0..value.len()).step_by(2).map(|index| {
         u8::from_str_radix(&value[index..index + 2], 16)
             .map_err(|_| "Invalid hexadecimal salt in FRITZ!Box challenge.".to_owned())
@@ -428,7 +424,7 @@ fn set_progress(progress: &Arc<Mutex<Option<String>>>, message: &str) {
     }
 }
 
-fn header<'a>(response: &'a str, name: &str) -> Option<String> {
+fn header(response: &str, name: &str) -> Option<String> {
     response.lines().find_map(|line| {
         let (key, value) = line.split_once(':')?;
         key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())

@@ -149,7 +149,7 @@ impl TimeshiftStore {
     }
 
     // Preserve the explicit 188-byte packet framing checks in the writer path.
-    #[allow(clippy::manual_is_multiple_of, clippy::chunks_exact_to_as_chunks)]
+    #[allow(clippy::manual_is_multiple_of)]
     fn append_for_generation(&self, generation: u64, mut bytes: &[u8]) -> Result<u64, TimeshiftError> {
         if bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
