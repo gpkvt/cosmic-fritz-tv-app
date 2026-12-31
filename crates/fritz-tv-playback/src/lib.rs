@@ -415,14 +415,15 @@ impl Player {
             // while the UI displays the newest decoded video frame.
             .max_buffers(1).drop(true).sync(false).build();
         let audio_queue = gst::ElementFactory::make("queue").name("audio_queue").build()?;
-        // Keep audio independently buffered so brief sink scheduling delays
-        // do not immediately stall demuxing and starve the video branch.
-        audio_queue.set_property("max-size-time", 10_000_000_000u64);
+        // Keep a short audio handoff independent from the video decoder. If the
+        // audio decoder/sink stops consuming, a ten-second non-leaky queue can
+        // fill and back-pressure tsdemux, stalling both live branches. Keep the
+        // newest audio near the live edge instead of allowing stale audio to
+        // block RTP reception or video decoding.
+        audio_queue.set_property("max-size-time", 1_000_000_000u64);
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
-        // Keep audio data instead of silently dropping it when the audio
-        // sink is briefly delayed. The bounded queue absorbs short stalls.
-        audio_queue.set_property_from_str("leaky", "no");
+        audio_queue.set_property_from_str("leaky", "downstream");
         let audio_decode = gst::ElementFactory::make("decodebin").name("audio_decode").build()?;
         let audio_convert = gst::ElementFactory::make("audioconvert").name("audio_convert").build()?;
         let audio_resample = gst::ElementFactory::make("audioresample").name("audio_resample").build()?;
