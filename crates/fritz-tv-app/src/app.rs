@@ -1997,8 +1997,7 @@ impl cosmic::Application for TvApp {
                 let page = Page::Tv;
                 self.page = page;
                 let channels = &self.tv_channels;
-                if let Some(index) = channels.iter().position(|channel| {
-                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                if let Some(index) = channels.iter().position(|channel| {                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
                 }) {
                     return self.update(Message::SelectChannel(index));
                 }
@@ -3997,8 +3996,7 @@ impl cosmic::Application for TvApp {
                 self.teletext_visible = false;
                 self.status = "Playback stopped.".into();
             }
-            Message::ToggleMute => {
-                self.muted = !self.muted;
+            Message::ToggleMute => {                self.muted = !self.muted;
                 if let Some(player) = &self.player {
                     player.set_muted(self.muted);
                 }
@@ -5997,8 +5995,7 @@ impl TvApp {
     }
 
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
-        let common_pages = vec![
-            "Index 100".to_owned(),
+        let common_pages = vec![            "Index 100".to_owned(),
             "News 200".to_owned(),
             "Sport 300".to_owned(),
             "Weather 400".to_owned(),
@@ -6882,19 +6879,12 @@ impl TvApp {
                     .align_y(Alignment::Center),
             );
         }
-        let mut content = widget::column::with_capacity(4)
-            .push(
-                widget::row::with_capacity(2)
-                    .push(widget::checkbox(settings.enabled).on_toggle(Message::GraphicEqEnabledChanged))
-                    .push(widget::text::body("Enable graphic equalizer"))
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-            )
+        let content = widget::column::with_capacity(2)
             .push(bands)
             .spacing(14)
             .width(Length::Fill);
-        content = content.push(widget::text::caption(
-            "The equalizer runs in the active engine audio path. GStreamer live playback requires its equalizer-nbands plugin.",
+        let content = content.push(widget::text::caption(
+            "Enable or disable the Graphic EQ plugin in Settings → Playback → Audio processing. GStreamer live playback requires its equalizer-nbands plugin.",
         ));
         widget::scrollable(content).into()
     }
@@ -7042,6 +7032,13 @@ impl TvApp {
         };
 
         let playback = widget::column::with_capacity(3)
+            .push(widget::text::title3("Audio processing"))
+            .push(widget::row::with_capacity(2)
+                .push(widget::checkbox(self.graphic_eq.settings().enabled)
+                    .on_toggle(Message::GraphicEqEnabledChanged))
+                .push(widget::text::body("Enable Graphic EQ plugin"))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("When disabled, audio passes through unchanged. The saved EQ profile is retained and can be re-enabled at any time."))
             .push(widget::row::with_capacity(2)
                 .push(widget::text::body("Playback engine"))
                 .push(cosmic::iced::widget::pick_list(
@@ -7997,8 +7994,7 @@ async fn iptv_org_logo_catalog() -> HashMap<String, String> {
                 .is_none_or(|url| !matches!(url.scheme(), "https" | "http"))
             {
                 continue;
-            }
-            let tags = logo.get("tags").and_then(serde_json::Value::as_array);
+            }            let tags = logo.get("tags").and_then(serde_json::Value::as_array);
             let has_tag = |tag: &str| {
                 tags.is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag)))
             };
@@ -9997,8 +9993,7 @@ async fn run_satip_stream(
                 requested_stop = true;
                 break Ok(());
             }
-            result = lease.session().receive_rtcp(&mut rtcp_buffer) => {
-                match result {
+            result = lease.session().receive_rtcp(&mut rtcp_buffer) => {                match result {
                     Ok((length, source)) => {
                         if source != expected_rtcp {
                             continue;
