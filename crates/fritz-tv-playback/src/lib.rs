@@ -361,6 +361,7 @@ pub struct Player {
     last_pipeline_report: Mutex<Option<Instant>>,
     last_pipeline_counts: Mutex<Option<[u64; 15]>>,
     vlc_session: Option<Mutex<EnginePipelineSession>>,
+    gstreamer_session: Option<Mutex<HostedEngineSession>>,
     using_vlc: bool,
 }
 
@@ -537,11 +538,13 @@ impl Player {
             last_pipeline_report: Mutex::new(None),
             last_pipeline_counts: Mutex::new(None),
             vlc_session: None,
+            gstreamer_session: None,
             using_vlc: false,
         })
     }
 
     fn start_vlc_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
+        self.stop_gstreamer_plugin();
         self.stop_vlc_plugin();
         self.using_vlc = false;
         let mut registry = EngineRegistry::new();
@@ -567,6 +570,53 @@ impl Player {
         {
             session.stop();
         }
+    }
+
+    fn start_gstreamer_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
+        self.stop_vlc_plugin();
+        self.stop_gstreamer_plugin();
+        let mut registry = EngineRegistry::new();
+        registry.register(Arc::new(GStreamerEnginePlugin))
+            .map_err(|error| PlaybackError::Pipeline(error.into()))?;
+        let host = EngineHost::new(registry);
+        let sink: Arc<dyn EngineOutputSink> = Arc::new(LatestVideoFrameSink {
+            latest: Arc::clone(&self.latest_frame),
+        });
+        let session = host.start("gstreamer", input, sink)?;
+        self.gstreamer_session = Some(Mutex::new(session));
+        self.using_vlc = false;
+        Ok(())
+    }
+
+    fn stop_gstreamer_plugin(&mut self) {
+        if let Some(session) = self.gstreamer_session.take()
+            && let Ok(mut session) = session.into_inner()
+        {
+            session.stop();
+        }
+    }
+
+    /// Start GStreamer through the independent engine plugin host.
+    pub fn play_timeshift_gstreamer(
+        &mut self,
+        cursor: TimeshiftCursor,
+        bitrate_bits_per_second: Arc<AtomicU64>,
+    ) -> Result<(), PlaybackError> {
+        self.start_gstreamer_plugin(EngineInput::Timeshift {
+            cursor,
+            bitrate_bits_per_second,
+        })
+    }
+
+    /// Start a growing or completed transport-stream recording through the
+    /// independent GStreamer plugin.
+    pub fn play_recording_gstreamer(
+        &mut self,
+        cursor: RecordingCursor,
+        growing: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+    ) -> Result<(), PlaybackError> {
+        self.start_gstreamer_plugin(EngineInput::Recording { cursor, growing, paused })
     }
 
     fn ensure_gstreamer(&mut self) -> Result<(), PlaybackError> {
@@ -640,6 +690,11 @@ impl Player {
     }
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
+        url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
+        self.start_gstreamer_plugin(EngineInput::Uri(uri.to_owned()))
+    }
+
+    pub(crate) fn play_uri_legacy(&mut self, uri: &str) -> Result<(), PlaybackError> {
         self.ensure_gstreamer()?;
         self.stop_vlc_plugin();
         self.using_vlc = false;
