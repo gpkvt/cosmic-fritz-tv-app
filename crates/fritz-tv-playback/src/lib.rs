@@ -361,7 +361,7 @@ pub struct Player {
     last_pipeline_report: Mutex<Option<Instant>>,
     last_pipeline_counts: Mutex<Option<[u64; 15]>>,
     vlc_session: Option<Mutex<EnginePipelineSession>>,
-    gstreamer_session: Option<Mutex<HostedEngineSession>>,
+    gstreamer_session: Option<Mutex<EnginePipelineSession>>,
     using_vlc: bool,
 }
 
@@ -580,11 +580,15 @@ impl Player {
         let mut registry = EngineRegistry::new();
         registry.register(Arc::new(GStreamerEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
-        let host = EngineHost::new(registry);
+        let processors = EngineProcessorRegistry::new();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("gstreamer");
+        let mut inputs = BTreeMap::new();
+        inputs.insert("gstreamer".to_owned(), input);
         let sink: Arc<dyn EngineOutputSink> = Arc::new(LatestVideoFrameSink {
             latest: Arc::clone(&self.latest_frame),
         });
-        let session = host.start("gstreamer", input, sink)?;
+        let session = EnginePipelineHost::start(&plan, &registry, &processors, inputs, sink)?;
         self.gstreamer_session = Some(Mutex::new(session));
         self.using_vlc = false;
         Ok(())
@@ -1745,7 +1749,7 @@ impl Player {
     #[allow(clippy::collapsible_if)]
     pub fn take_diagnostics(&self) -> Vec<String> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map(|session| session.diagnostics()).unwrap_or_default();
+            return session.lock().map(|session| session.engine_diagnostics()).unwrap_or_default();
         }
         let mut entries = self
             .diagnostics
