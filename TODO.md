@@ -1,4 +1,5 @@
 - [x] Make the favourites filter icon-only with a hover tooltip, and distribute all visible navigation tab icons evenly across the available toolbar width (including optional Log).
+- [x] Remove the duplicate programme-progress bar from the programme information overlay while live playback controls are available; programme progress remains in the playback bar.
 - [x] Make the main toolbar row fill the available width so equal-width icon tabs distribute evenly across the remaining space (including when the optional Log tab is shown).
 - [x] Align non-TV tab outer padding with Live TV: remove the duplicate 10px inset so every workspace shares the common page margin.
 # Development TODO
