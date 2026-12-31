@@ -4645,26 +4645,20 @@ impl TvApp {
     }
 
     fn timeshift_is_active(&self) -> bool {
-        if self.recording_playback_active {
+        if !self.playback_active || self.recording_playback_active {
             return false;
         }
-        if self.playback_paused {
+        if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
             return true;
         }
-        if let Some((offset, _, live, bitrate)) = self.player.as_ref()
-            .and_then(Player::timeshift_progress)
-        {
-            return live.saturating_sub(offset).saturating_mul(8) / bitrate.max(1) > 4;
-        }
-        let bitrate = self.current_timeshift_bitrate();
+        // The mandatory live delay is three seconds. Do not hide the
+        // buffer/position indicators merely because playback is still
+        // close to live; their presence describes the timeshift source,
+        // not whether the viewer has rewound by an arbitrary threshold.
         self.timeshift_cursor
             .lock()
             .ok()
-            .and_then(|slot| {
-                slot.as_ref()
-                    .map(|cursor| cursor.behind_live_seconds(bitrate) > 4)
-            })
-            .unwrap_or(false)
+            .is_some_and(|slot| slot.is_some())
     }
 
     fn timeshift_status_text(&self) -> Option<String> {
