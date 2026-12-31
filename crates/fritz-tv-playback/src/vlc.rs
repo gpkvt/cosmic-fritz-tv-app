@@ -1,0 +1,263 @@
+//! Dynamically loaded libVLC engine.
+//!
+//! libVLC is loaded at runtime so a GStreamer-only installation can still
+//! build and start. Install the distribution's libVLC runtime to use this
+//! backend. Video is delivered through libVLC callbacks into a bounded
+//! latest-frame slot; audio remains on libVLC's native audio output path.
+
+use libloading::Library;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::ptr;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
+const RV32: &[u8; 5] = b"RV32\0";
+
+#[derive(Debug, Clone)]
+pub struct VlcVideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub sequence: u64,
+    /// libVLC RV32 packed pixels; byte order is platform-native.
+    pub pixels: Arc<[u8]>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VlcError {
+    #[error("libVLC is unavailable: {0}")]
+    Unavailable(String),
+    #[error("invalid media URL")]
+    InvalidUri,
+    #[error("libVLC could not create a media player")]
+    PlayerCreation,
+    #[error("libVLC could not start playback")]
+    Start,
+}
+
+#[derive(Default)]
+struct PublishedFrame {
+    latest: Option<VlcVideoFrame>,
+    sequence: u64,
+}
+
+struct SharedVideo {
+    write_buffer: Mutex<Vec<u8>>,
+    published: Mutex<PublishedFrame>,
+}
+
+struct CallbackFrame {
+    guard: MutexGuard<'static, Vec<u8>>,
+}
+
+type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
+type UnlockCallback =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
+type DisplayCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+struct Api {
+    _library: Library,
+    instance_new: unsafe extern "C" fn(c_int, *const *const c_char) -> *mut c_void,
+    instance_release: unsafe extern "C" fn(*mut c_void),
+    media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    media_release: unsafe extern "C" fn(*mut c_void),
+    player_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    player_release: unsafe extern "C" fn(*mut c_void),
+    player_play: unsafe extern "C" fn(*mut c_void) -> c_int,
+    player_stop: unsafe extern "C" fn(*mut c_void),
+    player_set_pause: unsafe extern "C" fn(*mut c_void, c_int),
+    video_set_callbacks: unsafe extern "C" fn(
+        *mut c_void,
+        Option<LockCallback>,
+        Option<UnlockCallback>,
+        Option<DisplayCallback>,
+        *mut c_void,
+    ),
+    video_set_format: unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32, u32),
+}
+
+impl Api {
+    fn load() -> Result<Self, VlcError> {
+        let library = unsafe {
+            Library::new("libvlc.so.5")
+                .or_else(|_| Library::new("libvlc.so"))
+                .map_err(|error| VlcError::Unavailable(error.to_string()))?
+        };
+
+        unsafe fn symbol<T: Copy>(library: &Library, name: &'static [u8]) -> Result<T, VlcError> {
+            unsafe { library.get::<T>(name) }
+                .map(|symbol| *symbol)
+                .map_err(|error| VlcError::Unavailable(error.to_string()))
+        }
+
+        // SAFETY: Function signatures match libVLC's public C API. The library
+        // is retained in Api for as long as any loaded function pointer is used.
+        unsafe {
+            Ok(Self {
+                instance_new: symbol(&library, b"libvlc_new\0")?,
+                instance_release: symbol(&library, b"libvlc_release\0")?,
+                media_new_location: symbol(&library, b"libvlc_media_new_location\0")?,
+                media_release: symbol(&library, b"libvlc_media_release\0")?,
+                player_new: symbol(&library, b"libvlc_media_player_new\0")?,
+                player_new_from_media: symbol(&library, b"libvlc_media_player_new_from_media\0")?,
+                player_release: symbol(&library, b"libvlc_media_player_release\0")?,
+                player_play: symbol(&library, b"libvlc_media_player_play\0")?,
+                player_stop: symbol(&library, b"libvlc_media_player_stop\0")?,
+                player_set_pause: symbol(&library, b"libvlc_media_player_set_pause\0")?,
+                video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
+                video_set_format: symbol(&library, b"libvlc_video_set_format\0")?,
+                _library: library,
+            })
+        }
+    }
+}
+
+pub struct VlcPlayer {
+    api: Api,
+    instance: *mut c_void,
+    player: *mut c_void,
+    callback_state: *const SharedVideo,
+}
+
+// libVLC invokes callbacks from its own worker threads. The callback state is
+// synchronized and remains alive until the player has stopped and been freed.
+unsafe impl Send for VlcPlayer {}
+
+impl VlcPlayer {
+    /// Create an embedded libVLC player with native audio and callback video.
+    pub fn new() -> Result<Self, VlcError> {
+        let api = Api::load()?;
+        let args = [
+            CString::new("--no-video-title-show").expect("static argument"),
+            CString::new("--quiet").expect("static argument"),
+        ];
+        let pointers: Vec<*const c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
+        let instance = unsafe { (api.instance_new)(pointers.len() as c_int, pointers.as_ptr()) };
+        if instance.is_null() {
+            return Err(VlcError::Unavailable("libvlc_new returned null".into()));
+        }
+        let player = unsafe { (api.player_new)(instance) };
+        if player.is_null() {
+            unsafe { (api.instance_release)(instance) };
+            return Err(VlcError::PlayerCreation);
+        }
+
+        let shared = Arc::new(SharedVideo {
+            write_buffer: Mutex::new(vec![0; WIDTH as usize * HEIGHT as usize * 4]),
+            published: Mutex::new(PublishedFrame::default()),
+        });
+        let callback_state = Arc::into_raw(shared);
+        unsafe {
+            (api.video_set_callbacks)(
+                player,
+                Some(video_lock),
+                Some(video_unlock),
+                Some(video_display),
+                callback_state as *mut c_void,
+            );
+            (api.video_set_format)(player, RV32.as_ptr().cast(), WIDTH, HEIGHT, WIDTH * 4);
+        }
+
+        Ok(Self {
+            api,
+            instance,
+            player,
+            callback_state,
+        })
+    }
+
+    /// Start a network or local media URL. libVLC owns demux, decode and audio.
+    pub fn play_uri(&mut self, uri: &str) -> Result<(), VlcError> {
+        let uri = CString::new(uri).map_err(|_| VlcError::InvalidUri)?;
+        let media = unsafe { (self.api.media_new_location)(self.instance, uri.as_ptr()) };
+        if media.is_null() {
+            return Err(VlcError::InvalidUri);
+        }
+        let player = unsafe { (self.api.player_new_from_media)(media) };
+        unsafe { (self.api.media_release)(media) };
+        if player.is_null() {
+            return Err(VlcError::PlayerCreation);
+        }
+
+        unsafe {
+            (self.api.video_set_callbacks)(
+                player,
+                Some(video_lock),
+                Some(video_unlock),
+                Some(video_display),
+                self.callback_state as *mut c_void,
+            );
+            (self.api.video_set_format)(player, RV32.as_ptr().cast(), WIDTH, HEIGHT, WIDTH * 4);
+            (self.api.player_stop)(self.player);
+            (self.api.player_release)(self.player);
+        }
+        self.player = player;
+        if unsafe { (self.api.player_play)(self.player) } != 0 {
+            return Err(VlcError::Start);
+        }
+        Ok(())
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
+    }
+
+    pub fn latest_frame(&self) -> Option<VlcVideoFrame> {
+        let shared = unsafe { &*self.callback_state };
+        shared.published.lock().ok()?.latest.clone()
+    }
+}
+
+impl Drop for VlcPlayer {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.player_stop)(self.player);
+            (self.api.player_release)(self.player);
+            (self.api.instance_release)(self.instance);
+            drop(Arc::from_raw(self.callback_state));
+        }
+    }
+}
+
+unsafe extern "C" fn video_lock(
+    opaque: *mut c_void,
+    planes: *mut *mut c_void,
+) -> *mut c_void {
+    if opaque.is_null() || planes.is_null() {
+        return ptr::null_mut();
+    }
+    let shared = unsafe { &*(opaque as *const SharedVideo) };
+    let guard = match shared.write_buffer.lock() {
+        Ok(guard) => guard,
+        Err(_) => return ptr::null_mut(),
+    };
+    // SAFETY: The player retains SharedVideo until all callbacks have stopped.
+    let guard: MutexGuard<'static, Vec<u8>> = unsafe { std::mem::transmute(guard) };
+    unsafe { *planes = guard.as_ptr() as *mut c_void };
+    Box::into_raw(Box::new(CallbackFrame { guard })).cast()
+}
+
+unsafe extern "C" fn video_unlock(
+    opaque: *mut c_void,
+    picture: *mut c_void,
+    _planes: *const *const c_void,
+) {
+    if opaque.is_null() || picture.is_null() {
+        return;
+    }
+    let shared = unsafe { &*(opaque as *const SharedVideo) };
+    // SAFETY: picture is the Box allocated by the matching video_lock call.
+    let frame = unsafe { Box::from_raw(picture as *mut CallbackFrame) };
+    if let Ok(mut published) = shared.published.lock() {
+        published.sequence = published.sequence.wrapping_add(1);
+        published.latest = Some(VlcVideoFrame {
+            width: WIDTH,
+            height: HEIGHT,
+            sequence: published.sequence,
+            pixels: Arc::from(frame.guard.as_slice()),
+        });
+    }
+}
+
+unsafe extern "C" fn video_display(_opaque: *mut c_void, _picture: *mut c_void) {}
