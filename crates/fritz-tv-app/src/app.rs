@@ -3403,6 +3403,7 @@ impl cosmic::Application for TvApp {
                         .as_ref()
                         .map(DvbCParams::from_satip_url)
                         .transpose();
+                    let timeshift_bitrate = self.current_timeshift_bitrate();
                     if let Some(player) = &mut self.player {
                         // A fresh SETUP/PLAY pair is deliberately used for every
                         // service change. Reusing an RTSP session while replacing
@@ -3445,7 +3446,7 @@ impl cosmic::Application for TvApp {
                                         match timeshift_store.as_ref() {
                                             Some(store) => TimeshiftCursor::at_oldest(store.clone())
                                                 .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, self.current_timeshift_bitrate()).map(|_| None)),
+                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate).map(|_| None)),
                                             None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
                                         }
                                     } else {
