@@ -12,7 +12,7 @@ mod engine_gstreamer;
 pub use engine_gstreamer::GStreamerEnginePlugin;
 pub use engine_api::{
     AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
-    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineSession, ProcessorSink, PublishResult, TextSegment,
+    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineSession, ProcessorSink, QueuedProcessorSink, PublishResult, TextSegment,
 };
 pub mod recording;
 pub use recording::RecordingCursor;
