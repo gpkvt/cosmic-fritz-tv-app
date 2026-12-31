@@ -97,6 +97,34 @@ pub trait EngineSession: Send {
     fn set_paused(&mut self, paused: bool) -> Result<(), PlaybackError>;
     fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError>;
     fn diagnostics(&self) -> Vec<String>;
+
+    fn set_volume(&mut self, _volume: f64) -> Result<(), PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("volume control"))
+    }
+    fn set_muted(&mut self, _muted: bool) -> Result<(), PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("mute control"))
+    }
+    fn set_equalizer(&mut self, _enabled: bool, _preamp_db: f32, _bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("graphic equalizer"))
+    }
+    fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> { None }
+    fn seek_timeshift_relative(&mut self, _seconds: i64) -> Result<u64, PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("timeshift seeking"))
+    }
+    fn seek_timeshift_bytes(&mut self, _offset: u64) -> Result<u64, PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("timeshift seeking"))
+    }
+    fn recording_progress(&self) -> Option<(u64, u64, u64)> { None }
+    fn seek_recording_bytes(&mut self, _offset: u64) -> Result<u64, PlaybackError> {
+        Err(PlaybackError::BackendUnavailable("recording seeking"))
+    }
+    fn media_position_ms(&self) -> Option<u64> { None }
+    fn media_duration_ms(&self) -> Option<u64> { None }
+    fn video_age(&self) -> Option<std::time::Duration> { None }
+    fn latest_frame(&self) -> Option<VideoFrame> { None }
+    fn set_teletext_page(&mut self, _page: u16) {}
+    fn set_teletext_transparent(&mut self, _transparent: bool) {}
+    fn poll_error(&self) -> Option<String> { None }
 }
 
 pub trait EnginePlugin: Send + Sync {
