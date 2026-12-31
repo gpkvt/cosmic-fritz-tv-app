@@ -165,6 +165,11 @@ impl EnginePipelineHost {
                 return Err(PlaybackError::Pipeline(format!("processor plugin cannot consume an external engine input: {id}")));
             }
         }
+        if let Some(unknown) = inputs.keys().find(|id| {
+            !plan.plugins().contains(id) || engines.get(id).is_none()
+        }) {
+            return Err(PlaybackError::Pipeline(format!("input supplied for unknown or non-source plugin: {unknown}")));
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         let routers: HashMap<String, Arc<EngineOutputRouter>> = plan.plugins()
             .iter()
