@@ -4072,7 +4072,7 @@ impl cosmic::Application for TvApp {
                         }
                     }
                     self.status = if self.teletext_visible {
-                        if self.player.as_ref().is_some_and(Player::is_vlc_active) {
+                        if self.player.as_ref().is_some_and(Player::is_plugin_active) {
                             "Teletext view enabled. Use the page navigation controls.".into()
                         } else {
                             "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
