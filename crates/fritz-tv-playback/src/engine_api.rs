@@ -340,7 +340,13 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
         }
         let sender = match self.sender.try_lock() {
             Ok(sender) => sender,
-            Err(_) => return PublishResult::Dropped,
+            Err(_) => {
+                return if matches!(&output, EngineOutput::Audio(_)) {
+                    self.fallback.try_publish(output)
+                } else {
+                    PublishResult::Dropped
+                };
+            }
         };
         let Some(sender) = sender.as_ref() else { return PublishResult::Closed; };
         match sender.try_send(output) {
