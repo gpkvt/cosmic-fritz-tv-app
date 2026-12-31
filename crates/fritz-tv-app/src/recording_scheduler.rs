@@ -30,7 +30,7 @@ pub fn start_due(
         tokio::spawn(async move {
             let (stop, receiver) = oneshot::channel();
             let status = Arc::new(Mutex::new(format!("Scheduled recording: {}", job.title)));
-            let recording = Box::pin(crate::recording::record(
+            let mut recording = Box::pin(crate::recording::record(
                 job.raw_url.clone(),
                 job.title.clone(),
                 pools,
@@ -43,13 +43,10 @@ pub fn start_due(
                 .max(0) as u64;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(deadline_seconds);
             let result = tokio::select! {
-                result = recording => result,
+                result = &mut recording => result,
                 _ = tokio::time::sleep_until(deadline) => {
                     let _ = stop.send(());
-                    // The record future owns the receiver and is cancelled after
-                    // the deadline. The recorder flushes and preserves its data
-                    // when it receives the explicit stop signal.
-                    return;
+                    recording.await
                 }
             };
 
