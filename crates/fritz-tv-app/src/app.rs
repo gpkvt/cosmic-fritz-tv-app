@@ -4395,7 +4395,7 @@ impl TvApp {
                 .spacing(8).align_y(Alignment::Center))
             .spacing(10);
 
-        let picture = widget::column::with_capacity(5)
+        let picture = widget::column::with_capacity(7)
             .push(widget::row::with_capacity(3)
                 .push(widget::text::body(format!("Brightness · {:.2}", self.video_brightness)).width(Length::Fixed(180.0)))
                 .push(widget::slider(-0.5..=0.5, self.video_brightness, Message::VideoBrightnessChanged).width(Length::Fill))
