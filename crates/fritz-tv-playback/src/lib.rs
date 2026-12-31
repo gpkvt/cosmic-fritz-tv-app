@@ -1308,11 +1308,12 @@ impl Player {
     }
 
     /// Current pipeline running-time, shared by the audio sink and video frames.
-    pub fn current_running_time(&self) -> Option<gst::ClockTime> {
+    pub fn current_running_time_ns(&self) -> Option<u64> {
         self.ts_pipeline
             .as_ref()
             .and_then(gst::Pipeline::current_running_time)
             .or_else(|| self.playbin.current_running_time())
+            .map(|time| time.nseconds())
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
