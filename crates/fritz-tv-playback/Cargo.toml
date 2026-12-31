@@ -10,5 +10,6 @@ gstreamer = "0.23"
 gstreamer-app = "0.23"
 gstreamer-video = "0.23"
 libloading = "0.8"
+libc = "0.2"
 thiserror.workspace = true
 url.workspace = true
