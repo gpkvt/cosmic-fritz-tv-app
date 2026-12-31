@@ -3542,12 +3542,18 @@ impl cosmic::Application for TvApp {
                                 }
                             }
                             Ok(Some(None)) | Ok(None) => {
-                                let use_vlc = matches!(self.playback_engine.as_str(), "VLC" | "Automatic");
-                                let result = if use_vlc {
+                                let mut use_vlc = matches!(self.playback_engine.as_str(), "VLC" | "Automatic");
+                                let mut result = if use_vlc {
                                     player.play_uri_vlc(&channel.url)
                                 } else {
                                     player.play_uri(&channel.url)
                                 };
+                                // Automatic means the best available engine, not
+                                // a hard dependency on libVLC being installed.
+                                if result.is_err() && self.playback_engine == "Automatic" {
+                                    use_vlc = false;
+                                    result = player.play_uri(&channel.url);
+                                }
                                 match result {
                                     Ok(()) => {
                                         player.set_volume(self.volume);
