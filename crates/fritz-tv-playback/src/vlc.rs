@@ -649,6 +649,13 @@ impl VlcPlayer {
         if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
             return None;
         }
+        if let Some(stream) = &self.recording_stream
+            && let Ok(stream) = stream.lock()
+            && !stream.growing.load(Ordering::Acquire)
+            && stream.cursor.offset() >= stream.cursor.recorded_bytes().unwrap_or(u64::MAX)
+        {
+            return None;
+        }
         let duration = self.duration_ms().unwrap_or(0);
         let position = self.position_ms().unwrap_or(0);
         if duration > 0 && position.saturating_add(500) >= duration {
