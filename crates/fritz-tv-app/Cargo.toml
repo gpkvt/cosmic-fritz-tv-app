@@ -10,6 +10,10 @@ description = "Native COSMIC TV application"
 name = "cosmic-fritz-tv"
 path = "src/main.rs"
 
+[features]
+default = ["gstreamer"]
+gstreamer = ["fritz-tv-playback/gstreamer"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 notify-rust = "4"
@@ -17,7 +21,7 @@ flate2 = "1"
 encoding_rs = "0.8"
 fritz-tv-core = { path = "../fritz-tv-core" }
 fritz-tv-store = { path = "../fritz-tv-store" }
-fritz-tv-playback = { path = "../fritz-tv-playback" }
+fritz-tv-playback = { path = "../fritz-tv-playback", default-features = false }
 image = { version = "0.25", default-features = false }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 url = "2"
