@@ -1656,7 +1656,7 @@ impl cosmic::Application for TvApp {
                     Ok(address) => match save_fritzbox_address(&address) {
                         Ok(()) => {
                             self.fritzbox_address = address.clone();
-                            self.status = format!("Saved FRITZ!Box SAT>IP server at {address}. Import its exported M3U channel list to add channels.");
+                            self.status = format!("Saved FRITZ!Box DVB-C tuner at {address}. Import its exported M3U channel list to add channels.");
                         }
                         Err(error) => self.status = format!("Could not save FRITZ!Box address: {error}"),
                     },
@@ -1668,7 +1668,7 @@ impl cosmic::Application for TvApp {
                 if let Ok(mut progress) = self.fritzbox_discovery_progress.lock() {
                     *progress = Some("Preparing SSDP multicast discovery…".into());
                 }
-                self.status = "Searching the LAN for a FRITZ!Box SAT>IP server…".into();
+                self.status = "Searching the LAN for a FRITZ!Box DVB-C tuner…".into();
                 self.record_status();
                 let progress = self.fritzbox_discovery_progress.clone();
                 return cosmic::task::future(async move {
@@ -2829,7 +2829,7 @@ impl cosmic::Application for TvApp {
                 }
                 if let Ok(mut slot) = self.satip_error.lock() {
                     if let Some(error) = slot.take() {
-                        self.status = format!("SAT>IP playback interrupted: {error}");
+                        self.status = format!("DVB-C playback interrupted: {error}");
                         let is_satip = self.selected_channel
                             .and_then(|index| self.tv_channels.get(index))
                             .is_some_and(|channel| Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")));
@@ -2867,7 +2867,7 @@ impl cosmic::Application for TvApp {
                         "RTP is arriving but the decoder has produced no video frame"
                     };
                     self.status = if rtp_stalled {
-                        "SAT>IP stream stopped; reconnecting automatically…".into()
+                        "DVB-C stream stopped; reconnecting automatically…".into()
                     } else {
                         "Video decoder stalled; restarting the channel…".into()
                     };
@@ -3711,7 +3711,7 @@ impl TvApp {
         }
         content = content
             .push(widget::text::title3("Scheduled recordings"))
-            .push(widget::text::caption("The app must remain running. A separate SAT>IP tuner is required; live viewing is never interrupted."))
+            .push(widget::text::caption("The app must remain running. A separate DVB-C tuner is required; live viewing is never interrupted."))
             .push(widget::scrollable(scheduled_rows).height(Length::Fixed(160.0)))
             .push(widget::text::title3("Recording library"))
             .push(widget::text::caption("Edit a title to rename the recording file. The video stream is not modified."))
@@ -4444,7 +4444,7 @@ impl TvApp {
                 .push(widget::button::text("Wi-Fi · 1000 ms")
                     .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("SAT>IP RTP jitter delay. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::caption("DVB-C stream jitter tolerance. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift"))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_enabled).on_toggle(Message::SetTimeshiftEnabled))
@@ -4519,7 +4519,7 @@ impl TvApp {
             .spacing(8);
 
         let sources = widget::column::with_capacity(10)
-            .push(widget::text::body("Discover your FRITZ!Box SAT>IP server automatically or enter its LAN address. Import its HD and SD channel lists directly, or use a saved M3U/M3U8 file."))
+            .push(widget::text::body("Discover your FRITZ!Box DVB-C tuner automatically or enter its LAN address. Import its HD and SD channel lists directly, or use a saved M3U/M3U8 file."))
             .push(widget::row::with_capacity(2)
                 .push(widget::button::text("Discover FRITZ!Box").on_press(Message::DiscoverFritzBox))
                 .push(widget::button::text("Import M3U / M3U8…").on_press(Message::ImportPlaylist))
@@ -4527,7 +4527,7 @@ impl TvApp {
             .push(widget::text::caption(if self.fritzbox_discovery_active {
                 "Discovery running · sending SSDP queries and collecting replies…"
             } else {
-                "Discovery checks the local network using SSDP, then tries fritz.box DNS if no SAT>IP response is found."
+                "Discovery checks the local network using SSDP, then tries fritz.box DNS if no DVB-C tuner response is found."
             }))
             .push(widget::divider::horizontal::default())
             .push(widget::text::title3("Manual FRITZ!Box address"))
@@ -4571,7 +4571,7 @@ impl TvApp {
             .push(settings_section("PICTURE", "Adjust video levels, zoom and display aspect ratio without restarting playback", picture.into()))
             .push(settings_section("RECORDING STORAGE", "Recording list behaviour, estimates and retention preferences", recordings.into()))
             .push(settings_section("CHANNEL ARTWORK", "Logos and cached channel images", artwork.into()))
-            .push(settings_section("TV SOURCES", "FRITZ!Box SAT>IP servers and M3U playlists", sources.into()))
+            .push(settings_section("TV SOURCES", "FRITZ!Box DVB-C tuners and M3U playlists", sources.into()))
             .push(settings_section("PROGRAMME GUIDE", "EPG imports and background guide collection", guide.into()))
             .spacing(14);
 
