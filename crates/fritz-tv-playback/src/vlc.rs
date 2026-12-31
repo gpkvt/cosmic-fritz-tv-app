@@ -553,8 +553,9 @@ impl VlcPlayer {
         let stream = stream.try_lock().ok()?;
         let window = stream.cursor.window().ok()?;
         let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let pending_bytes = stream.pending.len().saturating_sub(stream.pending_offset) as u64;
         Some((
-            stream.cursor.offset(),
+            stream.cursor.offset().saturating_sub(pending_bytes),
             window.oldest_offset,
             window.live_offset,
             bitrate,
