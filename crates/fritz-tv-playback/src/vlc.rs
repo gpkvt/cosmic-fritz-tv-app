@@ -70,6 +70,77 @@ fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
 }
 
 #[cfg(test)]
+mod video_format_tests {
+    use super::{SharedVideo, PublishedFrame, video_setup};
+    use std::ffi::{c_char, c_void};
+    use std::sync::{Arc, Mutex, RwLock, atomic::AtomicU64};
+
+    #[test]
+    fn setup_preserves_source_dimensions_and_aligns_stride() {
+        let shared = Arc::new(SharedVideo {
+            buffers: Mutex::new(Vec::new()),
+            width: AtomicU64::new(0),
+            height: AtomicU64::new(0),
+            stride: AtomicU64::new(0),
+            published: Mutex::new(PublishedFrame::default()),
+        });
+        let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
+        let mut chroma = [0i8; 4];
+        let mut width = 720u32;
+        let mut height = 576u32;
+        let mut pitch = 0u32;
+        let mut lines = 0u32;
+        let count = unsafe {
+            video_setup(
+                &mut opaque,
+                chroma.as_mut_ptr() as *mut c_char,
+                &mut width,
+                &mut height,
+                &mut pitch,
+                &mut lines,
+            )
+        };
+        assert_eq!(count, 3);
+        assert_eq!((width, height), (720, 576));
+        assert_eq!(pitch, 2880);
+        assert_eq!(lines, 576);
+        assert_eq!(shared.width.load(std::sync::atomic::Ordering::Acquire), 720);
+        assert_eq!(shared.height.load(std::sync::atomic::Ordering::Acquire), 576);
+        assert_eq!(shared.stride.load(std::sync::atomic::Ordering::Acquire), 2880);
+        assert_eq!(shared.buffers.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn setup_rejects_unreasonable_frame_allocations() {
+        let shared = Arc::new(SharedVideo {
+            buffers: Mutex::new(Vec::new()),
+            width: AtomicU64::new(0),
+            height: AtomicU64::new(0),
+            stride: AtomicU64::new(0),
+            published: Mutex::new(PublishedFrame::default()),
+        });
+        let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
+        let mut chroma = [0i8; 4];
+        let mut width = 8192u32;
+        let mut height = 8192u32;
+        let mut pitch = 0u32;
+        let mut lines = 0u32;
+        let count = unsafe {
+            video_setup(
+                &mut opaque,
+                chroma.as_mut_ptr() as *mut c_char,
+                &mut width,
+                &mut height,
+                &mut pitch,
+                &mut lines,
+            )
+        };
+        assert_eq!(count, 0);
+        assert!(shared.buffers.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
 mod callback_pool_tests {
     use super::callback_buffer_reusable;
     use std::sync::{Arc, RwLock};
@@ -592,7 +663,7 @@ unsafe extern "C" fn video_setup(
         None => return 0,
     };
     let size = match (stride as usize).checked_mul(height_value as usize) {
-        Some(value) if value <= 256 * 1024 * 1024 => value,
+        Some(value) if value <= 64 * 1024 * 1024 => value,
         _ => return 0,
     };
     unsafe {
