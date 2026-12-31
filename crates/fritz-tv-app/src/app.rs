@@ -1021,7 +1021,6 @@ impl cosmic::Application for TvApp {
                         })
                 };
                 let mut controls = widget::column::with_capacity(2).spacing(6);
-                controls = controls.push(playbar);
                 if self.status_bar_visible {
                     let buffer_state = if !self.playback_active {
                         "Stopped"
