@@ -490,9 +490,9 @@ impl TimeshiftCursor {
 /// Bounded asynchronous disk writer for the SAT>IP receive loop.
 ///
 /// The receive loop uses try_append(), which never waits for disk I/O or queue
-/// capacity. If the bounded queue overflows, the next accepted sequence causes
-/// the worker to invalidate the old window before appending again. Consumers
-/// must treat a new window start as a discontinuity.
+/// capacity. A full queue drops only the incoming chunk; already-retained rewind
+/// history is preserved. Sequence numbers remain attached to queued chunks for
+/// diagnostic correlation and do not trigger a ring reset.
 #[derive(Clone)]
 pub struct TimeshiftWriter {
     sender: SyncSender<(u64, Vec<u8>)>,
@@ -539,8 +539,8 @@ impl TimeshiftWriter {
     }
 
     /// Queue a TS payload without blocking the network receiver.
-    /// Returns false when the bounded queue is full; a later sequence gap
-    /// invalidates the previous window rather than presenting corrupted TS.
+    /// Returns false when the bounded queue is full; only this payload is dropped,
+    /// while previously captured timeshift history remains available.
     #[allow(clippy::manual_is_multiple_of)]
     pub fn try_append(
         &self,
