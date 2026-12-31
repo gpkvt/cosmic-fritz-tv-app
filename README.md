@@ -17,7 +17,8 @@ A native COSMIC TV application for DVB-C tuners (using SAT>IP) and ordinary M3U/
 - **SAT>IP live playback path**: DVB-C URLs are parsed, a tuner is allocated, RTSP SETUP/PLAY uses the FRITZ!Box-assigned stream ID, RTP payloads are validated and MPEG-TS is pushed into a GStreamer appsrc/tsdemux pipeline. RTSP keepalive runs during receive timeouts; switching stations aborts the previous receiver task.
 - **Recording workflow**: manual and scheduled DVB-C capture, series rules, recording-library playback through the MPEG-TS pipeline, pause/resume, random-access seeking, growing-file playback and live-edge seeking. Recording playback does not stop an active capture; active files are protected from deletion.
 - **Picture controls**: GPU-rendered brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect-ratio settings. Adjustments do not restart the stream or copy decoded frames.
-- **Multi-page playback layout**: Guide, Recordings, Settings and Log keep the current video preview below navigation tabs and above page content, without retuning the live session.
+- **Shared workspace playback**: Live TV, Guide, Recordings, Teletext, Settings and Log reuse the active video session. Non-TV pages place video in the shared playback area behind translucent glass content; navigating between pages does not intentionally retune or restart playback.
+- **Compact navigation**: icon-only workspace tabs show their names on hover and share the available toolbar width evenly. The favourites filter is also icon-only with a hover explanation.
 - **Log export**: copy the last N lines or the last N minutes from the bounded activity log.
 - **Streaming recovery**: transport silence and decoder stalls are diagnosed separately; DVB-C reconnects use different grace periods and a cooldown.
 - **DVB Teletext**: SAT>IP playback requests the complete multiplex so the teletext PID remains available; GStreamer's `teletextdec` renders pages over the live video. Controls include direct page entry, previous/next, a common-page dropdown, subpage selection, 1×–2× zoom and optional transparent black background. Page, subpage and visibility are retained across automatic stream recovery. Teletext is available only on channels whose broadcast multiplex carries it.
@@ -76,6 +77,10 @@ The original channel query is preserved in RTSP SETUP, including FRITZ!Box-speci
 3. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
 5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
 
+
+## User guide
+
+See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for workspace navigation, favourites, shared playback, the Programme Guide, Teletext and recording workflows.
 
 ## Project policies
 
