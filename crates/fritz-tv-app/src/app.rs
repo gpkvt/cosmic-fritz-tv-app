@@ -3149,7 +3149,7 @@ impl cosmic::Application for TvApp {
                     None
                 };
                 if let Some(mut channel) = selected {
-                    if target_page == Page::Tv {
+                    if target_page == Page::Tv && !reconnecting {
                         self.fullscreen_infobar_visible = true;
                         self.fullscreen_infobar_until =
                             Some(Instant::now() + Duration::from_secs(5));
@@ -3202,7 +3202,13 @@ impl cosmic::Application for TvApp {
                     } else {
                         Some(Instant::now() + Duration::from_secs(10))
                     };
-                    self.video_frame = None;
+                    // Keep the last published live-TV frame during same-channel
+                    // recovery. The renderer can continue showing it while the
+                    // pipeline reacquires video, avoiding a blank flash. Normal
+                    // channel changes still clear the old channel's picture.
+                    if !reconnecting {
+                        self.video_frame = None;
+                    }
                     self.teletext_frame = None;
                     self.teletext_image = None;
                     self.pending_teletext_frame = None;
