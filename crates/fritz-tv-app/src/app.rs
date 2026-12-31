@@ -6934,6 +6934,54 @@ impl TvApp {
         .into()
     }
 
+    fn graphic_eq_page(&self) -> Element<'_, Message> {
+        use fritz_tv_playback::GRAPHIC_EQ_BANDS_HZ;
+        let settings = self.graphic_eq.settings();
+        let mut bands = widget::column::with_capacity(GRAPHIC_EQ_BANDS_HZ.len() + 2)
+            .spacing(10);
+        bands = bands.push(
+            widget::row::with_capacity(3)
+                .push(widget::text::body(format!("Preamp · {:+.1} dB", settings.preamp_db))
+                    .width(Length::Fixed(180.0)))
+                .push(widget::slider(-20.0..=20.0, settings.preamp_db, Message::GraphicEqPreampChanged)
+                    .width(Length::Fill))
+                .align_y(Alignment::Center),
+        );
+        for (index, frequency) in GRAPHIC_EQ_BANDS_HZ.iter().enumerate() {
+            let gain = settings.bands_db[index];
+            bands = bands.push(
+                widget::row::with_capacity(3)
+                    .push(widget::text::body(format!("{frequency} Hz · {gain:+.1} dB"))
+                        .width(Length::Fixed(180.0)))
+                    .push(widget::slider(-20.0..=20.0, gain, move |value| {
+                        Message::GraphicEqBandChanged(index, value)
+                    }).width(Length::Fill))
+                    .align_y(Alignment::Center),
+            );
+        }
+        let mut content = widget::column::with_capacity(4)
+            .push(
+                widget::row::with_capacity(2)
+                    .push(widget::checkbox(settings.enabled).on_toggle(Message::GraphicEqEnabledChanged))
+                    .push(widget::text::body("Enable graphic equalizer"))
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            )
+            .push(bands)
+            .spacing(14)
+            .width(Length::Fill);
+        if self.playback_engine == "GStreamer" {
+            content = content.push(widget::text::caption(
+                "The native graphic equalizer currently requires the VLC playback engine.",
+            ));
+        } else {
+            content = content.push(widget::text::caption(
+                "Ten-band equalization is applied inside libVLC's native audio path.",
+            ));
+        }
+        widget::scrollable(content).into()
+    }
+
     fn settings_page(&self) -> Element<'_, Message> {
         let interface = widget::column::with_capacity(3)
             .push(
