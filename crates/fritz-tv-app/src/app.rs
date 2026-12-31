@@ -3670,6 +3670,54 @@ impl cosmic::Application for TvApp {
                         return Task::none();
                     }
                 };
+                let is_active_capture = self
+                    .recording_current_path
+                    .lock()
+                    .ok()
+                    .and_then(|path| {
+                        path.as_ref()
+                            .and_then(|path| path.file_name())
+                            .and_then(|name| name.to_str())
+                            .map(|name| name == filename.as_str())
+                    })
+                    .unwrap_or(false)
+                    && self.recording_growing.load(Ordering::Acquire);
+                if self.playback_engine == "VLC" && !is_active_capture {
+                    if self.player.is_none() {
+                        self.player = Player::new().ok();
+                    }
+                    let Some(player) = self.player.as_mut() else {
+                        self.status = "Could not initialise the playback facade.".into();
+                        return Task::none();
+                    };
+                    if let Err(error) = player.play_path_vlc(&path) {
+                        self.status = format!("Could not play recording with VLC: {error}");
+                        return Task::none();
+                    }
+                    player.set_volume(self.volume);
+                    player.set_muted(self.muted);
+                    self.recording_playback_cursor = Arc::new(Mutex::new(None));
+                    self.recording_playback_input = None;
+                    self.recording_playback_growing = Arc::new(AtomicBool::new(false));
+                    self.recording_reader_paused = Arc::new(AtomicBool::new(false));
+                    self.recording_reader_stop = None;
+                    self.recording_reader_task = None;
+                    self.recording_playback_filename = Some(filename.clone());
+                    self.recording_playback_active = true;
+                    self.playback_active = true;
+                    self.playback_paused = false;
+                    self.selected_channel = None;
+                    self.selected_channel_page = None;
+                    self.video_frame = None;
+                    self.last_video_frame_at = None;
+                    self.last_video_decode_progress_at = None;
+                    self.last_video_decoded_frames = 0;
+                    self.teletext_frame = None;
+                    self.teletext_visible = false;
+                    self.page = Page::Recordings;
+                    self.status = format!("Playing recording with VLC: {filename}");
+                    return Task::none();
+                }
                 if self.player.is_none() {
                     self.player = Player::new().ok();
                 }
@@ -3689,18 +3737,6 @@ impl cosmic::Application for TvApp {
                 let cursor = Arc::new(Mutex::new(Some(cursor)));
                 let paused = Arc::new(AtomicBool::new(false));
                 let stop = Arc::new(AtomicBool::new(false));
-                let is_active_capture = self
-                    .recording_current_path
-                    .lock()
-                    .ok()
-                    .and_then(|path| {
-                        path.as_ref()
-                            .and_then(|path| path.file_name())
-                            .and_then(|name| name.to_str())
-                            .map(|name| name == filename.as_str())
-                    })
-                    .unwrap_or(false)
-                    && self.recording_growing.load(Ordering::Acquire);
                 let growing = if is_active_capture {
                     self.recording_growing.clone()
                 } else {
@@ -4553,6 +4589,21 @@ impl TvApp {
 
     fn seek_recording(&mut self, seconds: i64) {
         if !self.recording_playback_active {
+            return;
+        }
+        if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active()) {
+            let current = player.media_position_ms().unwrap_or(0);
+            let duration = player.media_duration_ms().unwrap_or(u64::MAX);
+            let delta = seconds.unsigned_abs().saturating_mul(1000);
+            let target = if seconds < 0 {
+                current.saturating_sub(delta)
+            } else {
+                current.saturating_add(delta).min(duration)
+            };
+            match player.seek_media_ms(target) {
+                Ok(()) => self.status = format!("VLC recording seek · {}", duration_label((target / 1000) as i64)),
+                Err(error) => self.status = format!("VLC recording seek failed: {error}"),
+            }
             return;
         }
         self.recording_reader_paused.store(true, Ordering::Release);
