@@ -2134,6 +2134,36 @@ impl cosmic::Application for TvApp {
                     }
                 }
             }
+            Message::GraphicEqEnabledChanged(enabled) => {
+                self.graphic_eq.set_enabled(enabled);
+                if let Err(error) = save_graphic_eq_enabled(enabled) {
+                    self.status = format!("Could not save equalizer state: {error}");
+                }
+                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                if let Some(Err(error)) = result {
+                    self.status = format!("Could not apply graphic equalizer: {error}");
+                }
+            }
+            Message::GraphicEqPreampChanged(value) => {
+                self.graphic_eq.set_preamp(value);
+                if let Err(error) = save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0)) {
+                    self.status = format!("Could not save equalizer preamp: {error}");
+                }
+                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                if let Some(Err(error)) = result {
+                    self.status = format!("Could not apply graphic equalizer: {error}");
+                }
+            }
+            Message::GraphicEqBandChanged(index, value) => {
+                self.graphic_eq.set_band(index, value);
+                if let Err(error) = save_f32_preference(&format!("graphic-eq-band-{index}"), value.clamp(-20.0, 20.0)) {
+                    self.status = format!("Could not save equalizer band: {error}");
+                }
+                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                if let Some(Err(error)) = result {
+                    self.status = format!("Could not apply graphic equalizer: {error}");
+                }
+            }
             Message::PlaybackEngineChanged(engine) => {
                 if matches!(engine.as_str(), "GStreamer" | "VLC" | "Automatic") {
                     self.playback_engine = engine.clone();
@@ -9263,6 +9293,30 @@ fn save_f32_preference(name: &str, value: f32) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join(name), value.to_string()).map_err(|error| error.to_string())
+}
+
+fn load_graphic_eq_plugin() -> fritz_tv_playback::GraphicEqPlugin {
+    let mut plugin = fritz_tv_playback::GraphicEqPlugin::default();
+    let enabled = app_data_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("graphic-eq-enabled")).ok())
+        .is_some_and(|value| value.trim() == "true");
+    plugin.set_enabled(enabled);
+    plugin.set_preamp(load_f32_preference("graphic-eq-preamp", 0.0, -20.0, 20.0));
+    for index in 0..10 {
+        plugin.set_band(
+            index,
+            load_f32_preference(&format!("graphic-eq-band-{index}"), 0.0, -20.0, 20.0),
+        );
+    }
+    plugin
+}
+
+fn save_graphic_eq_enabled(enabled: bool) -> Result<(), String> {
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("graphic-eq-enabled"), enabled.to_string())
+        .map_err(|error| error.to_string())
 }
 
 fn load_video_aspect_ratio() -> String {
