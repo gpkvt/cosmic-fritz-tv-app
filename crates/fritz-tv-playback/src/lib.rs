@@ -268,12 +268,13 @@ fn count_appsink_buffers(
                 Ordering::Relaxed,
             );
         }
-        let running_time_ns = pipeline.clock().map_or(u64::MAX, |clock| {
-            clock
-                .time()
-                .nseconds()
-                .saturating_sub(pipeline.base_time().nseconds())
-        });
+        let running_time_ns = pipeline
+            .clock()
+            .and_then(|clock| clock.time())
+            .zip(pipeline.base_time())
+            .map_or(u64::MAX, |(clock_time, base_time)| {
+                clock_time.nseconds().saturating_sub(base_time.nseconds())
+            });
         last_running_time_ns.store(running_time_ns, Ordering::Relaxed);
         gst::PadProbeReturn::Ok
     });
