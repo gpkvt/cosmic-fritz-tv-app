@@ -9934,6 +9934,9 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
+    // Keep RTSP control-session health separate from media-plane health.
+    // OPTIONS/RTCP can succeed indefinitely while the RTP stream is dead.
+    let mut last_media_rtp_at = Instant::now();
     let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
@@ -9969,6 +9972,8 @@ async fn run_satip_stream(
     let mut service_names = HashMap::<u16, String>::new();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
+    let mut rtp_watchdog = tokio::time::interval(Duration::from_secs(1));
+    rtp_watchdog.tick().await;
     let mut requested_stop = false;
     let receive_result = loop {
         match tokio::select! {
@@ -9977,6 +9982,22 @@ async fn run_satip_stream(
             // stopped. Keep the RTSP session alive on an independent timer;
             // tying OPTIONS to an RTP receive timeout lets RTCP traffic starve
             // keepalives until the FRITZ!Box's 60-second session expires.
+            _ = rtp_watchdog.tick() => {
+                let media_idle = last_media_rtp_at.elapsed();
+                if media_idle >= Duration::from_secs(8) {
+                    if let Ok(mut entries) = satip_log.lock() {
+                        entries.push(format!(
+                            "SAT>IP media watchdog: no valid MPEG-TS RTP for {:.1}s; restarting the RTSP session.",
+                            media_idle.as_secs_f64()
+                        ));
+                    }
+                    break Err(format!(
+                        "SAT>IP media stream stopped: no valid MPEG-TS RTP for {:.1} seconds",
+                        media_idle.as_secs_f64()
+                    ));
+                }
+                continue;
+            }
             _ = keepalive.tick() => {
                 match lease.session().keep_alive().await {
                     Ok((request, response)) => {
@@ -10153,10 +10174,12 @@ async fn run_satip_stream(
                 }
                 // Track valid media RTP independently of MPEG-TS inspection:
                 // parser/demux errors must not be mistaken for a dead UDP link.
-                if packet.payload_type == 33
-                    && let Ok(mut activity) = rtp_activity.lock()
-                {
-                    *activity = Some(Instant::now());
+                if packet.payload_type == 33 {
+                    let arrived_at = Instant::now();
+                    last_media_rtp_at = arrived_at;
+                    if let Ok(mut activity) = rtp_activity.lock() {
+                        *activity = Some(arrived_at);
+                    }
                 }
                 let transport_stream = match packet.mpeg_ts() {
                     Ok(data) => {
