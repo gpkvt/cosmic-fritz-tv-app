@@ -716,14 +716,14 @@ impl Player {
             .build()?;
         // The TS demuxer's 700 ms latency is part of the measured video
         // timestamp lead (appsink buffers were ~0.8–0.9 s ahead of pipeline
-        // running-time). Compensate that known latency on the video branch
+        // running-time). Compensate the observed 870 ms video lead on the video branch
         // only, then let the sink clock pace presentation. Audio remains the
         // master clock; a one-buffer dropping sink keeps stale picture frames
         // from ever back-pressuring packet reception or audio.
         let video_timestamp_align = gst::ElementFactory::make("identity")
             .name("video_timestamp_align")
             .build()?;
-        video_timestamp_align.set_property("ts-offset", -700_000_000i64);
+        video_timestamp_align.set_property("ts-offset", -870_000_000i64);
         let video_sink = gst_app::AppSink::builder()
             .name("video_sink")
             .caps(
