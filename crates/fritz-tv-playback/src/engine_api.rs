@@ -273,6 +273,7 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
             _processor: processor,
         })
     }
+}
 
 impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSink<P> {
     fn try_publish(&self, output: EngineOutput) -> PublishResult {
