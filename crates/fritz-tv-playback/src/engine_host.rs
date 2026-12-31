@@ -377,7 +377,7 @@ mod pipeline_tests {
         }
     }
 
-    struct ForwardProcessor;
+    struct ForwardProcessor(&'static str);
     struct ForwardSession;
     struct ForwardSink(Arc<dyn EngineOutputSink>);
     impl EngineProcessorSession for ForwardSession {
@@ -389,7 +389,7 @@ mod pipeline_tests {
         }
     }
     impl EngineProcessorPlugin for ForwardProcessor {
-        fn id(&self) -> &'static str { "forward" }
+        fn id(&self) -> &'static str { self.0 }
         fn display_name(&self) -> &'static str { "Forward" }
         fn accepts(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
         fn outputs(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
@@ -409,12 +409,42 @@ mod pipeline_tests {
         }
     }
 
+
+    #[test]
+    fn pipeline_fans_out_one_source_to_multiple_independent_processors() {
+        let mut engines = EngineRegistry::new();
+        engines.register(Arc::new(Source)).unwrap();
+        let mut processors = EngineProcessorRegistry::new();
+        processors.register(Arc::new(ForwardProcessor("left"))).unwrap();
+        processors.register(Arc::new(ForwardProcessor("right"))).unwrap();
+
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("source");
+        plan.add_plugin("left");
+        plan.add_plugin("right");
+        plan.connect("source", EngineOutputKind::Audio, "left", EngineOutputKind::Audio);
+        plan.connect("source", EngineOutputKind::Audio, "right", EngineOutputKind::Audio);
+
+        let mut inputs = BTreeMap::new();
+        inputs.insert("source".into(), EngineInput::Uri("test://source".into()));
+        let (sender, receiver) = mpsc::channel();
+        let terminal: Arc<dyn EngineOutputSink> = Arc::new(ChannelSink(sender));
+
+        let mut session =
+            EnginePipelineHost::start(&plan, &engines, &processors, inputs, terminal).unwrap();
+        let first = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        let second = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(matches!(first, EngineOutput::Audio(_)));
+        assert!(matches!(second, EngineOutput::Audio(_)));
+        session.stop();
+    }
+
     #[test]
     fn pipeline_starts_downstream_first_and_routes_source_media() {
         let mut engines = EngineRegistry::new();
         engines.register(Arc::new(Source)).unwrap();
         let mut processors = EngineProcessorRegistry::new();
-        processors.register(Arc::new(ForwardProcessor)).unwrap();
+        processors.register(Arc::new(ForwardProcessor("forward"))).unwrap();
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
         plan.add_plugin("forward");
