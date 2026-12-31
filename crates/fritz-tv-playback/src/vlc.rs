@@ -79,6 +79,68 @@ fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
 }
 
 #[cfg(test)]
+mod recording_callback_tests {
+    use super::{RecordingStream, recording_read, recording_seek};
+    use crate::RecordingCursor;
+    use std::ffi::c_void;
+    use std::fs;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    };
+
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+    fn packet(payload: u8) -> [u8; 188] {
+        let mut packet = [0xff; 188];
+        packet[0] = 0x47;
+        packet[1] = 0x1f;
+        packet[2] = 0xff;
+        packet[3] = 0x10;
+        packet[4] = payload;
+        packet
+    }
+
+    #[test]
+    fn recording_callbacks_read_and_seek_complete_transport_packets() {
+        let path = std::env::temp_dir().join(format!(
+            "cosmic-vlc-recording-{}-{}.ts",
+            std::process::id(),
+            NEXT_FILE.fetch_add(1, Ordering::Relaxed),
+        ));
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&packet(0x11));
+        bytes.extend_from_slice(&packet(0x22));
+        fs::write(&path, bytes).unwrap();
+
+        let cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        let stream = Box::new(Mutex::new(RecordingStream {
+            cursor,
+            growing: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new(AtomicBool::new(false)),
+            pending: Vec::new(),
+            pending_offset: 0,
+        }));
+        let data = (&*stream as *const Mutex<RecordingStream>) as *mut c_void;
+        let mut output = [0u8; 376];
+
+        let read = unsafe { recording_read(data, output.as_mut_ptr(), output.len()) };
+        assert_eq!(read, 376);
+        assert_eq!(output[0], 0x47);
+        assert_eq!(output[4], 0x11);
+        assert_eq!(output[188], 0x47);
+        assert_eq!(output[192], 0x22);
+        assert_eq!(unsafe { recording_read(data, output.as_mut_ptr(), output.len()) }, 0);
+
+        assert_eq!(unsafe { recording_seek(data, 0) }, 0);
+        assert_eq!(unsafe { recording_read(data, output.as_mut_ptr(), 188) }, 188);
+        assert_eq!(output[4], 0x11);
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod video_format_tests {
     use super::{SharedVideo, PublishedFrame, video_setup};
     use std::ffi::{c_char, c_void};
