@@ -174,9 +174,12 @@ impl EngineOutputProcessor for GraphicEqPlugin {
 
     fn try_process(&self, input: EngineOutput, output: &dyn EngineOutputSink) -> PublishResult {
         let EngineOutput::Audio(chunk) = input else { return PublishResult::Dropped; };
+        let passthrough = chunk.clone();
         match self.process_audio(chunk) {
             Some(chunk) => output.try_publish(EngineOutput::Audio(chunk)),
-            None => PublishResult::Dropped,
+            // A disabled, unavailable, or invalid effect must never create
+            // an audio discontinuity; forward the untouched chunk instead.
+            None => output.try_publish(EngineOutput::Audio(passthrough)),
         }
     }
 }
