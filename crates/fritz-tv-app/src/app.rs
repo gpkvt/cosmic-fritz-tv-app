@@ -269,7 +269,6 @@ pub struct TvApp {
     recording_reader_paused: Arc<AtomicBool>,
     recording_reader_task: Option<std::thread::JoinHandle<Result<(), fritz_tv_playback::PlaybackError>>>,
     recording_playback_input: Option<TsInput>,
-    recording_playback_bitrate: u64,
     recording_playback_growing: Arc<AtomicBool>,
     recording_editing: Option<String>,
     recording_edit_title: String,
@@ -468,7 +467,6 @@ impl cosmic::Application for TvApp {
             recording_reader_paused: Arc::new(AtomicBool::new(false)),
             recording_reader_task: None,
             recording_playback_input: None,
-            recording_playback_bitrate: 8_000_000,
             recording_playback_growing: Arc::new(AtomicBool::new(false)),
             recording_editing: None,
             recording_edit_title: String::new(),
@@ -1273,7 +1271,7 @@ impl cosmic::Application for TvApp {
                             if self.recording_playback_active {
                                 "Recording playback paused.".into()
                             } else {
-                                "Playback paused; SAT>IP capture continues into the disk timeshift ring.".into()
+                                "Playback paused; DVB-C capture continues into the disk timeshift ring.".into()
                             }
                         } else if self.recording_playback_active {
                             "Recording playback resumed.".into()
@@ -2361,7 +2359,7 @@ impl cosmic::Application for TvApp {
                                         let channel_names: HashMap<String, String> = self.tv_channels.iter()
                                             .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
                                             .collect();
-                                        if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to SAT>IP tuner…".into()); }
+                                        if let Ok(mut slot) = progress.lock() { *slot = Some("Connecting to DVB-C tuner…".into()); }
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
@@ -2375,7 +2373,7 @@ impl cosmic::Application for TvApp {
                                     }
                                     Err(error) => {
                                         self.playback_active = false;
-                                        self.status = format!("Could not start SAT>IP playback: {error}");
+                                        self.status = format!("Could not start DVB-C playback: {error}");
                                     }
                                 }
                             }
@@ -2390,7 +2388,7 @@ impl cosmic::Application for TvApp {
                             }
                             Err(error) => {
                                 self.playback_active = false;
-                                self.status = format!("Invalid SAT>IP tuning URL: {error}");
+                                self.status = format!("Invalid DVB-C tuning URL: {error}");
                             }
                         }
                     } else {
@@ -2509,7 +2507,6 @@ impl cosmic::Application for TvApp {
                 };
                 self.recording_playback_cursor = cursor;
                 self.recording_playback_input = Some(input);
-                self.recording_playback_bitrate = bitrate;
                 self.recording_playback_growing = growing;
                 self.recording_reader_paused = paused;
                 self.recording_reader_stop = Some(stop);
@@ -2844,7 +2841,7 @@ impl cosmic::Application for TvApp {
                             // no longer trustworthy. Make the watchdog eligible to
                             // reconnect as soon as transport activity is also gone.
                             self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(3));
-                            self.log_entries.push(format!("{}  SAT>IP stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+                            self.log_entries.push(format!("{}  DVB-C stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
                 }
@@ -3243,7 +3240,7 @@ impl TvApp {
     }
 
     fn record_status(&mut self) {
-        if self.status.starts_with("SAT>IP:") || self.status.starts_with("SAT>IP tuner ") {
+        if self.status.starts_with("SAT>IP:") || self.status.starts_with("DVB-C tuner ") {
             return;
         }
         let entry = format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), self.status);
@@ -4569,7 +4566,7 @@ impl TvApp {
             .spacing(10);
 
         let guide = widget::column::with_capacity(3)
-            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique SAT>IP multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
+            .push(widget::text::body("Import an XMLTV guide to add programme listings and reminders. DVB EIT is also collected in the background by scanning each unique DVB-C multiplex on an idle tuner. The scanner releases the tuner after each sweep and never pre-empts live playback."))
             .push(widget::button::text("Import XMLTV…").on_press(Message::ImportEpg))
             .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
             .spacing(8);
@@ -5890,8 +5887,6 @@ mod xmltv_encoding_tests {
     }
 }
 
-/// Keep the remaining-time label readable instead of compressing it into
-/// the filled portion of the programme progress bar near the end.
 /// Recover sooner when RTP itself has gone silent; keep a longer grace
 /// period when packets still arrive and only the decoder/demux path is stalled.
 fn stream_recovery_decision(
@@ -5947,6 +5942,8 @@ mod stream_recovery_decision_tests {
     }
 }
 
+/// Keep the remaining-time label readable instead of compressing it into
+/// the filled portion of the programme progress bar near the end.
 fn remaining_time_label_visible(progress: f32) -> bool {
     progress.is_finite() && progress < 0.88
 }
@@ -6353,7 +6350,7 @@ pub(crate) async fn shared_tuner_pool(
     server: SocketAddr,
 ) -> Result<TunerPool, String> {
     if let Some(pool) = pools.lock()
-        .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?
+        .map_err(|_| "DVB-C tuner pool registry is poisoned".to_owned())?
         .get(&server).cloned()
     {
         return Ok(pool);
@@ -6363,7 +6360,7 @@ pub(crate) async fn shared_tuner_pool(
     // Use the advertised DVB-C count exactly; do not silently substitute a
     // fixed/default number when discovery fails.
     let discovered = TunerPool::discover(server, 15000).await
-        .map_err(|error| format!("Could not discover SAT>IP DVB-C tuner capacity: {error}"))?;
+        .map_err(|error| format!("Could not discover DVB-C tuner capacity: {error}"))?;
     let mut registry = pools.lock()
         .map_err(|_| "SAT>IP tuner pool registry is poisoned".to_owned())?;
     Ok(registry.entry(server).or_insert(discovered).clone())
@@ -6514,24 +6511,24 @@ async fn run_satip_stream(
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
 ) -> Result<(), String> {
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
-        .await.map_err(|error| format!("Could not resolve SAT>IP server: {error}"))?;
+        .await.map_err(|error| format!("Could not resolve DVB-C tuner server: {error}"))?;
     let server: SocketAddr = addresses.find(|address| address.is_ipv4())
-        .ok_or_else(|| "SAT>IP server has no IPv4 address".to_owned())?;
+        .ok_or_else(|| "DVB-C tuner server has no IPv4 address".to_owned())?;
     if let Ok(mut slot) = progress.lock() {
-        *slot = Some("Discovering SAT>IP tuner capacity…".into());
+        *slot = Some("Discovering DVB-C tuner capacity…".into());
     }
     let pool = tokio::select! {
         result = shared_tuner_pool(&tuner_pools, server) => result?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut slot) = progress.lock() {
-        *slot = Some("Waiting for an available SAT>IP tuner…".into());
+        *slot = Some("Waiting for an available DVB-C tuner…".into());
     }
     // A channel can be superseded while the tuner pool is acquiring an idle
     // slot. Keep this phase cancellable too, otherwise rapid selections can
     // leave obsolete tune requests queued behind an earlier session.
     let lease = tokio::select! {
-        result = pool.tune(&params) => result.map_err(|error| format!("SAT>IP tune failed: {error}"))?,
+        result = pool.tune(&params) => result.map_err(|error| format!("DVB-C tune failed: {error}"))?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut entries) = satip_log.lock() {
