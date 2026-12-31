@@ -3146,40 +3146,42 @@ impl TvApp {
 
     fn seek_timeshift(&mut self, seconds: i64) {
         let bitrate = self.current_timeshift_bitrate();
-        let result = self.timeshift_cursor.lock().ok()
-            .and_then(|mut slot| slot.as_mut().map(|cursor| {
-                cursor.seek_seconds(seconds, bitrate)
-                    .map(|_| cursor.behind_live_seconds(bitrate))
-            }));
+        // Serialize the entire flush + cursor reposition with the reader's
+        // read-and-push critical section. No TS bytes can be consumed by the
+        // reader while the appsrc pipeline is being restarted.
+        let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
+            let cursor = slot.as_mut()?;
+            if let Some(player) = &self.player {
+                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    return Some(Err(error.to_string()));
+                }
+            }
+            Some(cursor.seek_seconds(seconds, bitrate)
+                .map(|_| cursor.behind_live_seconds(bitrate))
+                .map_err(|error| error.to_string()))
+        });
         match result {
             Some(Ok(behind)) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not seek timeshift playback: {error}");
-                        return;
-                    }
-                }
                 self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
             }
-            Some(Err(error)) => self.status = format!("Timeshift seek failed: {error}"),
+            Some(Err(error)) => self.status = format!("Could not seek timeshift playback: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
     }
 
     fn seek_timeshift_live(&mut self) {
-        let result = self.timeshift_cursor.lock().ok()
-            .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.go_live()));
-        match result {
-            Some(Ok(_)) => {
-                if let Some(player) = &self.player {
-                    if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
-                        self.status = format!("Could not return to live playback: {error}");
-                        return;
-                    }
+        let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
+            let cursor = slot.as_mut()?;
+            if let Some(player) = &self.player {
+                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    return Some(Err(error.to_string()));
                 }
-                self.status = "Returned to the live edge.".into();
             }
-            Some(Err(error)) => self.status = format!("Could not return to live: {error}"),
+            Some(cursor.go_live().map_err(|error| error.to_string()))
+        });
+        match result {
+            Some(Ok(_)) => self.status = "Returned to the live edge.".into(),
+            Some(Err(error)) => self.status = format!("Could not return to live playback: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
     }
@@ -6688,20 +6690,24 @@ async fn run_satip_stream(
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
-                    let next = reader_cursor.lock().ok()
-                        .and_then(|mut slot| slot.as_mut().map(|cursor| cursor.read_next(256 * 1024)));
-                    match next {
-                        Some(Ok(Some(bytes))) => {
-                            if reader_input.push_ts_owned(bytes).is_err() {
-                                if reader_stop_thread.load(Ordering::Acquire) { break; }
-                                std::thread::sleep(Duration::from_millis(10));
+                    // Keep the cursor lock through the appsrc push. Seek/restart
+                    // takes this same lock, so the pipeline cannot enter READY
+                    // between advancing the cursor and accepting its TS chunk.
+                    let next = reader_cursor.lock().ok().and_then(|mut slot| {
+                        let cursor = slot.as_mut()?;
+                        match cursor.read_next(256 * 1024) {
+                            Ok(Some(bytes)) => Some(reader_input.push_ts_owned(bytes)),
+                            Ok(None) => Some(Ok(())),
+                            Err(error) => {
+                                *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
+                                Some(Err(fritz_tv_playback::PlaybackError::Stream(error.to_string())))
                             }
                         }
-                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(5)),
+                    });
+                    match next {
+                        Some(Ok(())) => std::thread::sleep(Duration::from_millis(5)),
                         Some(Err(_)) => {
-                            if let Ok(mut slot) = reader_cursor.lock() {
-                                *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
-                            }
+                            if reader_stop_thread.load(Ordering::Acquire) { break; }
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         None => std::thread::sleep(Duration::from_millis(20)),
