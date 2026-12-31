@@ -896,46 +896,39 @@ impl cosmic::Application for TvApp {
             }
             let timeshift_active = self.timeshift_cursor.lock()
                 .map(|cursor| cursor.is_some()).unwrap_or(false);
-            let mut transport = widget::row::with_capacity(6);
+            let mut controls = widget::row::with_capacity(12);
             if timeshift_active {
-                transport = transport
-                    .push(widget::button::text("−30s").on_press(Message::TimeshiftSeekBackward))
-                    .push(widget::button::text("+30s").on_press(Message::TimeshiftSeekForward))
-                    .push(widget::button::text("LIVE").on_press(Message::TimeshiftGoLive));
+                controls = controls
+                    .push(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward))
+                    .push(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward))
+                    .push(widget::button::text("◉").on_press(Message::TimeshiftGoLive));
             }
-            transport = transport
-                .push(widget::button::text(if self.playback_paused { "▶  Play" } else { "Ⅱ  Pause" })
+            controls = controls
+                .push(widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
                     .on_press(Message::TogglePlaybackPause))
-                .push(widget::button::text(if self.recording_active { "■  Stop recording" } else { "●  Record" })
+                .push(widget::button::text(if self.recording_active { "■" } else { "●" })
                     .on_press(if self.recording_active { Message::StopRecording } else { Message::StartRecording }))
-                .push(widget::button::text("Stop").on_press(Message::StopPlayback))
-                .spacing(8)
-                .align_y(Alignment::Center);
-            let mut secondary = widget::row::with_capacity(8)
+                .push(widget::button::text("⏹").on_press(Message::StopPlayback))
                 .push(widget::button::text("−").on_press(Message::VolumeDown))
-                .push(widget::button::text(if self.muted { "Unmute" } else { "Mute" }).on_press(Message::ToggleMute))
+                .push(widget::button::text(if self.muted { "🔊" } else { "🔇" }).on_press(Message::ToggleMute))
                 .push(widget::button::text("+").on_press(Message::VolumeUp));
             if self.teletext_enabled && !self.teletext_visible {
-                secondary = secondary.push(widget::button::text("Teletext").on_press(Message::ToggleTeletext));
+                controls = controls.push(widget::button::text("▦").on_press(Message::ToggleTeletext));
             }
             if let Some(status) = self.timeshift_status_text() {
-                secondary = secondary.push(widget::text::caption(status));
+                controls = controls.push(widget::text::caption(status));
             }
-            secondary = secondary
-                .push(widget::button::text(if self.programme_info_visible { "Info on" } else { "Info" })
+            controls = controls
+                .push(widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
                     .on_press(Message::ToggleProgrammeInfo));
             if has_quality {
-                secondary = secondary.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
+                controls = controls.push(widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                     .on_press(Message::ToggleChannelQuality));
             }
-            secondary = secondary
-                .push(widget::button::text("⛶  Fullscreen").on_press(Message::EnterFullscreen))
-                .spacing(8)
+            controls = controls
+                .push(widget::button::text("⛶").on_press(Message::EnterFullscreen))
+                .spacing(6)
                 .align_y(Alignment::Center);
-            let controls = widget::column::with_capacity(2)
-                .push(transport)
-                .push(secondary)
-                .spacing(8);
             let channel_logo: Element<'_, Message> = selected_channel
                 .and_then(|channel| channel.logo.as_ref())
                 .map(|path| {
@@ -1008,9 +1001,6 @@ impl cosmic::Application for TvApp {
         let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
         } else {
-            // Keep the same decoded live frame behind every workspace, as in
-            // the Guide. Switching tabs changes only the foreground content;
-            // it must not restart, pause, or retune the playback pipeline.
             let main: Element<'_, Message> = match self.page {
                 Page::Tv => unreachable!(),
                 Page::Guide => self.guide_page(),
@@ -1018,51 +1008,37 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
-            // Flat, edge-to-edge glass over the existing live-video frame.
-            let workspace = widget::container(main)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(12)
-                .style(|_| widget::container::Style::default()
-                    .background(glass_background(0.50)))
-                .align_y(Alignment::Start);
-            let foreground = widget::column::with_capacity(2)
-                .push(toolbar)
-                .push(workspace)
-                .spacing(0)
-                .height(Length::Fill);
-            let live_background: Element<'_, Message> =
-                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
-                    if let Some(frame) = &self.video_frame {
-                        video_shader_view(frame, false)
-                    } else {
-                        widget::container(cosmic::iced::widget::Space::new())
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .into()
-                    }
+            // Keep navigation first, then the live preview, then the selected
+            // workspace. Tab content never obscures the video surface.
+            let mut right = widget::column::with_capacity(3)
+                .push(toolbar);
+            if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
+                    video_shader_view(frame, true)
                 } else {
                     widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .into()
                 };
-            // Iced exposes its layering widget through the stack! macro.
-            // Keep the live frame as the bottom layer and workspace controls
-            // interactive in the foreground.
-            let backdrop = cosmic::iced::widget::stack!(
-                widget::container(live_background)
+                right = right.push(widget::container(live_video)
                     .width(Length::Fill)
-                    .height(Length::Fill),
-                widget::container(foreground)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-            );
+                    .height(Length::Fixed(260.0)));
+            }
+            right = right.push(widget::container(main)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(12)
+                .style(|_| widget::container::Style::default()
+                    .background(glass_background(0.50)))
+                .align_y(Alignment::Start))
+                .spacing(0)
+                .height(Length::Fill);
             widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
                     .width(Length::Fixed(196.0))
                     .height(Length::Fill))
-                .push(widget::container(backdrop)
+                .push(widget::container(right)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .padding([0, 0, 0, 12]))
@@ -1816,7 +1792,7 @@ impl cosmic::Application for TvApp {
                         let supported = Url::parse(&raw_url).ok()
                             .and_then(|url| DvbCParams::from_satip_url(&url).ok().flatten()).is_some();
                         if !supported {
-                            self.status = "Scheduled recording currently requires a SAT>IP DVB-C channel.".into();
+                            self.status = "Scheduled recording currently requires a DVB-C channel.".into();
                             return Task::none();
                         }
                         let job = ScheduledRecording {
@@ -2073,14 +2049,14 @@ impl cosmic::Application for TvApp {
                 let parsed = match Url::parse(&channel.url) {
                     Ok(url) if url.scheme().eq_ignore_ascii_case("rtsp") => url,
                     _ => {
-                        self.status = "PiP supports SAT>IP channels only.".into();
+                        self.status = "PiP supports DVB-C channels only.".into();
                         return Task::none();
                     }
                 };
                 let params = match DvbCParams::from_satip_url(&parsed) {
                     Ok(Some(params)) => params,
                     Ok(None) => {
-                        self.status = "The current channel is not a SAT>IP DVB-C stream.".into();
+                        self.status = "The current channel is not a DVB-C stream.".into();
                         return Task::none();
                     }
                     Err(error) => {
@@ -2342,7 +2318,7 @@ impl cosmic::Application for TvApp {
                 if self.recording_active {
                     self.status = "A recording is already active.".into();
                 } else if !self.satip_tuner_ready.load(Ordering::Acquire) {
-                    self.status = "Wait until the live SAT>IP stream has acquired its tuner before recording.".into();
+                    self.status = "Wait until the live DVB-C stream has acquired its tuner before recording.".into();
                 } else if let (Some(index), Some(Page::Tv)) = (self.selected_channel, self.selected_channel_page) {
                     if let Some(channel) = self.tv_channels.get(index) {
                         let raw_url = if self.prefer_hd {
@@ -2368,12 +2344,12 @@ impl cosmic::Application for TvApp {
                                 };
                             }
                         }));
-                        self.status = "Recording started on a separate SAT>IP tuner.".into();
+                        self.status = "Recording started on a separate DVB-C tuner.".into();
                     } else {
                         self.status = "Select a TV channel before recording.".into();
                     }
                 } else {
-                    self.status = "Select a SAT>IP TV channel before recording.".into();
+                    self.status = "Select a DVB-C TV channel before recording.".into();
                 }
             }
             Message::EditRecording(filename) => {
@@ -2469,7 +2445,7 @@ impl cosmic::Application for TvApp {
                     .and_then(|channel| Url::parse(&channel.url).ok())
                     .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
                 if !is_satip {
-                    self.status = "DVB Teletext is available on SAT>IP DVB-C channels.".into();
+                    self.status = "DVB Teletext is available on DVB-C channels.".into();
                 } else {
                     self.teletext_visible = !self.teletext_visible;
                     if self.teletext_visible {
@@ -3423,7 +3399,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules automatically schedule matching future SAT>IP DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
