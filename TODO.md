@@ -21,6 +21,12 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [x] Display the full SemVer + unique build identifier only in Settings → About; keep the main toolbar title version-free.
 - [x] CI is manual-only and runs the complete release gate (formatting, workspace checks, regression tests, Clippy and optimized build) at release checkpoints, not on development commits.
 
+## Playback follow-up (deferred; investigate only if symptoms occur)
+
+- [ ] **Watchdog reliability:** Verify appsink-based progress tracking does not trigger unnecessary reconnects while decoded video is still flowing.
+- [ ] **Freeze recovery:** When a genuine playback stall occurs, verify recovery is prompt and playback resumes without restarting the application.
+- [ ] **MPEG-TS continuity warnings:** If continuity warnings recur, trace their source through packet ingress and transport handling before changing buffering or timeout parameters.
+
 ## In progress
 
 - [ ] Add regression tests for recording playback lifecycle, pause/resume, seek/restart races, growing-file completion/rename, active-file deletion protection and live-channel restoration.
