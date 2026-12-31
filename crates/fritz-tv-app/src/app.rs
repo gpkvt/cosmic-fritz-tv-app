@@ -4626,8 +4626,16 @@ impl TvApp {
         }
         if self.player.as_ref().is_some_and(Player::is_vlc_active) {
             self.recording_reader_paused.store(true, Ordering::Release);
+            let current_offset = self.player.as_ref()
+                .and_then(Player::recording_progress)
+                .map(|(offset, _, _)| offset);
             let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
-                slot.as_mut().map(|cursor| cursor.seek_seconds(seconds).map_err(|error| error.to_string()))
+                slot.as_mut().map(|cursor| {
+                    if let Some(offset) = current_offset {
+                        cursor.seek_to(offset).map_err(|error| error.to_string())?;
+                    }
+                    cursor.seek_seconds(seconds).map_err(|error| error.to_string())
+                })
             });
             match result {
                 Some(Ok(offset)) => {
@@ -5639,15 +5647,11 @@ impl TvApp {
                         .and_then(|cursor| cursor.behind_live_seconds().ok())
                 })
                 .unwrap_or(0);
-            let delay = if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active()) {
-                let position = player.media_position_ms().unwrap_or(0) / 1000;
-                let duration = player.media_duration_ms().unwrap_or(0) / 1000;
-                format!(
-                    "{} / {}",
-                    duration_label(position.min(i64::MAX as u64) as i64),
-                    duration_label(duration.min(i64::MAX as u64) as i64)
-                )
-            } else if behind == 0 {
+            let behind = self.player.as_ref()
+                .and_then(Player::recording_progress)
+                .map(|(_, _, behind)| behind)
+                .unwrap_or(behind);
+            let delay = if behind == 0 {
                 "At the latest recorded data".to_owned()
             } else {
                 format!("Behind file end · {:02}:{:02}", behind / 60, behind % 60)
