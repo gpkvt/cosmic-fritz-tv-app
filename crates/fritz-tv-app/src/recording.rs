@@ -121,6 +121,8 @@ pub async fn record(
     pools: Arc<Mutex<std::collections::HashMap<SocketAddr, TunerPool>>>,
     mut stop: oneshot::Receiver<()>,
     status: Arc<Mutex<String>>,
+    current_path: Arc<Mutex<Option<PathBuf>>>,
+    growing: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<PathBuf, String> {
     let url = url::Url::parse(&raw_url).map_err(|error| error.to_string())?;
     let mut params = DvbCParams::from_satip_url(&url)
@@ -172,6 +174,10 @@ pub async fn record(
             return Err(format!("Cannot create {}: {error}", temporary.display()));
         }
     };
+    if let Ok(mut path) = current_path.lock() {
+        *path = Some(temporary.clone());
+    }
+    growing.store(true, std::sync::atomic::Ordering::Release);
     if let Ok(mut value) = status.lock() {
         *value = format!("Recording {} · acquiring transport", title);
     }
@@ -248,16 +254,22 @@ pub async fn record(
     let _ = lease.teardown().await;
     if bytes_written == 0 {
         let _ = tokio::fs::remove_file(&temporary).await;
+        growing.store(false, std::sync::atomic::Ordering::Release);
+        if let Ok(mut path) = current_path.lock() { *path = None; }
         return Err(failure.unwrap_or_else(|| "No valid MPEG-TS data was received; empty recording discarded".into()));
     }
     if let Some(error) = failure {
         let partial = temporary.with_extension("partial.ts");
         tokio::fs::rename(&temporary, &partial).await
             .map_err(|rename| format!("{error}; could not preserve partial file: {rename}"))?;
+        growing.store(false, std::sync::atomic::Ordering::Release);
+        if let Ok(mut path) = current_path.lock() { *path = Some(partial.clone()); }
         return Err(format!("{error}; partial recording saved to {}", partial.display()));
     }
     tokio::fs::rename(&temporary, &final_path).await
         .map_err(|error| format!("Could not finalize recording {}: {error}", final_path.display()))?;
+    growing.store(false, std::sync::atomic::Ordering::Release);
+    if let Ok(mut path) = current_path.lock() { *path = Some(final_path.clone()); }
     Ok(final_path)
 }
 
