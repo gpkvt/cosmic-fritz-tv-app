@@ -218,6 +218,7 @@ mod video_format_tests {
 #[cfg(test)]
 mod callback_pool_tests {
     use super::callback_buffer_reusable;
+    use crate::AlignedBuffer;
     use std::sync::{Arc, RwLock};
 
     #[test]
@@ -1399,7 +1400,7 @@ unsafe extern "C" fn video_lock(
                 Err(_) => continue,
             };
         // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
-        let guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
+        let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
             unsafe { std::mem::transmute(guard) };
         unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
         return Box::into_raw(Box::new(CallbackFrame {
