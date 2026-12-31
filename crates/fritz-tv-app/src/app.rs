@@ -4624,19 +4624,32 @@ impl TvApp {
         if !self.recording_playback_active {
             return;
         }
-        if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active()) {
-            let current = player.media_position_ms().unwrap_or(0);
-            let duration = player.media_duration_ms().unwrap_or(u64::MAX);
-            let delta = seconds.unsigned_abs().saturating_mul(1000);
-            let target = if seconds < 0 {
-                current.saturating_sub(delta)
-            } else {
-                current.saturating_add(delta).min(duration)
-            };
-            match player.seek_media_ms(target) {
-                Ok(()) => self.status = format!("VLC recording seek · {}", duration_label((target / 1000) as i64)),
-                Err(error) => self.status = format!("VLC recording seek failed: {error}"),
+        if self.player.as_ref().is_some_and(Player::is_vlc_active) {
+            self.recording_reader_paused.store(true, Ordering::Release);
+            let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
+                slot.as_mut().map(|cursor| cursor.seek_seconds(seconds).map_err(|error| error.to_string()))
+            });
+            match result {
+                Some(Ok(offset)) => {
+                    let seek_result = self.player.as_ref()
+                        .ok_or_else(|| "VLC player is unavailable".to_owned())
+                        .and_then(|player| player.seek_recording_bytes(offset).map_err(|error| error.to_string()));
+                    match seek_result {
+                        Ok(actual) => {
+                            if let Ok(mut slot) = self.recording_playback_cursor.lock()
+                                && let Some(cursor) = slot.as_mut()
+                            {
+                                let _ = cursor.seek_to(actual);
+                            }
+                            self.status = format!("VLC recording seek · {}", format_storage_size(actual));
+                        }
+                        Err(error) => self.status = format!("VLC recording seek failed: {error}"),
+                    }
+                }
+                Some(Err(error)) => self.status = format!("VLC recording seek failed: {error}"),
+                None => self.status = "Recording playback cursor is unavailable.".into(),
             }
+            self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
             return;
         }
         self.recording_reader_paused.store(true, Ordering::Release);
@@ -4704,6 +4717,13 @@ impl TvApp {
             });
         match result {
             Some(Ok((offset, length))) => {
+                if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active())
+                    && let Err(error) = player.seek_recording_bytes(offset)
+                {
+                    self.status = format!("Could not move VLC to the recording live edge: {error}");
+                    self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                    return;
+                }
                 self.restart_recording_reader_if_finished();
                 self.status = format!(
                     "Moved to the latest recorded data · {} of {}.",
