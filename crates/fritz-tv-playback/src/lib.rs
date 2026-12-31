@@ -1411,6 +1411,25 @@ impl Player {
         }
     }
 
+    /// Apply a native backend equalizer. GStreamer currently reports the
+    /// feature unavailable rather than silently pretending the effect is active.
+    pub fn set_audio_equalizer(
+        &self,
+        enabled: bool,
+        preamp_db: f32,
+        bands_db: &[f32; 10],
+    ) -> Result<(), PlaybackError> {
+        if self.using_vlc {
+            return self.vlc_player.as_ref()
+                .ok_or_else(|| PlaybackError::Vlc("VLC player is unavailable".into()))?
+                .set_equalizer(enabled, preamp_db, bands_db)
+                .map_err(|error| PlaybackError::Vlc(error.to_string()));
+        }
+        Err(PlaybackError::BackendUnavailable(
+            "graphic equalizer is currently available with the VLC engine",
+        ))
+    }
+
     /// Age of the latest decoded video frame at the active backend's output
     /// callback. Both backends timestamp frames on their media thread.
     pub fn appsink_age(&self) -> Option<Duration> {
