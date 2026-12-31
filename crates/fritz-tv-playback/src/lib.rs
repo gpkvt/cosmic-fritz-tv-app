@@ -1,4 +1,5 @@
 pub mod vlc;
+pub use vlc::VlcPlayer;
 mod graphic_eq;
 pub use graphic_eq::{GRAPHIC_EQ_BANDS_HZ, GraphicEqPlugin, GraphicEqSettings};
 mod engine_api;
@@ -14,7 +15,7 @@ mod engine_gstreamer;
 pub use engine_gstreamer::GStreamerEnginePlugin;
 pub use engine_api::{
     AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
-    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineProcessorPlugin, EngineProcessorSession, EngineSession, ProcessorSink, QueuedProcessorPlugin, QueuedProcessorSink, PublishResult, TextSegment,
+    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineProcessorPlugin, EngineProcessorSession, EngineSession, ProcessorSink, QueuedProcessorPlugin, QueuedProcessorSink, PublishResult, TextSegment, cancellation_requested,
 };
 pub mod recording;
 pub use recording::RecordingCursor;
@@ -953,9 +954,13 @@ impl Player {
             equalizer.set_property("num-bands", 10i32);
             for (index, frequency) in [60.0f32, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
                 let prefix = format!("band{index}");
-                equalizer.set_child_property(&format!("{prefix}::freq"), *frequency);
-                equalizer.set_child_property(&format!("{prefix}::bandwidth"), *frequency / 1.4);
-                equalizer.set_child_property(&format!("{prefix}::gain"), 0.0f32);
+                if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>() {
+                    if let Some(band) = proxy.child_by_name(&prefix) {
+                        band.set_property("freq", *frequency);
+                        band.set_property("bandwidth", *frequency / 1.4);
+                        band.set_property("gain", 0.0f32);
+                    }
+                }
             }
         }
         let volume = gst::ElementFactory::make("volume")
@@ -1414,7 +1419,6 @@ impl Player {
         }
         if let Some(playbin) = &self.playbin {
             playbin.seek_simple(
-                gst::Format::Time,
                 gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
                 gst::ClockTime::from_mseconds(position),
             )?;
@@ -1554,10 +1558,14 @@ impl Player {
             if enabled { 10.0f64.powf(preamp_db.clamp(-20.0, 20.0) as f64 / 20.0) } else { 1.0 },
         );
         for (index, gain) in bands_db.iter().enumerate() {
-            equalizer.set_child_property(
-                &format!("band{index}::gain"),
-                if enabled && gain.is_finite() { gain.clamp(-20.0, 12.0) } else { 0.0 },
-            );
+            if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>()
+                && let Some(band) = proxy.child_by_name(&format!("band{index}"))
+            {
+                band.set_property(
+                    "gain",
+                    if enabled && gain.is_finite() { gain.clamp(-20.0, 12.0) } else { 0.0 },
+                );
+            }
         }
         Ok(())
     }
