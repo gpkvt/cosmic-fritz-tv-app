@@ -14,7 +14,7 @@ These instructions apply throughout COSMIC FRITZ! TV.
 ## Versioning
 
 - Follow Semantic Versioning using `MAJOR.MINOR.PATCH+BUILD` for displayed builds and publish release tags as `vMAJOR.MINOR.PATCH` (build metadata is not part of release-tag identity or precedence).
-- Every build must expose a unique build identifier derived from the exact source commit when available; use a clearly marked local/unknown fallback when no commit identity is available. Keep the identifier in SemVer build metadata, e.g. `0.1.0+g<short-commit>`.
+- Every build must expose a unique build identifier derived from the exact source commit when available; use a clearly marked local/unknown fallback when no commit identity is available. Keep the identifier in SemVer build metadata, e.g. `0.1.0+g<short-commit>.b<unique-build-id>`.
 - Before 1.0.0, use `0.MINOR.PATCH`: increment MINOR for a coherent user-visible feature set and PATCH for backward-compatible fixes.
 - At 1.0.0 and later, increment PATCH for backward-compatible bug fixes, MINOR for backward-compatible features, and MAJOR for incompatible user-facing, configuration, persistence, or API changes.
 - Bump the workspace version in the root `Cargo.toml` only when the corresponding feature set is implemented, regression-tested, and ready to be used; do not bump for every commit.
