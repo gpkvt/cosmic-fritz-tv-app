@@ -798,7 +798,8 @@ impl cosmic::Application for TvApp {
             }
             return fullscreen.into();
         }
-        // Main application navigation uses the native COSMIC tab bar.
+        // Native COSMIC segmented navigation keeps the tabs visually joined,
+        // with a clear active segment and consistent sizing across workspaces.
         let mut toolbar = widget::row::with_capacity(4)
             .push(widget::text::title3(format!("FRITZ! TV · v{}+{}", env!("CARGO_PKG_VERSION"), env!("COSMIC_TV_BUILD_ID"))));
         let favourites_icon = if self.favorites_only {
@@ -813,41 +814,22 @@ impl cosmic::Application for TvApp {
             widget::text::body(if self.favorites_only { "Show all channels" } else { "Show favourites only" }),
             widget::tooltip::Position::Bottom,
         ));
-        // Give every visible tab the same share of the remaining toolbar width.
-        // This keeps icon spacing even when the optional Log tab is present.
-        let tab_button = |icon_name: &'static str, label: &'static str, page: Page| {
-            widget::tooltip(
-                widget::button::icon(widget::icon::from_name(icon_name).size(18))
-                    .on_press(Message::SelectPage(page))
-                    .width(Length::FillPortion(1))
-                    .padding(8),
-                widget::text::body(label),
-                widget::tooltip::Position::Bottom,
-            )
-        };
-        let mut page_tabs = widget::row::with_capacity(6)
-            .push(tab_button("video-display-symbolic", "Live TV", Page::Tv))
-            .push(tab_button("view-calendar-symbolic", "Programme guide", Page::Guide))
-            .push(tab_button("media-record-symbolic", "Recordings", Page::Recordings))
-            .push(tab_button("view-text-symbolic", "Teletext", Page::Teletext))
-            .push(tab_button("preferences-system-symbolic", "Settings", Page::Settings));
-        if self.log_tab_visible {
-            page_tabs = page_tabs.push(tab_button("utilities-terminal-symbolic", "Log", Page::Log));
-        }
-        page_tabs = page_tabs
-            .width(Length::Fill)
+        let page_tabs = cosmic::widget::segmented_button::horizontal(&self.page_tab_model)
+            .button_height(34)
+            .button_padding([12, 8, 12, 8])
+            .button_spacing(6)
             .spacing(0)
-            .align_y(Alignment::Center);
+            .on_activate(Message::ActivatePageTab);
         toolbar = toolbar
-            .push(widget::container(page_tabs).width(Length::Fill))
+            .push(page_tabs)
             .width(Length::Fill)
-            .spacing(10)
+            .spacing(12)
             .align_y(Alignment::Center);
         let toolbar: Element<'_, Message> = widget::container(
-            toolbar.height(Length::Fixed(36.0)).align_y(Alignment::Center)
+            toolbar.height(Length::Fixed(40.0)).align_y(Alignment::Center)
         )
         .width(Length::Fill)
-        .height(Length::Fixed(36.0))
+        .height(Length::Fixed(40.0))
         .align_y(Alignment::Start)
         .into();
         let playbar: Option<Element<'_, Message>> = if self.playback_active && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active) {
@@ -5347,16 +5329,16 @@ fn status_row(
 fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::SingleSelectModel {
     let mut model = cosmic::widget::segmented_button::Model::builder();
     let mut pages = vec![
-        ("Live TV", Page::Tv),
-        ("Programme guide", Page::Guide),
-        ("Recordings", Page::Recordings),
-        ("Teletext", Page::Teletext),
-        ("Settings", Page::Settings),
+        ("video-display-symbolic", "Live TV", Page::Tv),
+        ("view-calendar-symbolic", "Guide", Page::Guide),
+        ("media-record-symbolic", "Recordings", Page::Recordings),
+        ("view-text-symbolic", "TXT", Page::Teletext),
+        ("preferences-system-symbolic", "Settings", Page::Settings),
     ];
-    if log_visible { pages.push(("Log", Page::Log)); }
-    for (label, page) in pages {
+    if log_visible { pages.push(("utilities-terminal-symbolic", "Log", Page::Log)); }
+    for (icon, label, page) in pages {
         model = model.insert(|builder| {
-            let item = builder.text(label).data(page);
+            let item = builder.icon(icon).text(label).data(page);
             if page == Page::Tv { item.activate() } else { item }
         });
     }
