@@ -575,6 +575,8 @@ impl Player {
     fn start_gstreamer_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
         self.stop_vlc_plugin();
         self.stop_gstreamer_plugin();
+        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
         let mut registry = EngineRegistry::new();
         registry.register(Arc::new(GStreamerEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
@@ -1365,6 +1367,9 @@ impl Player {
     }
 
     pub fn seek_media_ms(&self, position: u64) -> Result<(), PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_ns(position.saturating_mul(1_000_000));
+        }
         if self.using_vlc {
             return self.vlc_session.as_ref()
                 .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
