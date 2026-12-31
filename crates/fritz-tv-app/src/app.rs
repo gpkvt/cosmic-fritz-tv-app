@@ -4571,7 +4571,7 @@ impl TvApp {
             .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
             .spacing(8);
 
-        let sections = widget::column::with_capacity(6)
+        let sections = widget::column::with_capacity(7)
             .push(settings_section("INTERFACE", "Navigation, accessibility and on-screen controls", interface.into()))
             .push(settings_section("PLAYBACK", "Network buffering and stream stability", playback.into()))
             .push(settings_section("PICTURE", "Adjust video levels, zoom and display aspect ratio without restarting playback", picture.into()))
