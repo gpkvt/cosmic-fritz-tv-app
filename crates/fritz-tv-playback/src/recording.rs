@@ -261,6 +261,19 @@ mod tests {
     }
 
     #[test]
+    fn reached_end_ignores_trailing_partial_transport_packet() {
+        let path = temp_path();
+        let mut data = Vec::new();
+        data.extend_from_slice(&packet(false, 0x11));
+        data.extend_from_slice(&[0x47, 0x00, 0x01]);
+        fs::write(&path, data).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap().len(), 188);
+        assert!(cursor.reached_end().unwrap());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn cloned_cursor_has_an_independent_file_position() {
         let path = temp_path();
         let mut data = Vec::new();
