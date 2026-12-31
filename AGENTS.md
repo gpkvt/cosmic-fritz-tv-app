@@ -13,7 +13,8 @@ These instructions apply throughout COSMIC FRITZ! TV.
 
 ## Versioning
 
-- Follow Semantic Versioning using `MAJOR.MINOR.PATCH` and publish release tags as `vMAJOR.MINOR.PATCH`.
+- Follow Semantic Versioning using `MAJOR.MINOR.PATCH+BUILD` for displayed builds and publish release tags as `vMAJOR.MINOR.PATCH` (build metadata is not part of release-tag identity or precedence).
+- Every build must expose a unique build identifier derived from the exact source commit when available; use a clearly marked local/unknown fallback when no commit identity is available. Keep the identifier in SemVer build metadata, e.g. `0.1.0+g<short-commit>`.
 - Before 1.0.0, use `0.MINOR.PATCH`: increment MINOR for a coherent user-visible feature set and PATCH for backward-compatible fixes.
 - At 1.0.0 and later, increment PATCH for backward-compatible bug fixes, MINOR for backward-compatible features, and MAJOR for incompatible user-facing, configuration, persistence, or API changes.
 - Bump the workspace version in the root `Cargo.toml` only when the corresponding feature set is implemented, regression-tested, and ready to be used; do not bump for every commit.
@@ -23,6 +24,8 @@ These instructions apply throughout COSMIC FRITZ! TV.
 
 - Inspect the current `main` branch, relevant callers, tests, documentation and open pull requests before changing code.
 - Make focused changes and preserve existing licenses, CI workflows, dependencies and project documentation unless the task explicitly requires otherwise.
+- Keep a repository-root `TODO.md` as the durable continuation list. Add newly discovered or requested work immediately, update it in the same commit as implementation, and mark an item complete only after its acceptance criteria are met. Preserve unfinished items across sessions; do not rely on chat history as the task tracker.
+- During development, do not trigger, poll, or wait for CI. Make focused changes and use local, targeted checks when available. Run and fix the complete CI/release verification gate only when preparing an actual release, not after every development commit.
 - Do not trigger CI reruns unless requested.
 - Distinguish proposed, committed, built, tested, runtime-verified and merged changes. Never claim a check or live-stream test that was not performed.
 - Do not finish after an intermediate plan when implementation is authorized; complete the feasible scope and report genuine blockers.
