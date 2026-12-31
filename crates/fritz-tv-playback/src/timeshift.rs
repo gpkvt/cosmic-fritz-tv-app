@@ -146,7 +146,12 @@ impl TimeshiftStore {
             .ok_or(TimeshiftError::InvalidConfig("could not determine available disk space"))?;
         let usable = available.saturating_sub(reserve_bytes);
         let segments = usable / segment_bytes;
-        usize::try_from(segments.max(2))
+        if segments < 2 {
+            return Err(TimeshiftError::InvalidConfig(
+                "not enough free disk space for timeshift while keeping the configured reserve",
+            ));
+        }
+        usize::try_from(segments)
             .map_err(|_| TimeshiftError::InvalidConfig("disk timeshift capacity is too large"))
     }
 
