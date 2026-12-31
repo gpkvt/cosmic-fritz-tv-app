@@ -532,6 +532,16 @@ impl VlcPlayer {
         Ok(position)
     }
 
+    pub fn recording_progress(&self) -> Option<(u64, u64, u64)> {
+        let stream = self.recording_stream.as_ref()?;
+        let stream = stream.lock().ok()?;
+        Some((
+            stream.cursor.offset(),
+            stream.cursor.recorded_bytes().ok()?,
+            stream.cursor.behind_live_seconds().ok()?,
+        ))
+    }
+
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, VlcError> {
         let stream = self.recording_stream.as_ref().ok_or_else(|| {
             VlcError::Timeshift("no active recording input".into())
