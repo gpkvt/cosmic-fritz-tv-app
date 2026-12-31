@@ -7003,15 +7003,9 @@ impl TvApp {
             .push(bands)
             .spacing(14)
             .width(Length::Fill);
-        if self.playback_engine == "GStreamer" {
-            content = content.push(widget::text::caption(
-                "The native graphic equalizer currently requires the VLC playback engine.",
-            ));
-        } else {
-            content = content.push(widget::text::caption(
-                "Ten-band equalization is applied inside libVLC's native audio path.",
-            ));
-        }
+        content = content.push(widget::text::caption(
+            "VLC applies this profile in its native audio path. GStreamer does not yet expose PCM audio to this effect.",
+        ));
         widget::scrollable(content).into()
     }
 
