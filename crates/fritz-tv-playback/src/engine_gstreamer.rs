@@ -317,8 +317,20 @@ impl EngineSession for GStreamerEngineSession {
         if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
     }
 
+    fn set_teletext_subpage(&mut self, subpage: i32) {
+        if let Ok(player) = self.player.lock() { player.set_teletext_subpage(subpage); }
+    }
+
     fn set_teletext_transparent(&mut self, transparent: bool) {
         if let Ok(player) = self.player.lock() { player.set_teletext_transparent(transparent); }
+    }
+
+    fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> {
+        self.player.try_lock().ok()?.latest_teletext_frame()
+    }
+
+    fn playback_stats(&self) -> Option<crate::PlaybackStats> {
+        self.player.try_lock().ok()?.playback_stats()
     }
 
     fn poll_error(&self) -> Option<String> {
