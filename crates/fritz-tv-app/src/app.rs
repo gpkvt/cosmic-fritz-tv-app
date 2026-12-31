@@ -9464,7 +9464,7 @@ async fn run_satip_stream(
     host: String,
     port: u16,
     params: DvbCParams,
-    input: TsInput,
+    input: Option<TsInput>,
     mut stop: oneshot::Receiver<()>,
     channel_names: HashMap<String, String>,
     eit_queue: Arc<Mutex<Vec<Programme>>>,
@@ -9576,120 +9576,122 @@ async fn run_satip_stream(
     if let Ok(mut slot) = timeshift_cursor.lock() {
         *slot = Some(cursor);
     }
-    let reader_input = input.clone();
-    let reader_progress = progress.clone();
-    let reader_stop_thread = reader_stop.clone();
-    let reader_cursor = timeshift_cursor.clone();
-    std::thread::Builder::new()
-        .name("fritz-tv-timeshift-reader".into())
-        .spawn(move || {
-            const START_DELAY: Duration = Duration::from_secs(3);
-            const READ_CHUNK_BYTES: usize = 64 * 1024;
-            let mut last_sample_at = Instant::now();
-            let mut last_sample_offset = 0u64;
-            let mut estimated_bytes_per_second = 0.0f64;
-            let mut first_data_at: Option<Instant> = None;
-            let mut started = false;
-            while !reader_stop_thread.load(Ordering::Acquire) {
-                let now = Instant::now();
-                let window = match store.window() {
-                    Ok(window) => window,
-                    Err(_) => {
-                        std::thread::sleep(Duration::from_millis(20));
-                        continue;
+    if input.is_some() {
+        let reader_input = input.clone().expect("GStreamer reader requires an input");
+        let reader_progress = progress.clone();
+        let reader_stop_thread = reader_stop.clone();
+        let reader_cursor = timeshift_cursor.clone();
+        std::thread::Builder::new()
+            .name("fritz-tv-timeshift-reader".into())
+            .spawn(move || {
+                const START_DELAY: Duration = Duration::from_secs(3);
+                const READ_CHUNK_BYTES: usize = 64 * 1024;
+                let mut last_sample_at = Instant::now();
+                let mut last_sample_offset = 0u64;
+                let mut estimated_bytes_per_second = 0.0f64;
+                let mut first_data_at: Option<Instant> = None;
+                let mut started = false;
+                while !reader_stop_thread.load(Ordering::Acquire) {
+                    let now = Instant::now();
+                    let window = match store.window() {
+                        Ok(window) => window,
+                        Err(_) => {
+                            std::thread::sleep(Duration::from_millis(20));
+                            continue;
+                        }
+                    };
+                    if window.live_offset > 0 && first_data_at.is_none() {
+                        first_data_at = Some(now);
                     }
-                };
-                if window.live_offset > 0 && first_data_at.is_none() {
-                    first_data_at = Some(now);
-                }
-                if now.duration_since(last_sample_at) >= Duration::from_millis(250) {
-                    let elapsed = now.duration_since(last_sample_at).as_secs_f64();
-                    let received = window.live_offset.saturating_sub(last_sample_offset);
-                    if received > 0 && elapsed > 0.0 {
-                        let sample_rate = received as f64 / elapsed;
-                        estimated_bytes_per_second = if estimated_bytes_per_second == 0.0 {
-                            sample_rate
-                        } else if sample_rate >= estimated_bytes_per_second {
-                            estimated_bytes_per_second * 0.75 + sample_rate * 0.25
-                        } else {
-                            // Short transport gaps must not collapse the target
-                            // delay and make playback chase the live edge.
-                            estimated_bytes_per_second * 0.98 + sample_rate * 0.02
-                        };
+                    if now.duration_since(last_sample_at) >= Duration::from_millis(250) {
+                        let elapsed = now.duration_since(last_sample_at).as_secs_f64();
+                        let received = window.live_offset.saturating_sub(last_sample_offset);
+                        if received > 0 && elapsed > 0.0 {
+                            let sample_rate = received as f64 / elapsed;
+                            estimated_bytes_per_second = if estimated_bytes_per_second == 0.0 {
+                                sample_rate
+                            } else if sample_rate >= estimated_bytes_per_second {
+                                estimated_bytes_per_second * 0.75 + sample_rate * 0.25
+                            } else {
+                                // Short transport gaps must not collapse the target
+                                // delay and make playback chase the live edge.
+                                estimated_bytes_per_second * 0.98 + sample_rate * 0.02
+                            };
+                        }
+                        last_sample_offset = window.live_offset;
+                        last_sample_at = now;
                     }
-                    last_sample_offset = window.live_offset;
-                    last_sample_at = now;
-                }
-                if estimated_bytes_per_second <= 0.0 {
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
-                }
-                let cursor_offset = reader_cursor
-                    .lock()
-                    .ok()
-                    .and_then(|slot| slot.as_ref().map(TimeshiftCursor::offset));
-                let Some(cursor_offset) = cursor_offset else {
-                    std::thread::sleep(Duration::from_millis(20));
-                    continue;
-                };
-                let buffered_bytes = window.live_offset.saturating_sub(cursor_offset);
-                let required_delay_bytes =
-                    (estimated_bytes_per_second * START_DELAY.as_secs_f64()) as u64;
-                if !started {
-                    let capture_age = first_data_at.map(|at| now.duration_since(at));
-                    if capture_age.is_none_or(|age| age < START_DELAY)
-                        || buffered_bytes < required_delay_bytes
-                    {
+                    if estimated_bytes_per_second <= 0.0 {
                         std::thread::sleep(Duration::from_millis(10));
                         continue;
                     }
-                    if let Err(error) = reader_input.start_playback() {
+                    let cursor_offset = reader_cursor
+                        .lock()
+                        .ok()
+                        .and_then(|slot| slot.as_ref().map(TimeshiftCursor::offset));
+                    let Some(cursor_offset) = cursor_offset else {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    };
+                    let buffered_bytes = window.live_offset.saturating_sub(cursor_offset);
+                    let required_delay_bytes =
+                        (estimated_bytes_per_second * START_DELAY.as_secs_f64()) as u64;
+                    if !started {
+                        let capture_age = first_data_at.map(|at| now.duration_since(at));
+                        if capture_age.is_none_or(|age| age < START_DELAY)
+                            || buffered_bytes < required_delay_bytes
+                        {
+                            std::thread::sleep(Duration::from_millis(10));
+                            continue;
+                        }
+                        if let Err(error) = reader_input.start_playback() {
+                            if let Ok(mut slot) = reader_progress.lock() {
+                                *slot = Some(format!("Could not start delayed playback: {error}"));
+                            }
+                            return;
+                        }
+                        started = true;
                         if let Ok(mut slot) = reader_progress.lock() {
-                            *slot = Some(format!("Could not start delayed playback: {error}"));
-                        }
-                        return;
-                    }
-                    started = true;
-                    if let Ok(mut slot) = reader_progress.lock() {
-                        *slot = Some("3-second timeshift delay ready; delayed playback started.".into());
-                    }
-                }
-                // Pace from the capture edge, not by draining disk as fast as
-                // possible. This keeps the decoder input approximately 3 seconds
-                // behind live while preserving the transport stream's native rate.
-                if buffered_bytes <= required_delay_bytes {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-                if !reader_input.can_accept_ts_bytes(READ_CHUNK_BYTES) {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-                let next = reader_cursor.lock().ok().and_then(|mut slot| {
-                    let cursor = slot.as_mut()?;
-                    match cursor.read_next(READ_CHUNK_BYTES) {
-                        Ok(Some(bytes)) => Some(
-                            reader_input
-                                .push_ts_owned(bytes)
-                                .map(|_| true)
-                                .map_err(|error| error.to_string()),
-                        ),
-                        Ok(None) => Some(Ok(false)),
-                        Err(error) => {
-                            *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
-                            Some(Err(error.to_string()))
+                            *slot = Some("3-second timeshift delay ready; delayed playback started.".into());
                         }
                     }
-                });
-                match next {
-                    Some(Ok(true)) => {}
-                    Some(Ok(false)) => std::thread::sleep(Duration::from_millis(5)),
-                    Some(Err(_)) => std::thread::sleep(Duration::from_millis(10)),
-                    None => std::thread::sleep(Duration::from_millis(20)),
+                    // Pace from the capture edge, not by draining disk as fast as
+                    // possible. This keeps the decoder input approximately 3 seconds
+                    // behind live while preserving the transport stream's native rate.
+                    if buffered_bytes <= required_delay_bytes {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    if !reader_input.can_accept_ts_bytes(READ_CHUNK_BYTES) {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    let next = reader_cursor.lock().ok().and_then(|mut slot| {
+                        let cursor = slot.as_mut()?;
+                        match cursor.read_next(READ_CHUNK_BYTES) {
+                            Ok(Some(bytes)) => Some(
+                                reader_input
+                                    .push_ts_owned(bytes)
+                                    .map(|_| true)
+                                    .map_err(|error| error.to_string()),
+                            ),
+                            Ok(None) => Some(Ok(false)),
+                            Err(error) => {
+                                *slot = TimeshiftCursor::at_oldest(store.clone()).ok();
+                                Some(Err(error.to_string()))
+                            }
+                        }
+                    });
+                    match next {
+                        Some(Ok(true)) => {}
+                        Some(Ok(false)) => std::thread::sleep(Duration::from_millis(5)),
+                        Some(Err(_)) => std::thread::sleep(Duration::from_millis(10)),
+                        None => std::thread::sleep(Duration::from_millis(20)),
+                    }
                 }
-            }
-        })
-        .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
+            })
+            .map_err(|error| format!("Could not start timeshift playback reader: {error}"))?;
+    }
     let mut rtp_reorder = RtpReorderBuffer::new(64);
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
@@ -9794,7 +9796,9 @@ async fn run_satip_stream(
                 }
                 // Sample network arrival before parsing, EPG inspection or
                 // timeshift queue work so this metric reflects packet timing.
-                input.observe_rtp_arrival(&buffer[..length]);
+                if let Some(input) = &input {
+                    input.observe_rtp_arrival(&buffer[..length]);
+                }
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
@@ -9972,6 +9976,7 @@ async fn run_satip_stream(
                     }
                 }
                 if timeshift_store.is_none()
+                    && let Some(input) = &input
                     && let Err(error) = input.push_rtp(&buffer[..length])
                 {
                     // Channel changes stop the receiver and replace the shared
