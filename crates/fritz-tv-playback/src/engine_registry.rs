@@ -112,61 +112,6 @@ impl EnginePipelinePlan {
                 return Err(format!("engine plugin not registered: {id}"));
             }
         }
-
-        let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for edge in &self.connections {
-            if !self.plugins.contains(&edge.from) || !self.plugins.contains(&edge.to) {
-                return Err(format!(
-                    "connection references plugin outside pipeline: {} -> {}",
-                    edge.from, edge.to
-                ));
-            }
-            if edge.output != edge.input {
-                return Err(format!(
-                    "media type mismatch on {} -> {}: {:?} cannot feed {:?}",
-                    edge.from, edge.to, edge.output, edge.input
-                ));
-            }
-            let source = registry.capabilities(&edge.from).ok_or_else(|| {
-                format!("engine plugin not registered: {}", edge.from)
-            })?;
-            if !source.outputs.contains(&edge.output) {
-                return Err(format!(
-                    "plugin {} does not produce {:?}",
-                    edge.from, edge.output
-                ));
-            }
-            adjacency.entry(&edge.from).or_default().push(&edge.to);
-        }
-
-        fn visit<'a>(
-            node: &'a str,
-            adjacency: &BTreeMap<&'a str, Vec<&'a str>>,
-            visiting: &mut Vec<&'a str>,
-            visited: &mut Vec<&'a str>,
-        ) -> Result<(), String> {
-            if visiting.contains(&node) {
-                return Err(format!("plugin pipeline contains a cycle at {node}"));
-            }
-            if visited.contains(&node) {
-                return Ok(());
-            }
-            visiting.push(node);
-            if let Some(next) = adjacency.get(node) {
-                for target in next {
-                    visit(target, adjacency, visiting, visited)?;
-                }
-            }
-            visiting.pop();
-            visited.push(node);
-            Ok(())
-        }
-
-        let mut visiting = Vec::new();
-        let mut visited = Vec::new();
-        for id in &self.plugins {
-            visit(id, &adjacency, &mut visiting, &mut visited)?;
-        }
         Ok(())
     }
 }
@@ -277,6 +222,7 @@ mod tests {
     }
 }
 
+#[derive(Default)]
 pub struct EngineProcessorRegistry {
     plugins: BTreeMap<&'static str, Arc<dyn EngineProcessorPlugin>>,
 }
