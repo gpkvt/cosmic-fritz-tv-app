@@ -3213,6 +3213,7 @@ impl cosmic::Application for TvApp {
                         eit_queue,
                         progress,
                         bitrate,
+                        Arc::new(AtomicU64::new(8_000_000)),
                         satip_log,
                         tuner_pools,
                         signal_quality,
@@ -3404,6 +3405,7 @@ impl cosmic::Application for TvApp {
                         .map(DvbCParams::from_satip_url)
                         .transpose();
                     let timeshift_bitrate = self.current_timeshift_bitrate();
+                    let timeshift_bitrate_bps = Arc::new(AtomicU64::new(timeshift_bitrate));
                     if let Some(player) = &mut self.player {
                         // A fresh SETUP/PLAY pair is deliberately used for every
                         // service change. Reusing an RTSP session while replacing
@@ -3446,7 +3448,7 @@ impl cosmic::Application for TvApp {
                                         match timeshift_store.as_ref() {
                                             Some(store) => TimeshiftCursor::at_oldest(store.clone())
                                                 .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate).map(|_| None)),
+                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate_bps.clone()).map(|_| None)),
                                             None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
                                         }
                                     } else {
@@ -3501,6 +3503,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
+                                        let timeshift_bitrate_bps = timeshift_bitrate_bps.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
                                             let result = run_satip_stream(
                                                 host,
@@ -3512,6 +3515,7 @@ impl cosmic::Application for TvApp {
                                                 eit_queue,
                                                 progress,
                                                 bitrate,
+                                                timeshift_bitrate_bps,
                                                 satip_log,
                                                 tuner_pools,
                                                 signal_quality,
@@ -9550,6 +9554,7 @@ async fn run_satip_stream(
     eit_queue: Arc<Mutex<Vec<Programme>>>,
     progress: Arc<Mutex<Option<String>>>,
     bitrate: Arc<Mutex<Option<String>>>,
+    timeshift_bitrate_bps: Arc<AtomicU64>,
     satip_log: Arc<Mutex<Vec<String>>>,
     tuner_pools: Arc<Mutex<HashMap<SocketAddr, TunerPool>>>,
     signal_quality: Arc<Mutex<Option<u8>>>,
@@ -9895,6 +9900,7 @@ async fn run_satip_stream(
                     let elapsed = last_rate_update.elapsed().as_secs_f64().max(0.001);
                     let packets_per_second = window_packets as f64 / elapsed;
                     let bits_per_second = (window_bytes as f64 * 8.0) / elapsed;
+                    timeshift_bitrate_bps.store(bits_per_second.max(1.0) as u64, Ordering::Relaxed);
                     let kilobits_per_second = bits_per_second / 1_000.0;
                     let megabits_per_second = bits_per_second / 1_000_000.0;
                     if let Ok(mut slot) = bitrate.lock() {
