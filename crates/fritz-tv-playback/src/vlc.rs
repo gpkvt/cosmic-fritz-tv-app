@@ -45,6 +45,7 @@ pub enum VlcError {
 struct PublishedFrame {
     latest: Option<VlcVideoFrame>,
     sequence: u64,
+    last_frame_at: Option<Instant>,
 }
 
 struct SharedVideo {
@@ -874,6 +875,14 @@ impl VlcPlayer {
         par
     }
 
+    /// Monotonic age of the last frame published by libVLC's video callback.
+    /// This is used by the app watchdog instead of GStreamer-only appsink data.
+    pub fn video_age(&self) -> Option<Duration> {
+        let shared = unsafe { &*self.callback_state };
+        let published = shared.published.try_lock().ok()?;
+        published.last_frame_at.map(|at| at.elapsed())
+    }
+
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
         let frame = shared.published.lock().ok()?.latest.clone()?;
@@ -1352,6 +1361,7 @@ unsafe extern "C" fn video_unlock(
     let frame = unsafe { Box::from_raw(picture as *mut CallbackFrame) };
     if let Ok(mut published) = shared.published.lock() {
         published.sequence = published.sequence.wrapping_add(1);
+        published.last_frame_at = Some(Instant::now());
         published.latest = Some(VlcVideoFrame {
             width: frame.width,
             height: frame.height,
