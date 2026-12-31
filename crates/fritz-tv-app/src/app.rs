@@ -8969,15 +8969,28 @@ fn stream_recovery_decision(
     rtp_age: Option<Duration>,
     cooldown_age: Option<Duration>,
 ) -> Option<(StreamRecoveryCause, Duration)> {
-    let (cause, threshold) = match rtp_age {
-        Some(age) if age >= Duration::from_secs(5) => {
-            (StreamRecoveryCause::RtpStopped, Duration::from_secs(5))
-        }
-        Some(_) => (StreamRecoveryCause::VideoStopped, Duration::from_secs(8)),
-        None => (StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)),
+    let (cause, threshold, stalled) = match rtp_age {
+        // Transport failure is authoritative and independent of decoder/appsink
+        // timestamps. VLC may not expose an appsink clock at all; gating this
+        // branch on video_age would then suppress recovery forever.
+        Some(age) if age >= Duration::from_secs(5) => (
+            StreamRecoveryCause::RtpStopped,
+            Duration::from_secs(5),
+            true,
+        ),
+        Some(_) => (
+            StreamRecoveryCause::VideoStopped,
+            Duration::from_secs(8),
+            video_age >= Duration::from_secs(8),
+        ),
+        None => (
+            StreamRecoveryCause::NoRtpObserved,
+            Duration::from_secs(8),
+            video_age >= Duration::from_secs(8),
+        ),
     };
     let cooled_down = cooldown_age.is_none_or(|age| age >= Duration::from_secs(30));
-    (video_age >= threshold && cooled_down).then_some((cause, threshold))
+    (stalled && cooled_down).then_some((cause, threshold))
 }
 
 #[cfg(test)]
@@ -8993,6 +9006,14 @@ mod stream_recovery_decision_tests {
         );
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), None),
+            Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
+        );
+    }
+
+    #[test]
+    fn stopped_rtp_recovers_even_when_vlc_has_no_video_clock() {
+        assert_eq!(
+            stream_recovery_decision(Duration::ZERO, Some(Duration::from_secs(5)), None),
             Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
