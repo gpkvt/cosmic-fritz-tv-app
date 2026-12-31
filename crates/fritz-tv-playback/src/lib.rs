@@ -1328,6 +1328,16 @@ impl Player {
         self.using_vlc.then(|| self.vlc_player.as_ref()?.timeshift_progress()).flatten()
     }
 
+    pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, PlaybackError> {
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_player.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+            .seek_timeshift_relative(seconds)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if !self.using_vlc {
             return Err(PlaybackError::Stream("active backend is not libVLC".into()));
