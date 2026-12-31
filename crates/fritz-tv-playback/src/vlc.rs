@@ -786,7 +786,7 @@ unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: 
     if length == 0 { return 0; }
     let stream_mutex = unsafe { &*(data as *const Mutex<RecordingStream>) };
     let Ok(mut stream) = stream_mutex.lock() else { return -1; };
-    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length.min(64 * 1024)) };
     let mut copied = 0usize;
     while copied < output.len() {
         if stream.stop.load(Ordering::Acquire) {
