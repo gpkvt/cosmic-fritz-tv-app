@@ -9052,7 +9052,7 @@ mod stream_recovery_decision_tests {
     }
 
     #[test]
-    fn session_without_any_rtp_gets_eight_second_startup_grace() {
+    fn session_without_any_rtp_gets_twenty_second_startup_grace() {
         assert!(stream_recovery_decision(Duration::from_secs(7), None, Some(Duration::from_secs(19)), None).is_none());
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(8), None, Some(Duration::from_secs(20)), None),
