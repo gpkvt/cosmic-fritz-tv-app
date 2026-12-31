@@ -20,6 +20,7 @@ fn main() {
     println!("cargo:rerun-if-changed=.git/HEAD");
 
     let serial = env::var("GITHUB_RUN_ID").ok().filter(|value| !value.is_empty())
+        .map(|run_id| format!("b{run_id}"))
         .unwrap_or_else(|| {
             let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
                 .unwrap_or_default().as_nanos();
