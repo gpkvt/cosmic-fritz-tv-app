@@ -124,6 +124,8 @@ pub enum Message {
     TeletextPageChanged(String),
     TeletextCommonPageChanged(String),
     TeletextSubpageChanged(String),
+    TeletextZoomChanged(f32),
+    ToggleTeletextTransparency,
     SetTeletextPage(u16),
     ApplyTeletextSubpage,
     TeletextPreviousPage,
@@ -232,6 +234,8 @@ pub struct TvApp {
     video_aspect_ratio: String,
     teletext_page: String,
     teletext_subpage: String,
+    teletext_zoom: f32,
+    teletext_transparent: bool,
     volume: f64,
     muted: bool,
     programmes: Vec<Programme>,
@@ -432,6 +436,8 @@ impl cosmic::Application for TvApp {
             video_aspect_ratio: load_video_aspect_ratio(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
+            teletext_zoom: 1.0,
+            teletext_transparent: false,
             volume: 1.0,
             muted: false,
             programmes: Vec::new(),
@@ -2692,6 +2698,15 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::TeletextSubpageChanged(subpage) => self.teletext_subpage = subpage,
+            Message::TeletextZoomChanged(zoom) => self.teletext_zoom = zoom.clamp(1.0, 2.0),
+            Message::ToggleTeletextTransparency => {
+                self.teletext_transparent = !self.teletext_transparent;
+                self.status = if self.teletext_transparent {
+                    "Teletext black background made transparent.".into()
+                } else {
+                    "Teletext background restored.".into()
+                };
+            }
             Message::SetTeletextPage(page) => {
                 if (100..=899).contains(&page) {
                     self.teletext_page = page.to_string();
@@ -2952,9 +2967,11 @@ impl cosmic::Application for TvApp {
                             self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
                             let sequence = self.teletext_upload_generation;
                             self.pending_teletext_frame = Some(frame.clone());
+                            let teletext_zoom = self.teletext_zoom;
+                            let teletext_transparent = self.teletext_transparent;
                             frame_tasks.push(Task::perform(
                                 async move {
-                                    tokio::task::spawn_blocking(move || video_image_handle(&frame))
+                                    tokio::task::spawn_blocking(move || video_image_handle(&frame, teletext_zoom, teletext_transparent))
                                         .await.ok().flatten()
                                 },
                                 move |handle| cosmic::Action::App(Message::TeletextImagePrepared(sequence, handle)),
@@ -3851,7 +3868,7 @@ impl TvApp {
             Some(888) => Some("Subtitles 888".to_owned()),
             _ => None,
         };
-        widget::row::with_capacity(8)
+        widget::row::with_capacity(10)
             .push(widget::button::text("TV").on_press(Message::ToggleTeletext))
             .push(widget::button::text("−").on_press(Message::TeletextPreviousPage))
             .push(widget::text_input("Page", &self.teletext_page)
@@ -3863,7 +3880,12 @@ impl TvApp {
                     .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
             .push(cosmic::iced::widget::pick_list(
                 common_pages, selected_common_page, Message::TeletextCommonPageChanged,
-            ).placeholder("Common pages").width(Length::Fixed(160.0)))
+            ).placeholder("Common pages").width(Length::Fixed(150.0)))
+            .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
+            .push(widget::slider(1.0..=2.0, self.teletext_zoom, Message::TeletextZoomChanged)
+                .width(Length::Fixed(100.0)))
+            .push(widget::button::text(if self.teletext_transparent { "Opaque" } else { "Transparent" })
+                .on_press(Message::ToggleTeletextTransparency))
             .spacing(5)
             .into()
     }
@@ -5043,7 +5065,11 @@ fn video_shader_view(frame: &VideoFrame, top_aligned: bool, adjustments: VideoAd
     }
 }
 
-fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
+fn video_image_handle(
+    frame: &VideoFrame,
+    zoom: f32,
+    transparent_background: bool,
+) -> Option<VideoImageHandle> {
     const MAX_IMAGE_PIXELS: u64 = 1_500_000;
     let source_width = frame.width as usize;
     let source_height = frame.height as usize;
@@ -5056,24 +5082,8 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
         return None;
     }
 
-    // DVB streams often use non-square pixels (for example 720x576
-    // carrying 16:9 or 4:3). Convert to display geometry before rendering so
-    // the UI never presents the stored raster as a stretched square-pixel image.
-    let par_n = frame.par_n.max(1) as f64;
-    let par_d = frame.par_d.max(1) as f64;
-    let display_width = ((source_width as f64 * par_n / par_d).round() as usize).max(1);
-    let display_pixels = display_width as u64 * source_height as u64;
-    let scale = if display_pixels > MAX_IMAGE_PIXELS {
-        (MAX_IMAGE_PIXELS as f64 / display_pixels as f64).sqrt()
-    } else {
-        1.0
-    };
-    let width = ((display_width as f64 * scale).floor() as usize).max(1);
-    let height = ((source_height as f64 * scale).floor() as usize).max(1);
-
-    // Teletext image conversion is an infrequent snapshot path. Map the
-    // retained GStreamer buffer here rather than copying every live frame on
-    // the streaming thread.
+    // Teletext is an infrequent snapshot path. Do its crop and optional
+    // background keying here, away from the RTP receive and decoder threads.
     let mapped = frame.buffer.map_readable().ok()?;
     let mut packed = Vec::with_capacity(source_width.saturating_mul(source_height).saturating_mul(4));
     let bytes = mapped.as_slice();
@@ -5082,16 +5092,46 @@ fn video_image_handle(frame: &VideoFrame) -> Option<VideoImageHandle> {
         let end = start.checked_add(source_width.checked_mul(4)?)?;
         packed.extend_from_slice(bytes.get(start..end)?);
     }
-    let pixels = if width == source_width && height == source_height {
-        packed
+    if transparent_background {
+        // Teletext's normal page background is opaque black. Key near-black
+        // pixels to alpha zero so the live picture shows through behind text
+        // and coloured teletext cells.
+        for pixel in packed.chunks_exact_mut(4) {
+            if pixel[0] <= 12 && pixel[1] <= 12 && pixel[2] <= 12 {
+                pixel[3] = 0;
+            }
+        }
+    }
+
+    let source = image::RgbaImage::from_raw(
+        source_width as u32,
+        source_height as u32,
+        packed,
+    )?;
+    let zoom = zoom.clamp(1.0, 2.0) as f64;
+    let crop_width = ((source_width as f64 / zoom).round() as u32).clamp(1, source_width as u32);
+    let crop_height = ((source_height as f64 / zoom).round() as u32).clamp(1, source_height as u32);
+    let crop_x = (source_width as u32 - crop_width) / 2;
+    let crop_y = (source_height as u32 - crop_height) / 2;
+    let cropped = image::imageops::crop_imm(&source, crop_x, crop_y, crop_width, crop_height).to_image();
+
+    // Preserve DVB display aspect ratio, including non-square PAL pixels.
+    let par_n = frame.par_n.max(1) as f64;
+    let par_d = frame.par_d.max(1) as f64;
+    let display_width = ((crop_width as f64 * par_n / par_d).round() as usize).max(1);
+    let display_pixels = display_width as u64 * crop_height as u64;
+    let scale = if display_pixels > MAX_IMAGE_PIXELS {
+        (MAX_IMAGE_PIXELS as f64 / display_pixels as f64).sqrt()
     } else {
-        let source = image::RgbaImage::from_raw(
-            source_width as u32,
-            source_height as u32,
-            packed,
-        )?;
+        1.0
+    };
+    let width = ((display_width as f64 * scale).floor() as usize).max(1);
+    let height = ((crop_height as f64 * scale).floor() as usize).max(1);
+    let pixels = if width == crop_width as usize && height == crop_height as usize {
+        cropped.into_raw()
+    } else {
         image::imageops::resize(
-            &source,
+            &cropped,
             width as u32,
             height as u32,
             image::imageops::FilterType::Triangle,
