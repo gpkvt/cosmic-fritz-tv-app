@@ -357,7 +357,14 @@ impl EngineSession for GStreamerEngineSession {
     }
 
     fn diagnostics(&self) -> Vec<String> {
-        self.poll_error().into_iter().collect()
+        let mut entries = self.worker_error.try_lock().ok()
+            .and_then(|error| error.clone())
+            .into_iter()
+            .collect::<Vec<_>>();
+        if let Ok(player) = self.player.try_lock() {
+            entries.extend(player.take_diagnostics());
+        }
+        entries
     }
 
     fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
