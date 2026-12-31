@@ -9256,13 +9256,18 @@ fn reconfigure_timeshift_store(
     if !path.is_absolute() {
         return Err("Timeshift directory must be an absolute path.".into());
     }
-    let gib = capacity_gib
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
-    if !(1..=16).contains(&gib) {
-        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
-    }
+    let gib = if unlimited {
+        1
+    } else {
+        let gib = capacity_gib
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "Timeshift capacity must be a whole number from 1 to 16 GiB.".to_owned())?;
+        if !(1..=16).contains(&gib) {
+            return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+        }
+        gib
+    };
     const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
     store
         .reconfigure_with_unlimited(path, SEGMENT_BYTES, gib as usize * 64, unlimited)
