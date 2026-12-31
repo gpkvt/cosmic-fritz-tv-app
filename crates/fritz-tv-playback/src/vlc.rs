@@ -679,21 +679,6 @@ impl VlcPlayer {
         unsafe { (self.api.player_audio_set_mute)(self.player, muted) };
     }
 
-    /// Seek to a media timestamp in milliseconds.
-    pub fn seek_ms(&self, position: u64) {
-        unsafe { (self.api.player_set_time)(self.player, position.min(i64::MAX as u64) as i64) };
-    }
-
-    pub fn position_ms(&self) -> Option<u64> {
-        let position = unsafe { (self.api.player_get_time)(self.player) };
-        (position >= 0).then_some(position as u64)
-    }
-
-    pub fn duration_ms(&self) -> Option<u64> {
-        let duration = unsafe { (self.api.player_get_length)(self.player) };
-        (duration >= 0).then_some(duration as u64)
-    }
-
     pub fn is_playing(&self) -> bool {
         self.paused.load(Ordering::Acquire)
             || unsafe { (self.api.player_is_playing)(self.player) == 1 }
