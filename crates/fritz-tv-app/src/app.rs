@@ -3194,8 +3194,14 @@ impl cosmic::Application for TvApp {
                     if let Ok(mut quality) = self.satip_quality.lock() {
                         *quality = None;
                     }
-                    self.programme_info_visible = true;
-                    self.programme_info_until = Some(Instant::now() + Duration::from_secs(10));
+                    // Reconnects after a live-stream hiccup must not resurrect
+                    // the programme-info overlay that FrameTick dismissed.
+                    self.programme_info_visible = !reconnecting;
+                    self.programme_info_until = if reconnecting {
+                        None
+                    } else {
+                        Some(Instant::now() + Duration::from_secs(10))
+                    };
                     self.video_frame = None;
                     self.teletext_frame = None;
                     self.teletext_image = None;
