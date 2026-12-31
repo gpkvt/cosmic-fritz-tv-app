@@ -1,6 +1,6 @@
 use fritz_tv_core::TunerPool;
 use fritz_tv_store::Store;
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::{atomic::AtomicBool, Arc, Mutex}, time::Duration};
 use tokio::sync::oneshot;
 
 /// Atomically claim and launch recordings whose pre-roll window has begun.
@@ -30,12 +30,19 @@ pub fn start_due(
         tokio::spawn(async move {
             let (stop, receiver) = oneshot::channel();
             let status = Arc::new(Mutex::new(format!("Scheduled recording: {}", job.title)));
+            // Scheduled captures have independent state: they may overlap each
+            // other or a manual recording, so they must not overwrite the
+            // single active-recording path exposed by the main application UI.
+            let current_path = Arc::new(Mutex::new(None::<PathBuf>));
+            let growing = Arc::new(AtomicBool::new(false));
             let mut recording = Box::pin(crate::recording::record(
                 job.raw_url.clone(),
                 job.title.clone(),
                 pools,
                 receiver,
                 status,
+                current_path,
+                growing,
             ));
             let deadline_seconds = job.ends_at
                 .saturating_add(job.post_roll_seconds)
