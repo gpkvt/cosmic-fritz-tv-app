@@ -3542,7 +3542,10 @@ impl cosmic::Application for TvApp {
                                 }
                             }
                             Ok(Some(None)) | Ok(None) => {
-                                let mut use_vlc = matches!(self.playback_engine.as_str(), "VLC" | "Automatic");
+                                let mut use_vlc = matches!(
+                                    self.playback_engine.as_str(),
+                                    "VLC" | "Automatic"
+                                );
                                 let mut result = if use_vlc {
                                     player.play_uri_vlc(&channel.url)
                                 } else {
