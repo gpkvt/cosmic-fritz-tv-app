@@ -41,13 +41,19 @@ impl EnginePlugin for VlcEnginePlugin {
         output: Arc<dyn EngineOutputSink>,
         cancelled: Arc<AtomicBool>,
     ) -> Result<Box<dyn EngineSession>, PlaybackError> {
-        let EngineInput::Uri(uri) = input else {
-            return Err(PlaybackError::BackendUnavailable(
-                "VLC adapter currently accepts URI input; callback TS inputs remain in the legacy host",
-            ));
-        };
         let mut player = VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?;
-        player.play_uri(&uri).map_err(|error| PlaybackError::Vlc(error.to_string()))?;
+        match input {
+            EngineInput::Uri(uri) => player.play_uri(&uri),
+            EngineInput::Timeshift { cursor, bitrate_bits_per_second } => {
+                player.play_timeshift(cursor, bitrate_bits_per_second)
+            }
+            EngineInput::Recording { cursor, growing, paused } => {
+                player.play_recording_cursor(cursor, growing, paused)
+            }
+            EngineInput::TransportStream(_) => Err(crate::vlc::VlcError::Timeshift(
+                "raw TS reader input is not yet adapted to VLC callbacks".into(),
+            )),
+        }.map_err(|error| PlaybackError::Vlc(error.to_string()))?;
         let player = Arc::new(Mutex::new(player));
         let worker_player = player.clone();
         let worker_cancelled = cancelled.clone();
