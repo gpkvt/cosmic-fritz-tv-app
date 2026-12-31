@@ -627,9 +627,13 @@ impl VlcPlayer {
         let stream = stream.try_lock().ok()?;
         let window = stream.cursor.window().ok()?;
         let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
-        let pending_bytes = stream.pending.len().saturating_sub(stream.pending_offset) as u64;
+        let delivered_offset = timeshift_delivered_offset(
+            stream.cursor.offset(),
+            stream.pending.len(),
+            stream.pending_offset,
+        );
         Some((
-            stream.cursor.offset().saturating_sub(pending_bytes),
+            delivered_offset,
             window.oldest_offset,
             window.live_offset,
             bitrate,
@@ -648,10 +652,18 @@ impl VlcPlayer {
         let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
         let delay = bitrate.saturating_mul(3) / 8;
         let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
+        // The ring cursor can be ahead of bytes already handed to libVLC
+        // because its read callback fills a small pending chunk. Seek from the
+        // delivered position, not from that read-ahead cursor.
+        let current_offset = timeshift_delivered_offset(
+            stream.cursor.offset(),
+            stream.pending.len(),
+            stream.pending_offset,
+        );
         let requested = if seconds < 0 {
-            stream.cursor.offset().saturating_sub(delta)
+            current_offset.saturating_sub(delta)
         } else {
-            stream.cursor.offset().saturating_add(delta)
+            current_offset.saturating_add(delta)
         };
         let delayed_edge = window.live_offset.saturating_sub(delay);
         let position = stream.cursor.seek_to(requested.min(delayed_edge))
@@ -1106,6 +1118,10 @@ unsafe extern "C" fn timeshift_read(
     copied as isize
 }
 
+fn timeshift_delivered_offset(cursor_offset: u64, pending_len: usize, pending_offset: usize) -> u64 {
+    cursor_offset.saturating_sub(pending_len.saturating_sub(pending_offset) as u64)
+}
+
 fn timeshift_seek_target(
     stream_start_offset: u64,
     logical_offset: u64,
@@ -1129,6 +1145,12 @@ fn timeshift_seek_target(
 #[cfg(test)]
 mod timeshift_seek_tests {
     use super::timeshift_seek_target;
+
+    #[test]
+    fn relative_seeks_use_bytes_delivered_to_libvlc_not_read_ahead() {
+        assert_eq!(timeshift_delivered_offset(10_000, 4_000, 1_000), 7_000);
+        assert_eq!(timeshift_delivered_offset(10_000, 4_000, 4_000), 10_000);
+    }
 
     #[test]
     fn libvlc_logical_seek_is_translated_from_stream_origin() {
