@@ -33,6 +33,16 @@ impl RecordingCursor {
         })
     }
 
+    /// Open an independent reader at the same logical offset.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            file: File::open(&self.path)?,
+            path: self.path.clone(),
+            offset: self.offset,
+            bitrate_bits_per_second: self.bitrate_bits_per_second,
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
