@@ -292,6 +292,7 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
 pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
     sender: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<EngineOutput>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+    fallback: Arc<dyn EngineOutputSink>,
     accepted: &'static [EngineOutputKind],
     _processor: Arc<P>,
 }
@@ -322,6 +323,7 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
         Ok(Self {
             sender: std::sync::Mutex::new(Some(sender)),
             cancelled,
+            fallback: output,
             accepted,
             _processor: processor,
         })
@@ -343,7 +345,16 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
         let Some(sender) = sender.as_ref() else { return PublishResult::Closed; };
         match sender.try_send(output) {
             Ok(()) => PublishResult::Accepted,
-            Err(std::sync::mpsc::TrySendError::Full(_)) => PublishResult::Dropped,
+            Err(std::sync::mpsc::TrySendError::Full(output)) => {
+                // Never create an audio gap because an optional processor is
+                // behind. Bypass the stage for this chunk; stale video/text
+                // remains droppable under the bounded real-time policy.
+                if matches!(output, EngineOutput::Audio(_)) {
+                    self.fallback.try_publish(output)
+                } else {
+                    PublishResult::Dropped
+                }
+            }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => PublishResult::Closed,
         }
     }
