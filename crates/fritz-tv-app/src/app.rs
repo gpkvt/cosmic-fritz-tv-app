@@ -4107,14 +4107,20 @@ impl TvApp {
         let list = self.channel_list(channels, Page::Tv);
         
         let preview_content: Element<'_, Message> = if self.teletext_visible {
-            if let Some(tiles) = &self.teletext_image {
-                video_image_view(tiles)
-            } else if let Some(frame) = &self.video_frame {
-                video_shader_view(frame, false, self.video_adjustments())
-            } else {
-                widget::container(cosmic::iced::widget::Space::new())
-                    .width(Length::Fill).height(Length::Fill).into()
+            // Keep the live video as the base layer. Teletext pixels with zero
+            // alpha then reveal the moving picture underneath in transparent mode.
+            let mut teletext_stack = cosmic::iced::widget::Stack::new()
+                .width(Length::Fill)
+                .height(Length::Fill);
+            if let Some(frame) = &self.video_frame {
+                teletext_stack = teletext_stack.push(
+                    video_shader_view(frame, false, self.video_adjustments())
+                );
             }
+            if let Some(tiles) = &self.teletext_image {
+                teletext_stack = teletext_stack.push(video_image_view(tiles));
+            }
+            teletext_stack.into()
         } else if let Some(frame) = &self.video_frame {
             video_shader_view(frame, false, self.video_adjustments())
         } else {
