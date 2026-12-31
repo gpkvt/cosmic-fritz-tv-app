@@ -246,6 +246,7 @@ pub enum Message {
     RemoveSeriesRecording(String, String),
     ReminderTick,
     CopyStatus,
+    CopyLatestPlaybackLog,
     CopyLog,
     LogFilterChanged(String),
     LogFilterPresetSelected(String),
@@ -356,6 +357,8 @@ pub struct TvApp {
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
     last_video_decode_progress_at: Option<Instant>,
+    rebuffer_count: u64,
+    rebuffering_active: bool,
     last_video_appsink_input: u64,
     last_recovery_attempt: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
@@ -591,6 +594,8 @@ impl cosmic::Application for TvApp {
             signal_good_since: None,
             last_video_frame_at: None,
             last_video_decode_progress_at: None,
+            rebuffer_count: 0,
+            rebuffering_active: false,
             last_video_appsink_input: 0,
             last_recovery_attempt: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
@@ -1428,8 +1433,8 @@ impl cosmic::Application for TvApp {
                 .unwrap_or_else(|| "Buffer: n/a".to_owned());
             let frame_detail = stats
                 .as_ref()
-                .map(format_playback_frame_stats)
-                .unwrap_or_else(|| "Frames: n/a".to_owned());
+                .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
+                .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
             let status_text = self.status.clone();
             let bitrate = self
                 .playback_bitrate
@@ -1630,6 +1635,17 @@ impl cosmic::Application for TvApp {
         match message {
             Message::CopyStatus => {
                 return cosmic::iced::clipboard::write(self.status.clone())
+                    .map(|_: ()| cosmic::Action::App(Message::Noop));
+            }
+            Message::CopyLatestPlaybackLog => {
+                let contents = self
+                    .log_entries
+                    .iter()
+                    .rev()
+                    .find(|entry| is_playback_related_log(entry))
+                    .cloned()
+                    .unwrap_or_else(|| "No playback-related log entry found.".into());
+                return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::CopyLog => {
@@ -3199,6 +3215,8 @@ impl cosmic::Application for TvApp {
                     self.signal_good_since = None;
                     self.last_video_frame_at = Some(Instant::now());
                     self.last_video_decode_progress_at = Some(Instant::now());
+                    self.rebuffer_count = 0;
+                    self.rebuffering_active = false;
                     self.last_video_appsink_input = 0;
                     self.last_recovery_attempt = None;
                     if let Ok(mut quality) = self.satip_quality.lock() {
@@ -3943,6 +3961,7 @@ impl cosmic::Application for TvApp {
                         let first_frame = self.video_frame.is_none();
                         self.video_frame = Some(frame);
                         self.last_video_frame_at = Some(Instant::now());
+                        self.rebuffering_active = false;
                         if first_frame {
                             self.status = "Live video received and decoded.".into();
                             self.record_status();
@@ -3998,6 +4017,11 @@ impl cosmic::Application for TvApp {
                     let rebuffering = self
                         .last_video_frame_at
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    if rebuffering && self.video_frame.is_some() && !self.rebuffering_active {
+                        self.rebuffer_count = self.rebuffer_count.saturating_add(1);
+                        self.rebuffering_active = true;
+                        self.record_log(format!("Playback rebuffered (count {}).", self.rebuffer_count));
+                    }
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
@@ -7295,17 +7319,26 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     )
 }
 
-fn format_playback_frame_stats(stats: &PlaybackStats) -> String {
-    let jitter_ms = stats.jitter_avg_ns as f64 / 1_000_000.0;
+fn format_playback_frame_stats(stats: &PlaybackStats, rebuffer_count: u64) -> String {
     format!(
-        "{} rendered / {} dropped · RTP lost {} late {} dup {} · jitter {:.1}ms",
+        "{} rendered / {} dropped · RTP lost {} late {} dup {} · rebuffers {}",
         stats.video_rendered,
         stats.video_dropped,
         stats.jitter_lost,
         stats.jitter_late,
         stats.jitter_duplicates,
-        jitter_ms
+        rebuffer_count
     )
+}
+
+fn is_playback_related_log(entry: &str) -> bool {
+    let entry = entry.to_ascii_lowercase();
+    [
+        "playback", "rebuffer", "recovery", "rtp", "gstreamer", "video",
+        "decoder", "continuity", "tuner", "stream", "appsink", "buffer",
+    ]
+    .iter()
+    .any(|term| entry.contains(term))
 }
 
 fn truncate_status(value: &str, max_chars: usize) -> String {
@@ -7342,6 +7375,7 @@ fn status_row(
         .push(widget::text::caption(compact_status).width(Length::Fill))
         .push(widget::text::caption(bitrate.to_owned()))
         .push(widget::button::text("Copy").on_press(Message::CopyStatus))
+        .push(widget::button::text("Copy log").on_press(Message::CopyLatestPlaybackLog))
         .push(widget::button::text("×").on_press(Message::SetStatusBarVisible(false)))
         .spacing(8)
         .align_y(Alignment::Center);
@@ -10009,18 +10043,20 @@ mod playback_status_regression_tests {
     use super::*;
 
     #[test]
-    fn playback_status_displays_nonzero_rtp_jitter_in_milliseconds() {
+    fn playback_status_displays_rebuffer_count_instead_of_jitter() {
         let stats = PlaybackStats {
             jitter_avg_ns: 125_000,
             ..PlaybackStats::default()
         };
-        assert!(format_playback_frame_stats(&stats).contains("jitter 0.1ms"));
+        let status = format_playback_frame_stats(&stats, 3);
+        assert!(status.contains("rebuffers 3"));
+        assert!(!status.contains("jitter"));
     }
 
     #[test]
-    fn playback_status_displays_zero_when_no_rtp_jitter_is_measured() {
-        let stats = PlaybackStats::default();
-        assert!(format_playback_frame_stats(&stats).contains("jitter 0.0ms"));
+    fn playback_log_filter_finds_playback_diagnostics() {
+        assert!(is_playback_related_log("Recovery: video stalled (video 8.0s, RTP 0.2s, limit 8s)."));
+        assert!(!is_playback_related_log("EPG import completed."));
     }
 }
 
