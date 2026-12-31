@@ -4643,21 +4643,24 @@ impl TvApp {
             {
                 return Some(Err(error.to_string()));
             }
-            Some(
-                cursor
-                    .window()
-                    .and_then(|window| {
-                        let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
-                        let requested = if seconds < 0 {
-                            cursor.offset().saturating_sub(delta)
-                        } else {
-                            cursor.offset().saturating_add(delta)
-                        };
-                        cursor.seek_to(requested.min(window.live_offset.saturating_sub(minimum_live_delay)))
-                    })
-                    .map(|_| cursor.behind_live_seconds(bitrate))
-                    .map_err(|error| error.to_string()),
-            )
+            Some((|| {
+                let window = cursor.window().map_err(|error| error.to_string())?;
+                let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
+                let requested = if seconds < 0 {
+                    cursor.offset().saturating_sub(delta)
+                } else {
+                    cursor.offset().saturating_add(delta)
+                };
+                let position = cursor.seek_to(
+                    requested.min(window.live_offset.saturating_sub(minimum_live_delay))
+                ).map_err(|error| error.to_string())?;
+                if let Some(player) = &self.player
+                    && player.is_vlc_active()
+                {
+                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                }
+                Ok::<u64, String>(cursor.behind_live_seconds(bitrate))
+            })())
         });
         match result {
             Some(Ok(behind)) => {
@@ -4678,13 +4681,17 @@ impl TvApp {
             {
                 return Some(Err(error.to_string()));
             }
-            Some(
-                cursor
-                    .window()
-                    .and_then(|window| cursor.seek_to(window.oldest_offset))
-                    .map(|_| cursor.behind_live_seconds(self.current_timeshift_bitrate()))
-                    .map_err(|error| error.to_string()),
-            )
+            Some((|| {
+                let window = cursor.window().map_err(|error| error.to_string())?;
+                let position = cursor.seek_to(window.oldest_offset)
+                    .map_err(|error| error.to_string())?;
+                if let Some(player) = &self.player
+                    && player.is_vlc_active()
+                {
+                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                }
+                Ok::<u64, String>(cursor.behind_live_seconds(self.current_timeshift_bitrate()))
+            })())
         });
         match result {
             Some(Ok(behind)) => {
@@ -4708,18 +4715,24 @@ impl TvApp {
             {
                 return Some(Err(error.to_string()));
             }
-            Some(
-                cursor
-                    .window()
-                    .and_then(|window| {
-                        cursor.seek_to(window.live_offset.saturating_sub(live_delay_bytes))
-                    })
-                    .map_err(|error| error.to_string()),
-            )
+            Some((|| {
+                let window = cursor.window().map_err(|error| error.to_string())?;
+                let position = cursor.seek_to(window.live_offset.saturating_sub(live_delay_bytes))
+                    .map_err(|error| error.to_string())?;
+                if let Some(player) = &self.player
+                    && player.is_vlc_active()
+                {
+                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                }
+                Ok::<u64, String>(position)
+            })())
         });
         match result {
             Some(Ok(_)) => {
                 self.playback_paused = false;
+                if let Some(player) = &self.player {
+                    let _ = player.set_paused(false);
+                }
                 self.status = "Returned to live TV.".into();
             }
             Some(Err(error)) => self.status = format!("Could not return to live playback: {error}"),
