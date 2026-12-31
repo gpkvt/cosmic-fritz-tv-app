@@ -209,17 +209,22 @@ impl EngineOutputSink for EngineOutputRouter {
 /// worker thread, never in the upstream media callback.
 pub trait EngineOutputProcessor: Send + Sync {
     fn accepts(&self) -> &'static [EngineOutputKind];
-    fn try_process(&self, input: EngineOutput) -> PublishResult;
+    fn try_process(
+        &self,
+        input: EngineOutput,
+        output: &dyn EngineOutputSink,
+    ) -> PublishResult;
 }
 
 /// Adapts a processing plugin to the common router sink contract.
 pub struct ProcessorSink<P: EngineOutputProcessor> {
     processor: Arc<P>,
+    output: Arc<dyn EngineOutputSink>,
 }
 
 impl<P: EngineOutputProcessor> ProcessorSink<P> {
-    pub fn new(processor: Arc<P>) -> Self {
-        Self { processor }
+    pub fn new(processor: Arc<P>, output: Arc<dyn EngineOutputSink>) -> Self {
+        Self { processor, output }
     }
 }
 
@@ -228,7 +233,7 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
         if !self.processor.accepts().contains(&output.kind()) {
             return PublishResult::Dropped;
         }
-        self.processor.try_process(output)
+        self.processor.try_process(output, self.output.as_ref())
     }
 }
 
@@ -243,16 +248,21 @@ pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
 }
 
 impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
-    pub fn new(processor: Arc<P>, capacity: usize) -> Result<Self, PlaybackError> {
+    pub fn new(
+        processor: Arc<P>,
+        output: Arc<dyn EngineOutputSink>,
+        capacity: usize,
+    ) -> Result<Self, PlaybackError> {
         let accepted = processor.accepts();
         let (sender, receiver) = std::sync::mpsc::sync_channel(capacity.max(1));
         let worker_processor = Arc::clone(&processor);
+        let output_sink = Arc::clone(&output);
         std::thread::Builder::new()
             .name("cosmic-tv-plugin-processor".into())
             .spawn(move || {
                 while let Ok(output) = receiver.recv() {
                     if worker_processor.accepts().contains(&output.kind()) {
-                        let _ = worker_processor.try_process(output);
+                        let _ = worker_processor.try_process(output, output_sink.as_ref());
                     }
                 }
             })
