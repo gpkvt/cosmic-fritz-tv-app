@@ -4798,7 +4798,7 @@ impl TvApp {
         if !self.recording_playback_active {
             return;
         }
-        if self.player.as_ref().is_some_and(Player::is_vlc_active) {
+        if self.player.as_ref().is_some_and(Player::is_plugin_active) {
             self.recording_reader_paused.store(true, Ordering::Release);
             let current_offset = self.player.as_ref()
                 .and_then(Player::recording_progress)
@@ -4899,7 +4899,7 @@ impl TvApp {
             });
         match result {
             Some(Ok((offset, length))) => {
-                if let Some(player) = self.player.as_ref().filter(|player| player.is_vlc_active())
+                if let Some(player) = self.player.as_ref().filter(|player| player.is_plugin_active())
                     && let Err(error) = player.seek_recording_bytes(offset)
                 {
                     self.status = format!("Could not move VLC to the recording live edge: {error}");
@@ -4936,7 +4936,7 @@ impl TvApp {
             }
             Some((|| {
                 let position = if let Some(player) = &self.player
-                    && player.is_vlc_active()
+                    && player.is_plugin_active()
                 {
                     player.seek_timeshift_relative(seconds)
                         .map_err(|error| error.to_string())?
@@ -4980,7 +4980,7 @@ impl TvApp {
                 let position = cursor.seek_to(window.oldest_offset)
                     .map_err(|error| error.to_string())?;
                 if let Some(player) = &self.player
-                    && player.is_vlc_active()
+                    && player.is_plugin_active()
                 {
                     let actual = player.seek_timeshift_bytes(position)
                         .map_err(|error| error.to_string())?;
@@ -5016,7 +5016,7 @@ impl TvApp {
                 let position = cursor.seek_to(window.live_offset.saturating_sub(live_delay_bytes))
                     .map_err(|error| error.to_string())?;
                 if let Some(player) = &self.player
-                    && player.is_vlc_active()
+                    && player.is_plugin_active()
                 {
                     let actual = player.seek_timeshift_bytes(position)
                         .map_err(|error| error.to_string())?;
@@ -6166,7 +6166,7 @@ impl TvApp {
                 .placeholder("Common pages")
                 .width(Length::Fixed(150.0)),
             );
-        if !self.player.as_ref().is_some_and(Player::is_vlc_active) {
+        if !self.player.as_ref().is_some_and(Player::is_plugin_active) {
             controls = controls
                 .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
                 .push(
