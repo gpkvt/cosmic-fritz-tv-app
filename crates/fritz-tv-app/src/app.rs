@@ -35,7 +35,7 @@ fn contrasting_text_color(background: cosmic::iced::Color) -> cosmic::iced::Colo
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page { Tv, Guide, Recordings, Settings, Log }
+pub enum Page { Tv, Guide, Recordings, Teletext, Settings, Log }
 
 pub type ChannelData = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>);
 type VideoImageAllocation = iced_runtime::core::image::Allocation;
@@ -348,6 +348,7 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
             "3" => Some(Message::SelectPage(Page::Recordings)),
             "4" => Some(Message::SelectPage(Page::Settings)),
             "5" => Some(Message::SelectPage(Page::Log)),
+            "6" => Some(Message::SelectPage(Page::Teletext)),
             _ => None,
         };
     }
@@ -1058,6 +1059,7 @@ impl cosmic::Application for TvApp {
                 Page::Tv => unreachable!(),
                 Page::Guide => self.guide_page(),
                 Page::Recordings => self.recordings_page(),
+                Page::Teletext => self.teletext_page(),
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
@@ -1571,6 +1573,7 @@ impl cosmic::Application for TvApp {
                 return self.update(Message::SelectChannel(index));
             }
             Message::SelectPage(page) => {
+                let was_teletext = self.page == Page::Teletext;
                 let active_entity = {
                     self.page_tab_model.iter()
                         .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&page))
@@ -1579,6 +1582,17 @@ impl cosmic::Application for TvApp {
                     self.page_tab_model.activate(entity);
                 }
                 self.page = page;
+                if page == Page::Teletext {
+                    if !self.teletext_visible {
+                        return self.update(Message::ToggleTeletext);
+                    }
+                } else if was_teletext && self.teletext_visible {
+                    self.teletext_visible = false;
+                    self.teletext_upload_generation = self.teletext_upload_generation.wrapping_add(1);
+                    self.teletext_frame = None;
+                    self.teletext_image = None;
+                    self.pending_teletext_frame = None;
+                }
             }
             Message::ToggleFavoritesOnly => {
                 self.favorites_only = !self.favorites_only;
@@ -3882,6 +3896,32 @@ impl TvApp {
             .into()
     }
 
+    fn teletext_page(&self) -> Element<'_, Message> {
+        if !self.teletext_enabled {
+            return widget::container(widget::text::body("Teletext is disabled in Settings."))
+                .width(Length::Fill).height(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Fill).into();
+        }
+        let mut display = cosmic::iced::widget::Stack::new()
+            .width(Length::Fill).height(Length::Fill);
+        if let Some(frame) = &self.video_frame {
+            display = display.push(video_shader_view(frame, false, self.video_adjustments()));
+        }
+        if let Some(image) = &self.teletext_image {
+            display = display.push(video_image_view(image));
+        }
+        widget::column::with_capacity(2)
+            .push(widget::container(self.teletext_navigation_controls())
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(|_| widget::container::Style::default()
+                    .background(glass_background(0.62))))
+            .push(widget::container(display)
+                .width(Length::Fill).height(Length::Fill)
+                .center_x(Length::Fill).center_y(Length::Center))
+            .spacing(8).height(Length::Fill).into()
+    }
+
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
         let common_pages = vec![
             "Index 100".to_owned(),
@@ -5286,6 +5326,7 @@ fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::
         ("Live TV", Page::Tv),
         ("Programme guide", Page::Guide),
         ("Recordings", Page::Recordings),
+        ("Teletext", Page::Teletext),
         ("Settings", Page::Settings),
     ];
     if log_visible { pages.push(("Log", Page::Log)); }
