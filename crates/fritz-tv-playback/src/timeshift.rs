@@ -675,6 +675,30 @@ mod tests {
     }
 
     #[test]
+    fn unlimited_mode_appends_segments_without_overwriting_history() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
+        let input = vec![9; 188 * 6];
+
+        store.append(&input).unwrap();
+
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, 0);
+        assert_eq!(window.live_offset, 188 * 6);
+        assert_eq!(window.capacity_bytes, u64::MAX);
+        assert_eq!(store.state.lock().unwrap().segments.len(), 3);
+        for slot in 0..3 {
+            assert!(segment_path(&dir, slot).exists());
+        }
+
+        store.clear().unwrap();
+        for slot in 0..3 {
+            assert!(!segment_path(&dir, slot).exists());
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn cursor_recovers_after_timeshift_window_reset() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
