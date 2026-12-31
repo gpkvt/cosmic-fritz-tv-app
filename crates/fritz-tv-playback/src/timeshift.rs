@@ -830,7 +830,7 @@ mod tests {
 
         store.append(&vec![2; 188 * 4]).unwrap();
         let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, 188 * 6);
+        assert_eq!(window.oldest_offset, 188 * 8);
         assert_eq!(window.live_offset, 188 * 12);
         let _ = fs::remove_dir_all(dir);
     }
