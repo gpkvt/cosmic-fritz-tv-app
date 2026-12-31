@@ -9392,12 +9392,13 @@ fn open_timeshift_store(
     capacity_gib: &str,
     unlimited: bool,
     ram: bool,
+    reserve_enabled: bool,
 ) -> Result<TimeshiftStore, String> {
     let path = Path::new(directory.trim());
     if !path.is_absolute() {
         return Err("Timeshift directory must be an absolute path.".into());
     }
-    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
+    const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
     const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
     let reserve_bytes = if reserve_enabled { FREE_SPACE_RESERVE_BYTES } else { 0 };
     let segment_count = if unlimited && !ram {
