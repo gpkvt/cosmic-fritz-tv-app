@@ -1354,6 +1354,10 @@ impl Player {
         self.using_vlc
     }
 
+    pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
+        self.using_vlc.then(|| self.vlc_player.as_ref()?.timeshift_progress()).flatten()
+    }
+
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if !self.using_vlc {
             return Err(PlaybackError::Stream("active backend is not libVLC".into()));
