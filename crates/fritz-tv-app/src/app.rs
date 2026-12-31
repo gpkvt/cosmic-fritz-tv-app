@@ -2493,8 +2493,7 @@ impl cosmic::Application for TvApp {
                     && self.selected_channel_page == Some(Page::Tv)
                     && self.video_frame.is_some()
                     && self
-                        .last_video_decode_progress_at
-                        .or(self.last_video_frame_at)
+                        .last_video_frame_at
                         .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
                     && let Some(channel) = self
                         .selected_channel
