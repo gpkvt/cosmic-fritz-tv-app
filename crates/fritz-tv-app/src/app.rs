@@ -4376,9 +4376,12 @@ impl cosmic::Application for TvApp {
                         // An explicit receiver/RTSP error means this session is
                         // no longer trustworthy. Make the watchdog eligible to
                         // reconnect as soon as transport activity is also gone.
-                        self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(3));
-                        self.last_video_decode_progress_at =
-                            Some(Instant::now() - Duration::from_secs(3));
+                        // The receiver has already confirmed a media-plane
+                        // failure. Make recovery eligible immediately on the next
+                        // UI tick instead of waiting for another stale-frame window.
+                        let stalled_since = Instant::now() - Duration::from_secs(8);
+                        self.last_video_frame_at = Some(stalled_since);
+                        self.last_video_decode_progress_at = Some(stalled_since);
                         self.log_entries.push(format!(
                             "{}  DVB-C stream interrupted; automatic reconnect is pending.",
                             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
