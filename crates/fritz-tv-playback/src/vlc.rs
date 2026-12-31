@@ -523,7 +523,7 @@ impl VlcPlayer {
     /// (cursor offset, oldest retained offset, live offset, bitrate).
     pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
         let stream = self.timeshift_stream.as_ref()?;
-        let stream = stream.lock().ok()?;
+        let stream = stream.try_lock().ok()?;
         let window = stream.cursor.window().ok()?;
         let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
         Some((stream.cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
@@ -554,7 +554,7 @@ impl VlcPlayer {
 
     pub fn recording_progress(&self) -> Option<(u64, u64, u64)> {
         let stream = self.recording_stream.as_ref()?;
-        let stream = stream.lock().ok()?;
+        let stream = stream.try_lock().ok()?;
         Some((
             stream.cursor.offset(),
             stream.cursor.recorded_bytes().ok()?,
