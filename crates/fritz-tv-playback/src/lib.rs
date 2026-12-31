@@ -3,9 +3,9 @@ mod graphic_eq;
 pub use graphic_eq::{GRAPHIC_EQ_BANDS_HZ, GraphicEqPlugin, GraphicEqSettings};
 mod engine_api;
 mod engine_registry;
-pub use engine_registry::{EngineConnection, EnginePipelinePlan, EngineRegistry};
+pub use engine_registry::{EngineConnection, EnginePipelinePlan, EngineProcessorRegistry, EngineRegistry};
 mod engine_host;
-pub use engine_host::{EngineHost, HostedEngineSession};
+pub use engine_host::{EngineHost, EnginePipelineHost, EnginePipelineSession, HostedEngineSession};
 mod engine_vlc;
 pub use engine_vlc::VlcEnginePlugin;
 #[cfg(feature = "gstreamer")]
@@ -14,7 +14,7 @@ mod engine_gstreamer;
 pub use engine_gstreamer::GStreamerEnginePlugin;
 pub use engine_api::{
     AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
-    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineSession, ProcessorSink, QueuedProcessorSink, PublishResult, TextSegment,
+    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineProcessorPlugin, EngineProcessorSession, EngineSession, ProcessorSink, QueuedProcessorSink, PublishResult, TextSegment,
 };
 pub mod recording;
 pub use recording::RecordingCursor;
