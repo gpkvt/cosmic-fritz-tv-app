@@ -49,7 +49,7 @@ impl VideoFrame {
         match &self.storage {
             VideoFrameStorage::GStreamer(buffer) => buffer.size(),
             VideoFrameStorage::Owned(bytes) => bytes.len(),
-            VideoFrameStorage::Shared(bytes) => bytes.read().map(|bytes| bytes.len()).unwrap_or(0),
+            VideoFrameStorage::Shared(bytes) => bytes.try_read().map(|bytes| bytes.len()).unwrap_or(0),
         }
     }
 
