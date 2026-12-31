@@ -298,11 +298,13 @@ fn align_live_sink_timestamps(
                     .clamp(0, u64::MAX as i128) as u64;
                 gst::ClockTime::from_nseconds(adjusted)
             };
-            if let Some(pts) = pts {
-                buffer.set_pts(apply(pts));
-            }
-            if let Some(dts) = dts {
-                buffer.set_dts(apply(dts));
+            if let Some(buffer) = buffer.get_mut() {
+                if let Some(pts) = pts {
+                    buffer.set_pts(apply(pts));
+                }
+                if let Some(dts) = dts {
+                    buffer.set_dts(apply(dts));
+                }
             }
         }
         gst::PadProbeReturn::Ok
