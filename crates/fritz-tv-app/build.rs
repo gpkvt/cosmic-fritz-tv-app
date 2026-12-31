@@ -39,7 +39,7 @@ fn main() {
         .unwrap_or_else(|| format!("local.{serial}"));
 
     let safe_id: String = build_id.chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-') { ch } else { '-' })
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' { ch } else { '-' })
         .collect();
     println!("cargo:rustc-env=COSMIC_TV_BUILD_ID={safe_id}");
 }
