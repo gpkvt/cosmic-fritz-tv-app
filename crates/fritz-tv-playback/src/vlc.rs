@@ -679,9 +679,10 @@ impl VlcPlayer {
         if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
             return None;
         }
-        if let Some(stream) = &self.timeshift_stream
-            && let Ok(stream) = stream.try_lock()
-        {
+        if let Some(stream) = &self.timeshift_stream {
+            let Ok(stream) = stream.try_lock() else {
+                return None;
+            };
             let Some(capture_started_at) = stream.capture_started_at else {
                 return None;
             };
@@ -698,9 +699,10 @@ impl VlcPlayer {
                 return None;
             }
         }
-        if let Some(stream) = &self.recording_stream
-            && let Ok(stream) = stream.try_lock()
-        {
+        if let Some(stream) = &self.recording_stream {
+            let Ok(stream) = stream.try_lock() else {
+                return None;
+            };
             let length = stream.cursor.recorded_bytes().unwrap_or(u64::MAX);
             let at_end = stream.cursor.offset() >= length;
             if stream.growing.load(Ordering::Acquire) && at_end {
