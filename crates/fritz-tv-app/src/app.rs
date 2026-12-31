@@ -3567,7 +3567,9 @@ impl cosmic::Application for TvApp {
                                     match start_result {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
-                                        player.set_muted(self.muted);
+                                        let _ = self.graphic_eq.apply(player);
+                                        let _ = self.graphic_eq.apply(player);
+                    player.set_muted(self.muted);
                                         if self.teletext_visible {
                                             player.set_teletext_page(
                                                 self.teletext_page.parse::<u16>().unwrap_or(100),
@@ -3673,7 +3675,9 @@ impl cosmic::Application for TvApp {
                                 match result {
                                     Ok(()) => {
                                         player.set_volume(self.volume);
-                                        player.set_muted(self.muted);
+                                        let _ = self.graphic_eq.apply(player);
+                                        let _ = self.graphic_eq.apply(player);
+                    player.set_muted(self.muted);
                                         self.playback_active = true;
                                         self.status = format!(
                                             "{} playback started with {}.",
@@ -3833,6 +3837,7 @@ impl cosmic::Application for TvApp {
                         return Task::none();
                     }
                     player.set_volume(self.volume);
+                    let _ = self.graphic_eq.apply(player);
                     player.set_muted(self.muted);
                     self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
                     self.recording_playback_input = None;
