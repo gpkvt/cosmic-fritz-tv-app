@@ -1,8 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use gstreamer::prelude::*;
-use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
+use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
@@ -5113,16 +5112,16 @@ mod xmltv_encoding_tests {
 
     #[test]
     fn decodes_windows_1252_and_normalizes_declaration() {
-        let xml = b"<?xml version=\"1.0\" encoding=\"windows-1252\"?><tv><programme><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
+        let xml = b"<?xml version=\"1.0\" encoding=\"windows-1252\"?><tv><channel id=\"news\"/><programme channel=\"news\" start=\"20261231120000 +0000\" stop=\"20261231130000 +0000\"><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
         let decoded = decode_xmltv_bytes(xml).unwrap();
         assert!(decoded.contains("Café – Nieuws"));
         assert!(decoded.contains("encoding=\"UTF-8\""));
-        assert!(roxmltree::Document::parse(&decoded).is_ok());
+        assert!(XmltvGuide::parse(&decoded).is_ok());
     }
 
     #[test]
     fn decodes_utf16_with_bom() {
-        let xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><tv><programme><title>Grüße</title></programme></tv>";
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><tv><channel id=\"news\"/><programme channel=\"news\" start=\"20261231120000 +0000\" stop=\"20261231130000 +0000\"><title>Grüße</title></programme></tv>";
         let mut bytes = vec![0xFF, 0xFE];
         for unit in xml.encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());
@@ -5140,7 +5139,7 @@ mod xmltv_encoding_tests {
 
     #[test]
     fn detects_undeclared_windows_1252_xmltv() {
-        let xml = b"<tv><programme><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
+        let xml = b"<tv><channel id=\"news\"/><programme channel=\"news\" start=\"20261231120000 +0000\" stop=\"20261231130000 +0000\"><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
         let decoded = decode_xmltv_bytes(xml).unwrap();
         assert!(decoded.contains("Café – Nieuws"));
         assert!(roxmltree::Document::parse(&decoded).is_ok());
@@ -5697,7 +5696,7 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
+    // RTP packet ordering is handled by the playback pipeline jitterbuffer.
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
