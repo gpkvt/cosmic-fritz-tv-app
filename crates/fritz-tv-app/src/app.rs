@@ -810,11 +810,47 @@ impl cosmic::Application for TvApp {
                 .padding(0)
                 .center_y(Length::Fill)
         );
-        let page_tabs = widget::tab_bar::horizontal(&self.page_tab_model)
-            .button_height(36)
-            .button_spacing(4)
-            .on_activate(Message::ActivatePageTab)
-            .width(Length::Fill);
+        let page_tabs = widget::row::with_capacity(6)
+            .push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("video-display-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Tv)).padding(8),
+                widget::text::body("Live TV"),
+                widget::tooltip::Position::Bottom,
+            ))
+            .push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("view-calendar-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Guide)).padding(8),
+                widget::text::body("Programme guide"),
+                widget::tooltip::Position::Bottom,
+            ))
+            .push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("media-record-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Recordings)).padding(8),
+                widget::text::body("Recordings"),
+                widget::tooltip::Position::Bottom,
+            ))
+            .push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("view-text-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Teletext)).padding(8),
+                widget::text::body("Teletext"),
+                widget::tooltip::Position::Bottom,
+            ))
+            .push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("preferences-system-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Settings)).padding(8),
+                widget::text::body("Settings"),
+                widget::tooltip::Position::Bottom,
+            ));
+        let page_tabs = if self.log_tab_visible {
+            page_tabs.push(widget::tooltip(
+                widget::button::icon(widget::icon::from_name("utilities-terminal-symbolic").size(18))
+                    .on_press(Message::SelectPage(Page::Log)).padding(8),
+                widget::text::body("Log"),
+                widget::tooltip::Position::Bottom,
+            ))
+        } else {
+            page_tabs
+        }.spacing(4).align_y(Alignment::Center);
         toolbar = toolbar
             .push(widget::container(page_tabs).width(Length::Fill))
             .spacing(10)
