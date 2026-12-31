@@ -290,7 +290,8 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
 /// Publishing is a try_send only: when its bounded queue is full, input is
 /// dropped immediately instead of applying backpressure to live playback.
 pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
-    sender: std::sync::mpsc::SyncSender<EngineOutput>,
+    sender: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<EngineOutput>>>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
     accepted: &'static [EngineOutputKind],
     _processor: Arc<P>,
 }
@@ -305,10 +306,13 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(capacity.max(1));
         let worker_processor = Arc::clone(&processor);
         let output_sink = Arc::clone(&output);
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         std::thread::Builder::new()
             .name("cosmic-tv-plugin-processor".into())
             .spawn(move || {
                 while let Ok(output) = receiver.recv() {
+                    if worker_cancelled.load(Ordering::Acquire) { break; }
                     if worker_processor.accepts().contains(&output.kind()) {
                         let _ = worker_processor.try_process(output, output_sink.as_ref());
                     }
@@ -316,7 +320,8 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
             })
             .map_err(|error| PlaybackError::Pipeline(format!("processor worker: {error}")))?;
         Ok(Self {
-            sender,
+            sender: std::sync::Mutex::new(Some(sender)),
+            cancelled,
             accepted,
             _processor: processor,
         })
@@ -328,7 +333,15 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
         if !self.accepted.contains(&output.kind()) {
             return PublishResult::Dropped;
         }
-        match self.sender.try_send(output) {
+        if self.cancelled.load(Ordering::Acquire) {
+            return PublishResult::Closed;
+        }
+        let sender = match self.sender.try_lock() {
+            Ok(sender) => sender,
+            Err(_) => return PublishResult::Dropped,
+        };
+        let Some(sender) = sender.as_ref() else { return PublishResult::Closed; };
+        match sender.try_send(output) {
             Ok(()) => PublishResult::Accepted,
             Err(std::sync::mpsc::TrySendError::Full(_)) => PublishResult::Dropped,
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => PublishResult::Closed,
@@ -336,3 +349,71 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
     }
 }
 
+impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
+    pub fn shutdown(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut sender) = self.sender.lock() { sender.take(); }
+    }
+}
+
+impl<P: EngineOutputProcessor + 'static> Drop for QueuedProcessorSink<P> {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(sender) = self.sender.get_mut() { sender.take(); }
+    }
+}
+
+
+
+/// Adapts any processing plugin to the graph lifecycle using a bounded
+/// asynchronous input queue. Output kinds are declared explicitly so graph
+/// validation can reject incompatible edges before startup.
+pub struct QueuedProcessorPlugin<P: EngineOutputProcessor + 'static> {
+    processor: Arc<P>,
+    outputs: &'static [EngineOutputKind],
+    capacity: usize,
+    id: &'static str,
+    display_name: &'static str,
+}
+
+impl<P: EngineOutputProcessor + 'static> QueuedProcessorPlugin<P> {
+    pub fn new(
+        id: &'static str,
+        display_name: &'static str,
+        processor: Arc<P>,
+        outputs: &'static [EngineOutputKind],
+        capacity: usize,
+    ) -> Self {
+        Self { processor, outputs, capacity: capacity.max(1), id, display_name }
+    }
+}
+
+struct QueuedProcessorPluginSession<P: EngineOutputProcessor + 'static> {
+    sink: Arc<QueuedProcessorSink<P>>,
+}
+
+impl<P: EngineOutputProcessor + 'static> crate::EngineProcessorSession for QueuedProcessorPluginSession<P> {
+    fn stop(&mut self) { self.sink.shutdown(); }
+}
+
+impl<P: EngineOutputProcessor + 'static> crate::EngineProcessorPlugin for QueuedProcessorPlugin<P> {
+    fn id(&self) -> &'static str { self.id }
+    fn display_name(&self) -> &'static str { self.display_name }
+    fn accepts(&self) -> &'static [EngineOutputKind] { self.processor.accepts() }
+    fn outputs(&self) -> &'static [EngineOutputKind] { self.outputs }
+
+    fn start(
+        &self,
+        output: Arc<dyn EngineOutputSink>,
+        _cancelled: Arc<AtomicBool>,
+    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn crate::EngineProcessorSession>), PlaybackError> {
+        let sink = Arc::new(QueuedProcessorSink::new(
+            Arc::clone(&self.processor),
+            output,
+            self.capacity,
+        )?);
+        let input: Arc<dyn EngineOutputSink> = sink.clone();
+        let session = QueuedProcessorPluginSession { sink };
+        Ok((input, Box::new(session)))
+    }
+}
