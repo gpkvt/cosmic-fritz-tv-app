@@ -248,6 +248,7 @@ pub enum Message {
     CopyStatus,
     CopyLog,
     LogFilterChanged(String),
+    LogFilterPresetSelected(String),
     LogCopyLinesChanged(String),
     LogCopyMinutesChanged(String),
     CopyLogLastLines,
@@ -1637,6 +1638,16 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::LogFilterChanged(value) => self.log_filter = value,
+            Message::LogFilterPresetSelected(value) => {
+                self.log_filter = match value.as_str() {
+                    "All entries" => String::new(),
+                    "Playback recovery" => "Recovery|video stalled|RTP stopped|no RTP".into(),
+                    "RTP and transport" => "RTP|continuity|transport|no RTP".into(),
+                    "Video and decoder" => "video stalled|Watching tuner|GStreamer|decoder".into(),
+                    "Errors and warnings" => "error|failed|failure|warning|timeout".into(),
+                    _ => self.log_filter.clone(),
+                };
+            }
             Message::LogCopyLinesChanged(value) => self.log_copy_lines = value,
             Message::LogCopyMinutesChanged(value) => self.log_copy_minutes = value,
             Message::CopyLogLastLines => {
@@ -5443,6 +5454,28 @@ impl TvApp {
                     .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                     .push(widget::button::text("Clear log").on_press(Message::ClearLog))
                     .align_y(Alignment::Center),
+            )
+            .push(
+                cosmic::iced::widget::pick_list(
+                    vec![
+                        "All entries".to_owned(),
+                        "Playback recovery".to_owned(),
+                        "RTP and transport".to_owned(),
+                        "Video and decoder".to_owned(),
+                        "Errors and warnings".to_owned(),
+                    ],
+                    match self.log_filter.as_str() {
+                        "" => Some("All entries".to_owned()),
+                        "Recovery|video stalled|RTP stopped|no RTP" => Some("Playback recovery".to_owned()),
+                        "RTP|continuity|transport|no RTP" => Some("RTP and transport".to_owned()),
+                        "video stalled|Watching tuner|GStreamer|decoder" => Some("Video and decoder".to_owned()),
+                        "error|failed|failure|warning|timeout" => Some("Errors and warnings".to_owned()),
+                        _ => None,
+                    },
+                    Message::LogFilterPresetSelected,
+                )
+                .placeholder("Common filters")
+                .width(Length::Fill),
             )
             .push(
                 widget::text_input("Filter log (OR: |, AND: +)", &self.log_filter)
