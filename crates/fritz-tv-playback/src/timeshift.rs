@@ -20,8 +20,6 @@ use std::{
 use thiserror::Error;
 
 const TS_PACKET_SIZE: u64 = 188;
-const UNLIMITED_FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
-const FREE_SPACE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Error)]
 pub enum TimeshiftError {
@@ -35,8 +33,6 @@ pub enum TimeshiftError {
     Poisoned,
     #[error("timeshift writer has stopped")]
     WriterStopped,
-    #[error("disk timeshift stopped because the configured free-space reserve was reached")]
-    CaptureStopped,
     #[error("timeshift writer belongs to an obsolete channel session")]
     StaleSession,
     #[error("unlimited timeshift segment index exhausted")]
@@ -64,7 +60,6 @@ struct State {
     segment_bytes: u64,
     max_segments: usize,
     unlimited: bool,
-    capture_stopped: bool,
     segments: VecDeque<Segment>,
     current: Option<File>,
     current_slot: usize,
@@ -72,7 +67,6 @@ struct State {
     next_offset: u64,
     random_access_offsets: VecDeque<u64>,
     generation: u64,
-    last_space_check: Instant,
 }
 
 /// A cloneable handle to a segmented timeshift store.
@@ -121,7 +115,6 @@ impl TimeshiftStore {
             segment_bytes,
             max_segments,
             unlimited,
-            capture_stopped: false,
             segments: VecDeque::new(),
             current: None,
             current_slot: 0,
@@ -129,7 +122,6 @@ impl TimeshiftStore {
             next_offset: 0,
             random_access_offsets: VecDeque::new(),
             generation: 0,
-            last_space_check: Instant::now() - FREE_SPACE_CHECK_INTERVAL,
         };
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
@@ -198,7 +190,6 @@ impl TimeshiftStore {
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
         state.unlimited = unlimited;
-        state.capture_stopped = false;
         if unlimited {
             remove_segment_files(&state.directory)?;
         }
@@ -235,9 +226,6 @@ impl TimeshiftStore {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         if state.generation != generation {
             return Err(TimeshiftError::StaleSession);
-        }
-        if state.capture_stopped {
-            return Err(TimeshiftError::CaptureStopped);
         }
 
         let original = bytes.len() as u64;
@@ -334,15 +322,6 @@ impl TimeshiftStore {
         self.state
             .lock()
             .map(|state| state.unlimited)
-            .map_err(|_| TimeshiftError::Poisoned)
-    }
-
-    /// True once optional disk-history capture has stopped at its free-space reserve.
-    /// Existing segments remain readable; no further bytes are written.
-    pub fn capture_stopped(&self) -> Result<bool, TimeshiftError> {
-        self.state
-            .lock()
-            .map(|state| state.capture_stopped)
             .map_err(|_| TimeshiftError::Poisoned)
     }
 
