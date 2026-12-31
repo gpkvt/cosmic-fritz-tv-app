@@ -52,6 +52,10 @@ struct PublishedFrame {
 
 struct SharedVideo {
     buffers: Mutex<Vec<Arc<std::sync::RwLock<AlignedBuffer>>>>,
+    // vmem's Prepare() copies pixels even when the lock callback returns
+    // null. This private scratch target is therefore always supplied when
+    // the UI-facing pool cannot accept a frame.
+    discard_buffer: Arc<std::sync::RwLock<AlignedBuffer>>,
     width: AtomicU64,
     height: AtomicU64,
     stride: AtomicU64,
@@ -64,6 +68,7 @@ struct CallbackFrame {
     width: u32,
     height: u32,
     stride: usize,
+    publish: bool,
 }
 
 /// Reuse only when the pool is the sole owner. The current published frame
@@ -153,6 +158,7 @@ mod video_format_tests {
     fn setup_pads_1080_line_buffers_without_changing_visible_dimensions() {
         let shared = Arc::new(SharedVideo {
             buffers: Mutex::new(Vec::new()),
+            discard_buffer: Arc::new(std::sync::RwLock::new(AlignedBuffer::zeroed(0))),
             width: AtomicU64::new(0),
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
@@ -192,6 +198,7 @@ mod video_format_tests {
     fn setup_rejects_unreasonable_frame_allocations() {
         let shared = Arc::new(SharedVideo {
             buffers: Mutex::new(Vec::new()),
+            discard_buffer: Arc::new(std::sync::RwLock::new(AlignedBuffer::zeroed(0))),
             width: AtomicU64::new(0),
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
@@ -430,6 +437,7 @@ impl VlcPlayer {
 
         let shared = Arc::new(SharedVideo {
             buffers: Mutex::new(Vec::with_capacity(3)),
+            discard_buffer: Arc::new(std::sync::RwLock::new(AlignedBuffer::zeroed(0))),
             width: AtomicU64::new(0),
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
@@ -1365,6 +1373,13 @@ unsafe extern "C" fn video_setup(
     *buffers = (0..3)
         .map(|_| Arc::new(std::sync::RwLock::new(AlignedBuffer::zeroed(size))))
         .collect();
+    // The fallback is never published to the UI. vmem's Prepare() always
+    // copies into the pointer returned by lock(), even if that callback
+    // returns null, so every valid callback invocation needs writable memory.
+    match shared.discard_buffer.write() {
+        Ok(mut discard) => *discard = AlignedBuffer::zeroed(size),
+        Err(_) => return 0,
+    }
     shared.width.store(width_value as u64, Ordering::Release);
     shared.height.store(height_value as u64, Ordering::Release);
     shared.stride.store(stride as u64, Ordering::Release);
@@ -1375,7 +1390,14 @@ unsafe extern "C" fn video_lock(
     opaque: *mut c_void,
     planes: *mut *mut c_void,
 ) -> *mut c_void {
-    if opaque.is_null() || planes.is_null() {
+    if planes.is_null() {
+        return ptr::null_mut();
+    }
+    // Never leave an uninitialized plane pointer behind. More importantly,
+    // never return null for a valid setup: VLC 3.0's vmem Prepare() does not
+    // check the lock callback result before calling picture_CopyPixels().
+    unsafe { *planes = ptr::null_mut() };
+    if opaque.is_null() {
         return ptr::null_mut();
     }
     let shared = unsafe { &*(opaque as *const SharedVideo) };
@@ -1385,47 +1407,61 @@ unsafe extern "C" fn video_lock(
     if width == 0 || height == 0 || stride == 0 {
         return ptr::null_mut();
     }
-    // A fixed three-buffer pool keeps video callback memory bounded. If the
-    // UI retains every buffer, drop this decoded frame instead of blocking.
-    // Keep the published-frame lock while choosing a spare buffer so a
-    // concurrent UI snapshot cannot acquire the frame between the refcount
-    // check and the write lock. Never overwrite the currently published frame.
-    let published = match shared.published.try_lock() {
-        Ok(published) => published,
-        Err(_) => return ptr::null_mut(),
-    };
-    let latest = published.latest.as_ref().map(|frame| &frame.pixels);
-    let buffers = match shared.buffers.try_lock() {
-        Ok(buffers) => buffers,
-        Err(_) => return ptr::null_mut(),
-    };
-    for buffer in buffers.iter() {
-        if latest.is_some_and(|latest| Arc::ptr_eq(latest, buffer))
-            || !callback_buffer_reusable(buffer)
-        {
-            continue;
-        }
-        let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> =
-            match buffer.try_write() {
-                Ok(guard) => guard,
-                Err(_) => continue,
-            };
-        // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
-        let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
-            unsafe { std::mem::transmute(guard) };
-        unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
-        return Box::into_raw(Box::new(CallbackFrame {
-            buffer: buffer.clone(),
-            _guard: guard,
-            width,
-            height,
-            stride,
-        }))
-        .cast();
-    }
-    ptr::null_mut()
-}
 
+    // Prefer a free UI-facing buffer. The published-frame lock prevents a
+    // concurrent snapshot from retaining the current frame between the
+    // refcount check and acquisition of its write lock.
+    if let Ok(published) = shared.published.try_lock() {
+        if let Ok(buffers) = shared.buffers.try_lock() {
+            let latest = published.latest.as_ref().map(|frame| &frame.pixels);
+            for buffer in buffers.iter() {
+                if latest.is_some_and(|latest| Arc::ptr_eq(latest, buffer))
+                    || !callback_buffer_reusable(buffer)
+                {
+                    continue;
+                }
+                let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> =
+                    match buffer.try_write() {
+                        Ok(guard) => guard,
+                        Err(_) => continue,
+                    };
+                // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
+                let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
+                    unsafe { std::mem::transmute(guard) };
+                unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
+                return Box::into_raw(Box::new(CallbackFrame {
+                    buffer: buffer.clone(),
+                    _guard: guard,
+                    width,
+                    height,
+                    stride,
+                    publish: true,
+                }))
+                .cast();
+            }
+        }
+    }
+
+    // The normal pool is busy or retained by the UI. Use a private scratch
+    // frame instead: vmem can complete its copy safely, then unlock/display
+    // discard it without exposing stale or partially-written pixels.
+    let guard = match shared.discard_buffer.write() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
+        unsafe { std::mem::transmute(guard) };
+    unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
+    Box::into_raw(Box::new(CallbackFrame {
+        buffer: shared.discard_buffer.clone(),
+        _guard: guard,
+        width,
+        height,
+        stride,
+        publish: false,
+    }))
+    .cast()
+}
 unsafe extern "C" fn video_unlock(
     opaque: *mut c_void,
     picture: *mut c_void,
@@ -1439,6 +1475,9 @@ unsafe extern "C" fn video_unlock(
     // Keep the callback frame (and its pixel buffer/write guard) alive until
     // display; freeing it here leaves vmem's subsequent pixel copy dangling.
     let frame = unsafe { &*(picture as *const CallbackFrame) };
+    if !frame.publish {
+        return;
+    }
     if let Ok(mut published) = shared.published.try_lock() {
         published.sequence = published.sequence.wrapping_add(1);
         published.last_frame_at = Some(Instant::now());
