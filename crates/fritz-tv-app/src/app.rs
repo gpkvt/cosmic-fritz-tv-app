@@ -3998,7 +3998,11 @@ impl cosmic::Application for TvApp {
                         }
                     }
                     self.status = if self.teletext_visible {
-                        "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
+                        if self.player.as_ref().is_some_and(Player::is_vlc_active) {
+                            "Teletext view enabled. Use the page navigation controls.".into()
+                        } else {
+                            "Teletext view enabled. Waiting for the broadcast page; use page and subpage controls to navigate.".into()
+                        }
                     } else {
                         "Live TV view restored.".into()
                     };
@@ -6937,7 +6941,7 @@ impl TvApp {
                     Message::PlaybackEngineChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings, including growing files. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection; GStreamer also exposes subpage selection."))
+            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings, including growing files. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection and transparency; GStreamer additionally supports subpage selection and teletext zoom."))
             .push(widget::text::title3("Timeshift"))
             .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
