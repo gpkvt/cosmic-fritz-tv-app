@@ -28,6 +28,10 @@ pub struct VideoFrame {
     /// Pixel aspect ratio from negotiated video caps (display width / stored width).
     pub par_n: u32,
     pub par_d: u32,
+    /// Original GStreamer presentation timestamp and duration. These remain
+    /// optional because live sources may not provide valid timestamps.
+    pub pts: Option<gst::ClockTime>,
+    pub duration: Option<gst::ClockTime>,
     /// Retain the GStreamer-owned frame buffer instead of copying every row
     /// into a newly allocated Vec on the streaming thread.
     pub buffer: gst::Buffer,
@@ -1455,6 +1459,8 @@ fn configure_video_sink(
                         fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
+                        pts: buffer.pts(),
+                        duration: buffer.duration(),
                         buffer: buffer.to_owned(),
                         stride,
                         offset,
