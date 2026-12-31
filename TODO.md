@@ -23,6 +23,14 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Review the remaining user-facing SAT>IP labels and update only those describing the tuner/source; retain SAT>IP where it accurately names the protocol.
 - [ ] Validate on the FRITZ!Box and live DVB-C streams: channel changes, packet interruptions, decoder recovery, A/V sync, recording while watching, playback of completed/growing recordings, pause/seek/live-edge and resume live TV.
 
+## Teletext and playback continuity
+
+- [ ] Add GPU-composited teletext zoom and transparent-background modes over the live video; do not assume GStreamer's `teletextdec` exposes a transparency property (its documented properties are page, subpage, font description and subtitle options).
+- [ ] Replace the teletext common-page buttons with one compact dropdown for standard pages (index, news, sport, weather, subtitles), retaining manual page entry and previous/next navigation.
+- [ ] Preserve teletext enabled state, selected page and subpage across temporary buffering/recovery; do not tear down or recreate the teletext decoder for a video-only recovery.
+- [ ] Separate decoded-video pipeline progress from UI frame presentation. Intentional appsink/UI frame drops or skipped presentation frames must not trigger rebuffer/reconnect while decoded frames continue arriving; retain transport-silence and genuine decoder-starvation recovery.
+- [ ] Add tests for recovery decisions with progressing decoder counters despite dropped/skipped frames, genuine decoder starvation, transport silence and cooldown; runtime-verify teletext overlay alpha/zoom and page persistence on DVB-C.
+
 ## Release preparation
 
 - [ ] Run the release verification gate from AGENTS.md: formatting, workspace checks, regression tests, Clippy and package build.
