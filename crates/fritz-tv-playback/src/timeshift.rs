@@ -638,8 +638,29 @@ impl TimeshiftWriter {
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
-                while let Ok((_sequence, bytes)) = receiver.recv() {
-                    match store.append_for_generation(generation, &bytes) {
+                // Coalesce small RTP payloads before touching the ring file.
+                // This keeps disk I/O off the receive thread and reduces lock,
+                // seek and write syscall frequency under sustained multiplex load.
+                const BATCH_BYTES: usize = 256 * 1024;
+                loop {
+                    let Ok((_sequence, first)) = receiver.recv() else {
+                        break;
+                    };
+                    let mut batch = Vec::with_capacity(BATCH_BYTES);
+                    batch.extend_from_slice(&first);
+                    let mut disconnected = false;
+                    while batch.len() < BATCH_BYTES {
+                        match receiver.try_recv() {
+                            Ok((_sequence, bytes)) => batch.extend_from_slice(&bytes),
+                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    match store.append_for_generation(generation, &batch) {
                         Ok(_) => {
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = None;
@@ -648,8 +669,7 @@ impl TimeshiftWriter {
                         Err(error) => {
                             let terminal = matches!(
                                 error,
-                                TimeshiftError::StaleSession
-                                    | TimeshiftError::Io(_)
+                                TimeshiftError::StaleSession | TimeshiftError::Io(_)
                             );
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk capture stopped: {error}"));
@@ -659,6 +679,9 @@ impl TimeshiftWriter {
                                 break;
                             }
                         }
+                    }
+                    if disconnected {
+                        break;
                     }
                 }
             })
