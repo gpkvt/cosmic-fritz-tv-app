@@ -25,11 +25,18 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ## Teletext and playback continuity
 
-- [ ] Add GPU-composited teletext zoom and transparent-background modes over the live video; do not assume GStreamer's `teletextdec` exposes a transparency property (its documented properties are page, subpage, font description and subtitle options).
-- [ ] Replace the teletext common-page buttons with one compact dropdown for standard pages (index, news, sport, weather, subtitles), retaining manual page entry and previous/next navigation.
-- [ ] Preserve teletext enabled state, selected page and subpage across temporary buffering/recovery; do not tear down or recreate the teletext decoder for a video-only recovery.
-- [ ] Separate decoded-video pipeline progress from UI frame presentation. Intentional appsink/UI frame drops or skipped presentation frames must not trigger rebuffer/reconnect while decoded frames continue arriving; retain transport-silence and genuine decoder-starvation recovery.
-- [ ] Add tests for recovery decisions with progressing decoder counters despite dropped/skipped frames, genuine decoder starvation, transport silence and cooldown; runtime-verify teletext overlay alpha/zoom and page persistence on DVB-C.
+### Implemented; awaiting local build and runtime verification
+
+- [ ] Teletext preview now composites the decoded teletext image over the live video. Zoom crops the teletext image from 1× to 2×; transparent mode keys near-black page-background pixels to alpha zero without modifying the live video frame.
+- [ ] Common teletext pages (index, news, sport, weather and subtitles) use one dropdown; direct page entry and previous/next remain available.
+- [ ] Automatic DVB-C recovery retains teletext visibility, selected page and subpage, and reapplies the selection to the replacement decoder.
+- [ ] Buffering and reconnect decisions use decoded frames reaching appsink, not only UI presentation cadence, so intentional sink drops or skipped UI frames do not independently trigger rebuffering.
+
+### Remaining validation
+
+- [ ] Add tests for recovery decisions with progressing decoder counters despite dropped/skipped frames, genuine decoder starvation, transport silence and cooldown.
+- [ ] Build and runtime-verify teletext alpha compositing, zoom, common-page selection and state restoration on DVB-C. Confirm black text/background edge cases in transparent mode.
+- [ ] Verify appsink progress counters remain a reliable decoder-health signal across supported GStreamer versions and that actual decoder starvation still recovers promptly.
 
 ## Release preparation
 
