@@ -560,7 +560,8 @@ unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: 
         if window.live_offset > 0 && stream.capture_started_at.is_none() {
             stream.capture_started_at = Some(Instant::now());
         }
-        let delay = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1).saturating_mul(3) / 8;
+        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let delay = bitrate.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
         let capture_age_ready = stream.capture_started_at
@@ -614,7 +615,8 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
         Ok(window) => window,
         Err(_) => return -1,
     };
-    let mandatory_delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+    let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+    let mandatory_delay = bitrate.saturating_mul(3) / 8;
     let delayed_live_edge = window.live_offset.saturating_sub(mandatory_delay);
     let bounded_target = offset.min(delayed_live_edge);
     match stream.cursor.seek_to(bounded_target) {
