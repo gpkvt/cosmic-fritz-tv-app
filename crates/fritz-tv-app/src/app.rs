@@ -1061,33 +1061,21 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
-            // Keep navigation first, then the live preview, then the selected
-            // workspace. Tab content never obscures the video surface.
-            let mut right = widget::column::with_capacity(3)
-                .push(toolbar);
-            if self.playback_active && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active) {
-                let live_video: Element<'_, Message> = if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true, self.video_adjustments())
-                } else {
-                    widget::container(cosmic::iced::widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into()
-                };
-                right = right.push(widget::container(live_video)
+            // Keep the live picture fullscreen behind the non-TV workspaces.
+            // Navigation and page content sit on a translucent COSMIC glass
+            // surface, so browsing tabs never tears down or resizes playback.
+            let right = widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(widget::container(main)
                     .width(Length::Fill)
-                    .height(Length::Fixed(260.0)));
-            }
-            right = right.push(widget::container(main)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(12)
-                .style(|_| widget::container::Style::default()
-                    .background(glass_background(0.50)))
-                .align_y(Alignment::Start))
+                    .height(Length::Fill)
+                    .padding(12)
+                    .style(|_| widget::container::Style::default()
+                        .background(glass_background(0.50)))
+                    .align_y(Alignment::Start))
                 .spacing(0)
                 .height(Length::Fill);
-            widget::row::with_capacity(2)
+            let workspace: Element<'_, Message> = widget::row::with_capacity(2)
                 .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
                     .width(Length::Fixed(196.0))
                     .height(Length::Fill))
@@ -1096,6 +1084,38 @@ impl cosmic::Application for TvApp {
                     .height(Length::Fill)
                     .padding([0, 0, 0, 12]))
                 .spacing(0)
+                .height(Length::Fill)
+                .into();
+            let video_background: Element<'_, Message> = if self.playback_active
+                && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
+            {
+                if let Some(frame) = &self.video_frame {
+                    video_shader_view(frame, true, self.video_adjustments())
+                } else {
+                    widget::container(cosmic::iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                }
+            } else {
+                widget::container(cosmic::iced::widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|_| widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgb(0.035, 0.045, 0.055)
+                        )))
+                    .into()
+            };
+            cosmic::iced::widget::Stack::new()
+                .push(video_background)
+                .push(widget::container(workspace)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(10)
+                    .style(|_| widget::container::Style::default()
+                        .background(glass_background(0.32))))
+                .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
         };
