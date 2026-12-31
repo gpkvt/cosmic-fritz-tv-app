@@ -287,6 +287,11 @@ struct Api {
     player_is_playing: unsafe extern "C" fn(*mut c_void) -> c_int,
     player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     player_audio_set_mute: unsafe extern "C" fn(*mut c_void, bool),
+    player_set_equalizer: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+    equalizer_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    equalizer_release: Option<unsafe extern "C" fn(*mut c_void)>,
+    equalizer_set_preamp: Option<unsafe extern "C" fn(*mut c_void, f32) -> c_int>,
+    equalizer_set_amp: Option<unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int>,
     video_set_teletext: unsafe extern "C" fn(*mut c_void, c_int),
     video_toggle_teletext: unsafe extern "C" fn(*mut c_void),
     video_get_aspect_ratio: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
@@ -339,6 +344,11 @@ impl Api {
                 player_is_playing: symbol(&library, b"libvlc_media_player_is_playing\0")?,
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
+                player_set_equalizer: library.get::<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>(b"libvlc_media_player_set_equalizer\0").ok().map(|symbol| *symbol),
+                equalizer_new: library.get::<unsafe extern "C" fn() -> *mut c_void>(b"libvlc_audio_equalizer_new\0").ok().map(|symbol| *symbol),
+                equalizer_release: library.get::<unsafe extern "C" fn(*mut c_void)>(b"libvlc_audio_equalizer_release\0").ok().map(|symbol| *symbol),
+                equalizer_set_preamp: library.get::<unsafe extern "C" fn(*mut c_void, f32) -> c_int>(b"libvlc_audio_equalizer_set_preamp\0").ok().map(|symbol| *symbol),
+                equalizer_set_amp: library.get::<unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int>(b"libvlc_audio_equalizer_set_amp_at_index\0").ok().map(|symbol| *symbol),
                 video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
                 video_toggle_teletext: symbol(&library, b"libvlc_toggle_teletext\0")?,
                 video_get_aspect_ratio: symbol(&library, b"libvlc_video_get_aspect_ratio\0")?,
@@ -791,6 +801,45 @@ impl VlcPlayer {
 
     pub fn set_muted(&self, muted: bool) {
         unsafe { (self.api.player_audio_set_mute)(self.player, muted) };
+    }
+
+    /// Apply the native libVLC ten-band graphic equalizer. The equalizer
+    /// object is copied by libVLC when attached to the player and can then be
+    /// released immediately.
+    pub fn set_equalizer(
+        &self,
+        enabled: bool,
+        preamp_db: f32,
+        bands_db: &[f32; 10],
+    ) -> Result<(), VlcError> {
+        let (Some(set_player), Some(new), Some(release), Some(set_preamp), Some(set_amp)) = (
+            self.api.player_set_equalizer,
+            self.api.equalizer_new,
+            self.api.equalizer_release,
+            self.api.equalizer_set_preamp,
+            self.api.equalizer_set_amp,
+        ) else {
+            return Err(VlcError::Unavailable("libVLC equalizer API is unavailable".into()));
+        };
+        if !enabled {
+            let result = unsafe { set_player(self.player, ptr::null_mut()) };
+            return if result == 0 { Ok(()) } else { Err(VlcError::Start) };
+        }
+        let equalizer = unsafe { new() };
+        if equalizer.is_null() {
+            return Err(VlcError::PlayerCreation);
+        }
+        let mut valid = unsafe { set_preamp(equalizer, preamp_db.clamp(-20.0, 20.0)) == 0 };
+        for (index, gain) in bands_db.iter().enumerate() {
+            valid &= unsafe { set_amp(equalizer, gain.clamp(-20.0, 20.0), index as u32) == 0 };
+        }
+        let result = if valid {
+            unsafe { set_player(self.player, equalizer) }
+        } else {
+            -1
+        };
+        unsafe { release(equalizer) };
+        if result == 0 { Ok(()) } else { Err(VlcError::Start) }
     }
 
     pub fn is_playing(&self) -> bool {
