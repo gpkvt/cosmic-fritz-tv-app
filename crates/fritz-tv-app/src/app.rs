@@ -3453,24 +3453,16 @@ impl cosmic::Application for TvApp {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
-                                        if reconnecting {
-                                            player.set_teletext_page(
-                                                retained_teletext_page
-                                                    .parse::<u16>()
-                                                    .unwrap_or(100),
-                                            );
-                                            player.set_teletext_subpage(
-                                                retained_teletext_subpage
-                                                    .trim()
-                                                    .parse::<i32>()
-                                                    .unwrap_or(-1),
-                                            );
-                                        }
                                         if self.teletext_visible {
                                             player.set_teletext_page(
                                                 self.teletext_page.parse::<u16>().unwrap_or(100),
                                             );
+                                            player.set_teletext_subpage(
+                                                self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1),
+                                            );
                                             player.set_teletext_transparent(self.teletext_transparent);
+                                        } else {
+                                            player.set_teletext_page(0);
                                         }
                                         let url = parsed_url.expect("parsed SAT>IP URL exists");
                                         let host = url.host_str().unwrap_or_default().to_owned();
