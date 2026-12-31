@@ -190,3 +190,33 @@ impl EngineOutputSink for EngineOutputRouter {
         }
     }
 }
+
+
+/// Interface for downstream processing plugins (transcription, translation,
+/// subtitle conversion, analytics). Implementations must accept input quickly
+/// and use their own bounded work queue; expensive inference belongs on their
+/// worker thread, never in the upstream media callback.
+pub trait EngineOutputProcessor: Send + Sync {
+    fn accepts(&self) -> &'static [EngineOutputKind];
+    fn try_process(&self, input: EngineOutput) -> PublishResult;
+}
+
+/// Adapts a processing plugin to the common router sink contract.
+pub struct ProcessorSink<P: EngineOutputProcessor> {
+    processor: Arc<P>,
+}
+
+impl<P: EngineOutputProcessor> ProcessorSink<P> {
+    pub fn new(processor: Arc<P>) -> Self {
+        Self { processor }
+    }
+}
+
+impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
+    fn try_publish(&self, output: EngineOutput) -> PublishResult {
+        if !self.processor.accepts().contains(&output.kind()) {
+            return PublishResult::Dropped;
+        }
+        self.processor.try_process(output)
+    }
+}
