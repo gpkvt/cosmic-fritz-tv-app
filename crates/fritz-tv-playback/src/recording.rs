@@ -252,6 +252,22 @@ mod tests {
     }
 
     #[test]
+    fn cloned_cursor_has_an_independent_file_position() {
+        let path = temp_path();
+        let mut data = Vec::new();
+        data.extend_from_slice(&packet(false, 0x11));
+        data.extend_from_slice(&packet(false, 0x22));
+        data.extend_from_slice(&packet(false, 0x33));
+        fs::write(&path, data).unwrap();
+        let mut cursor = RecordingCursor::open(&path, 8_000_000).unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap()[10], 0x11);
+        let mut clone = cursor.try_clone().unwrap();
+        assert_eq!(cursor.read_next(188).unwrap().unwrap()[10], 0x22);
+        assert_eq!(clone.read_next(188).unwrap().unwrap()[10], 0x22);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn seek_prefers_preceding_random_access_packet() {
         let path = temp_path();
         let mut data = Vec::new();
