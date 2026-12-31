@@ -312,6 +312,7 @@ impl TsInput {
     }
 
     /// Transfer an owned timeshift read buffer to GStreamer without copying it.
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_ts_owned(&self, transport_bytes: Vec<u8>) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::MpegTs {
             return Err(PlaybackError::Stream("MPEG-TS input is not enabled for this pipeline".into()));
@@ -390,6 +391,9 @@ impl Player {
         self.start_transport_stream(0, false)
     }
 
+    // Keep the pipeline element assembly and optional instrumentation structure
+    // unchanged; these Clippy suggestions are stylistic only.
+    #[allow(clippy::needless_borrows_for_generic_args, clippy::collapsible_if)]
     fn start_transport_stream(
         &mut self,
         network_buffer_ms: u32,
@@ -889,6 +893,7 @@ impl Player {
         }
     }
 
+    #[allow(clippy::collapsible_if)]
     pub fn take_diagnostics(&self) -> Vec<String> {
         let mut entries = self.diagnostics.lock().map(|mut entries| std::mem::take(&mut *entries)).unwrap_or_default();
         let report_due = self.last_pipeline_report.lock().map(|mut last| {
