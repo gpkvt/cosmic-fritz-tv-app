@@ -7078,7 +7078,7 @@ impl TvApp {
                     Message::PlaybackEngineChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings, including growing files. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection and transparency; GStreamer additionally supports subpage selection and teletext zoom."))
+            .push(widget::text::caption("VLC is the default engine for playlist streams, DVB-C timeshift playback, PiP and recordings, including growing files. GStreamer remains available as an alternative. VLC supports teletext page selection and transparency; GStreamer additionally supports subpage selection and teletext zoom."))
             .push(widget::text::title3("Timeshift"))
             .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
@@ -9429,7 +9429,7 @@ fn load_playback_engine() -> String {
         .and_then(|dir| std::fs::read_to_string(dir.join("playback-engine")).ok())
         .map(|value| value.trim().to_owned())
         .filter(|value| matches!(value.as_str(), "GStreamer" | "VLC" | "Automatic"))
-        .unwrap_or_else(|| "GStreamer".to_owned())
+        .unwrap_or_else(|| "VLC".to_owned())
 }
 
 fn save_playback_engine(engine: &str) -> Result<(), String> {
