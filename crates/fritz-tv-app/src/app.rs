@@ -7372,7 +7372,7 @@ fn status_row(
     const SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
     // Recalculate truncation from the live layout width on every resize.
     let width_chars = (available_width.max(0.0) / 7.2).floor() as usize;
-    let compact_status = truncate_status(status, width_chars.saturating_sub(22).max(8));
+    let compact_status = truncate_status(status, width_chars.saturating_sub(32).max(8));
     let detail_chars = width_chars.saturating_sub(18).max(12) / 2;
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
     let compact_frames = truncate_status(frame_detail, detail_chars);
