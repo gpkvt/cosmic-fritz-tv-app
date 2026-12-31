@@ -9433,6 +9433,7 @@ async fn run_satip_stream(
         ));
     }
     let mut received_packets = 0u64;
+    let mut timeshift_sequence = 0u64;
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
@@ -9813,12 +9814,15 @@ async fn run_satip_stream(
                     // to invalidate the previous window before later packets.
                     let reordered = rtp_reorder.push(packet.sequence_number, transport_stream);
                     if reordered.discontinuity {
+                        timeshift_sequence = timeshift_sequence.wrapping_add(1);
                         if let Ok(mut entries) = satip_log.lock() {
                             entries.push("Timeshift capture detected an RTP sequence gap; retained rewind history is preserved.".into());
                         }
                     }
                     for payload in reordered.payloads {
-                        match writer.try_append(&payload) {
+                        let sequence = timeshift_sequence;
+                        timeshift_sequence = timeshift_sequence.wrapping_add(1);
+                        match writer.try_append(sequence, &payload) {
                             Ok(true) => {}
                             Ok(false) => {
                                 timeshift_queue_drops = timeshift_queue_drops.saturating_add(1);
