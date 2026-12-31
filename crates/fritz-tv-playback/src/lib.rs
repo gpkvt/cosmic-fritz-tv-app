@@ -714,6 +714,14 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter")
             .name("video_caps")
             .build()?;
+        // Schedule video against the pipeline clock before handing frames to
+        // the UI. Keep appsink itself non-blocking: the upstream one-frame
+        // leaky queue absorbs clock waits and discards stale decoded frames.
+        // This keeps video on the audio sink's clock without letting UI sample
+        // delivery back-pressure the decoder or SAT>IP receive path.
+        let video_clock_sync = gst::ElementFactory::make("clocksync")
+            .name("video_clock_sync")
+            .build()?;
         let video_sink = gst_app::AppSink::builder()
             .name("video_sink")
             .caps(
@@ -854,6 +862,7 @@ impl Player {
             &video_output_queue,
             &video_convert,
             &video_caps,
+            &video_clock_sync,
             &video_sink_element,
             &audio_queue,
             &audio_decode,
@@ -892,7 +901,8 @@ impl Player {
         deinterlace.link(&video_output_queue)?;
         video_output_queue.link(&video_convert)?;
         video_convert.link(&video_caps)?;
-        video_caps.link(&video_sink_element)?;
+        video_caps.link(&video_clock_sync)?;
+        video_clock_sync.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
         audio_convert.link(&audio_resample)?;
         audio_resample.link(&volume)?;
