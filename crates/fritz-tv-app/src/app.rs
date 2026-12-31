@@ -3266,22 +3266,19 @@ impl cosmic::Application for TvApp {
                 let pip_bitrate_bps = Arc::new(AtomicU64::new(8_000_000));
                 let input = if self.playback_engine == "VLC" {
                     match pip_store.as_ref().and_then(|store| TimeshiftCursor::at_oldest(store.clone()).ok()) {
-                        Some(cursor) => pip_player.play_timeshift_vlc(cursor, pip_bitrate_bps.clone()).map(|_| None),
+                        Some(cursor) => pip_player.play_timeshift_vlc(cursor, pip_bitrate_bps.clone()),
                         None => Err(fritz_tv_playback::PlaybackError::Stream("Could not initialise the PiP timeshift cursor.".into())),
                     }
                 } else {
                     match pip_store.as_ref().and_then(|store| TimeshiftCursor::at_live_edge(store.clone()).ok()) {
-                        Some(cursor) => pip_player.play_timeshift_gstreamer(cursor, pip_bitrate_bps.clone()).map(|_| None),
+                        Some(cursor) => pip_player.play_timeshift_gstreamer(cursor, pip_bitrate_bps.clone()),
                         None => Err(fritz_tv_playback::PlaybackError::Stream("Could not initialise the PiP timeshift cursor.".into())),
                     }
                 };
-                let input = match input {
-                    Ok(input) => input,
-                    Err(error) => {
-                        self.status = format!("Could not start PiP decoder: {error}");
-                        return Task::none();
-                    }
-                };
+                if let Err(error) = input {
+                    self.status = format!("Could not start PiP decoder: {error}");
+                    return Task::none();
+                }
                 pip_player.set_volume(0.0);
                 pip_player.set_muted(true);
                 if let Some(stop) = self.pip_stop.take() {
