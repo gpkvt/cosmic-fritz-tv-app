@@ -125,7 +125,7 @@ impl TimeshiftStore {
             next_offset: 0,
             random_access_offsets: VecDeque::new(),
             generation: 0,
-            last_space_check: Instant::now(),
+            last_space_check: Instant::now() - FREE_SPACE_CHECK_INTERVAL,
         };
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
