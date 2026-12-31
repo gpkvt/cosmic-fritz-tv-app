@@ -1150,10 +1150,12 @@ impl cosmic::Application for TvApp {
                 .spacing(0)
                 .height(Length::Fill)
                 .into();
+            // The common outer view container already supplies the 10px
+            // page inset. Do not add a second inset here: Live TV uses that
+            // same outer spacing, so every tab aligns to the same viewport.
             widget::container(workspace)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(10)
                 .style(|_| widget::container::Style::default()
                     .background(glass_background(0.32)))
                 .into()
