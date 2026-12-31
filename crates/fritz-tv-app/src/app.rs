@@ -4759,29 +4759,24 @@ impl TvApp {
                 return Some(Err(error.to_string()));
             }
             Some((|| {
-                if let Some(player) = &self.player
+                let position = if let Some(player) = &self.player
                     && player.is_vlc_active()
-                    && let Some((offset, _, _, _)) = player.timeshift_progress()
                 {
-                    cursor.seek_to(offset).map_err(|error| error.to_string())?;
-                }
-                let window = cursor.window().map_err(|error| error.to_string())?;
-                let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
-                let requested = if seconds < 0 {
-                    cursor.offset().saturating_sub(delta)
+                    player.seek_timeshift_relative(seconds)
+                        .map_err(|error| error.to_string())?
                 } else {
-                    cursor.offset().saturating_add(delta)
+                    let window = cursor.window().map_err(|error| error.to_string())?;
+                    let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
+                    let requested = if seconds < 0 {
+                        cursor.offset().saturating_sub(delta)
+                    } else {
+                        cursor.offset().saturating_add(delta)
+                    };
+                    cursor.seek_to(
+                        requested.min(window.live_offset.saturating_sub(minimum_live_delay))
+                    ).map_err(|error| error.to_string())?
                 };
-                let position = cursor.seek_to(
-                    requested.min(window.live_offset.saturating_sub(minimum_live_delay))
-                ).map_err(|error| error.to_string())?;
-                if let Some(player) = &self.player
-                    && player.is_vlc_active()
-                {
-                    let actual = player.seek_timeshift_bytes(position)
-                        .map_err(|error| error.to_string())?;
-                    cursor.seek_to(actual).map_err(|error| error.to_string())?;
-                }
+                cursor.seek_to(position).map_err(|error| error.to_string())?;
                 Ok::<u64, String>(cursor.behind_live_seconds(bitrate))
             })())
         });
