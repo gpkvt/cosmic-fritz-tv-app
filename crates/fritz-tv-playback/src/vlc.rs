@@ -150,7 +150,7 @@ mod video_format_tests {
     use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
     #[test]
-    fn setup_preserves_source_dimensions_and_aligns_stride() {
+    fn setup_pads_1080_line_buffers_without_changing_visible_dimensions() {
         let shared = Arc::new(SharedVideo {
             buffers: Mutex::new(Vec::new()),
             width: AtomicU64::new(0),
@@ -161,7 +161,7 @@ mod video_format_tests {
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
         let mut width = 720u32;
-        let mut height = 576u32;
+        let mut height = 1080u32;
         let mut pitch = 0u32;
         let mut lines = 0u32;
         let count = unsafe {
@@ -176,13 +176,16 @@ mod video_format_tests {
         };
         assert_eq!(count, 3);
         assert_eq!(chroma, [b'R' as i8, b'G' as i8, b'B' as i8, b'A' as i8]);
-        assert_eq!((width, height), (720, 576));
+        assert_eq!((width, height), (720, 1080));
         assert_eq!(pitch, 2880);
-        assert_eq!(lines, 576);
+        assert_eq!(lines, 1088);
         assert_eq!(shared.width.load(std::sync::atomic::Ordering::Acquire), 720);
-        assert_eq!(shared.height.load(std::sync::atomic::Ordering::Acquire), 576);
+        assert_eq!(shared.height.load(std::sync::atomic::Ordering::Acquire), 1080);
         assert_eq!(shared.stride.load(std::sync::atomic::Ordering::Acquire), 2880);
         assert_eq!(shared.buffers.lock().unwrap().len(), 3);
+        assert!(shared.buffers.lock().unwrap().iter().all(|buffer| {
+            buffer.read().unwrap().len() == 2880 * 1088
+        }));
     }
 
     #[test]
@@ -1338,14 +1341,22 @@ unsafe extern "C" fn video_setup(
         Some(value) => value & !31,
         None => return 0,
     };
-    let size = match (stride as usize).checked_mul(height_value as usize) {
+    // VLC's optimized pixel-copy paths may read padded scanlines. The
+    // format callback contract recommends line counts, like pitches, be
+    // multiples of 32. Keep the visible height unchanged, but allocate and
+    // report enough padded lines for those vectorized paths.
+    let padded_lines = match height_value.checked_add(31) {
+        Some(value) => value & !31,
+        None => return 0,
+    };
+    let size = match (stride as usize).checked_mul(padded_lines as usize) {
         Some(value) if value <= 64 * 1024 * 1024 => value,
         _ => return 0,
     };
     unsafe {
         ptr::copy_nonoverlapping(RGBA.as_ptr().cast::<c_char>(), chroma, 4);
         *pitches = stride;
-        *lines = height_value;
+        *lines = padded_lines;
     }
     let mut buffers = match shared.buffers.lock() {
         Ok(buffers) => buffers,
