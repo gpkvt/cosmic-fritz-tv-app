@@ -143,7 +143,7 @@ mod tests {
         guide.insert(programme("2", 200, 300, "Evening News"));
         guide.insert(programme("1", 100, 200, "Morning News"));
         assert_eq!(guide.now("news", 250).unwrap().id, "2");
-        assert_eq!(guide.next("news", 150).unwrap().id, "1");
+        assert_eq!(guide.next("news", 150).unwrap().id, "2");
         assert_eq!(guide.search("evening").len(), 1);
     }
 
