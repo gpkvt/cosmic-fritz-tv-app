@@ -625,9 +625,7 @@ impl Player {
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
         self.ensure_gstreamer()?;
-        if let Some(player) = self.vlc_player.as_mut() {
-            player.stop();
-        }
+        self.stop_vlc_plugin();
         self.using_vlc = false;
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
         if let Some(pipeline) = self.ts_pipeline.take() {
@@ -671,9 +669,7 @@ impl Player {
         rtp_source: bool,
     ) -> Result<TsInput, PlaybackError> {
         self.ensure_gstreamer()?;
-        if let Some(player) = self.vlc_player.as_mut() {
-            player.stop();
-        }
+        self.stop_vlc_plugin();
         self.using_vlc = false;
         // Recreate the MPEG-TS pipeline for each tuned service. A flush of
         // appsrc alone does not reliably reset tsdemux's program state and
@@ -1244,73 +1240,63 @@ impl Player {
     }
 
     pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
-        self.using_vlc.then(|| self.vlc_player.as_ref()?.timeshift_progress()).flatten()
+        if !self.using_vlc { return None; }
+        self.vlc_session.as_ref()?.lock().ok()?.timeshift_progress()
     }
 
     pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, PlaybackError> {
-        if !self.using_vlc {
-            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
-        }
-        self.vlc_player.as_ref()
-            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
+        self.vlc_session.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_timeshift_relative(seconds)
-            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
-        if !self.using_vlc {
-            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
-        }
-        self.vlc_player.as_ref()
-            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
+        self.vlc_session.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_timeshift_bytes(offset)
-            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     pub fn recording_progress(&self) -> Option<(u64, u64, u64)> {
-        self.using_vlc.then(|| self.vlc_player.as_ref()?.recording_progress()).flatten()
+        if !self.using_vlc { return None; }
+        self.vlc_session.as_ref()?.lock().ok()?.recording_progress()
     }
 
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
-        if !self.using_vlc {
-            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
-        }
-        self.vlc_player.as_ref()
-            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
+        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
+        self.vlc_session.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_recording_bytes(offset)
-            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     pub fn seek_media_ms(&self, position: u64) -> Result<(), PlaybackError> {
-        if !self.using_vlc {
-            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
-        }
-        self.vlc_player.as_ref()
-            .ok_or_else(|| PlaybackError::Vlc("libVLC player is unavailable".into()))?
-            .seek_ms(position);
-        Ok(())
+        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
+        self.vlc_session.as_ref()
+            .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+            .seek_ns(position.saturating_mul(1_000_000))
     }
 
     pub fn media_position_ms(&self) -> Option<u64> {
-        self.using_vlc.then(|| self.vlc_player.as_ref()?.position_ms()).flatten()
+        self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_position_ms()).flatten()
     }
 
     pub fn media_duration_ms(&self) -> Option<u64> {
-        self.using_vlc.then(|| self.vlc_player.as_ref()?.duration_ms()).flatten()
+        self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_duration_ms()).flatten()
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
         if self.using_vlc {
-            if let Some(player) = &self.vlc_player {
-                player.set_paused(paused);
-                return Ok(());
-            }
+            return self.vlc_session.as_ref()
+                .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .set_paused(paused);
         }
-        let state = if paused {
-            gst::State::Paused
-        } else {
-            gst::State::Playing
-        };
+        let state = if paused { gst::State::Paused } else { gst::State::Playing };
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(state)?;
         } else if let Some(playbin) = &self.playbin {
