@@ -9294,6 +9294,12 @@ async fn run_satip_stream(
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
 ) -> Result<(), String> {
+    let store = timeshift_store
+        .clone()
+        .ok_or_else(|| "Mandatory timeshift storage is unavailable; refusing direct playback".to_owned())?;
+    if timeshift_writer.is_none() {
+        return Err("Mandatory timeshift writer is unavailable; refusing direct playback".into());
+    }
     let mut addresses = tokio::net::lookup_host((host.as_str(), port))
         .await
         .map_err(|error| format!("Could not resolve DVB-C tuner server: {error}"))?;
@@ -9379,18 +9385,13 @@ async fn run_satip_stream(
     // and disk writing continue independently on this async receive task and
     // the writer worker.
     let reader_stop = Arc::new(AtomicBool::new(false));
-    let store = timeshift_store
-        .clone()
-        .ok_or_else(|| "Mandatory timeshift storage is unavailable; refusing direct playback".to_owned())?;
-    if timeshift_writer.is_none() {
-        return Err("Mandatory timeshift writer is unavailable; refusing direct playback".into());
-    }
     let cursor = TimeshiftCursor::at_oldest(store.clone())
         .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
     if let Ok(mut slot) = timeshift_cursor.lock() {
         *slot = Some(cursor);
     }
     let reader_input = input.clone();
+    let reader_progress = progress.clone();
     let reader_stop_thread = reader_stop.clone();
     let reader_cursor = timeshift_cursor.clone();
     std::thread::Builder::new()
@@ -9401,6 +9402,7 @@ async fn run_satip_stream(
             let mut last_sample_at = Instant::now();
             let mut last_sample_offset = 0u64;
             let mut estimated_bytes_per_second = 0.0f64;
+            let mut first_data_at: Option<Instant> = None;
             let mut started = false;
             while !reader_stop_thread.load(Ordering::Acquire) {
                 let now = Instant::now();
@@ -9411,6 +9413,9 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
+                if window.live_offset > 0 && first_data_at.is_none() {
+                    first_data_at = Some(now);
+                }
                 if now.duration_since(last_sample_at) >= Duration::from_millis(250) {
                     let elapsed = now.duration_since(last_sample_at).as_secs_f64();
                     let received = window.live_offset.saturating_sub(last_sample_offset);
@@ -9441,11 +9446,17 @@ async fn run_satip_stream(
                 let required_delay_bytes =
                     (estimated_bytes_per_second * START_DELAY.as_secs_f64()) as u64;
                 if !started {
-                    if buffered_bytes < required_delay_bytes {
+                    let capture_age = first_data_at.map(|at| now.duration_since(at));
+                    if capture_age.is_none_or(|age| age < START_DELAY)
+                        || buffered_bytes < required_delay_bytes
+                    {
                         std::thread::sleep(Duration::from_millis(10));
                         continue;
                     }
                     started = true;
+                    if let Ok(mut slot) = reader_progress.lock() {
+                        *slot = Some("3-second timeshift delay ready; delayed playback started.".into());
+                    }
                 }
                 // Pace from the capture edge, not by draining disk as fast as
                 // possible. This keeps the decoder input approximately 3 seconds
