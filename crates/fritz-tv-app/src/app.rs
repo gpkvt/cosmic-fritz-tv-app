@@ -4219,6 +4219,23 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
+                if self.timeshift_unlimited
+                    && self
+                        .timeshift_store
+                        .as_ref()
+                        .is_some_and(|store| store.unlimited().is_ok_and(|unlimited| !unlimited))
+                {
+                    self.timeshift_unlimited = false;
+                    let _ = save_timeshift_unlimited(false);
+                    self.status = "Unlimited timeshift stopped at 25 GiB free; continuing with the configured circular buffer.".into();
+                    self.log_entries.push(format!(
+                        "{}  Unlimited timeshift reached the 25 GiB free-space reserve; switched to bounded circular storage.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                    ));
+                    if self.log_entries.len() > 500 {
+                        self.log_entries.drain(..self.log_entries.len() - 500);
+                    }
+                }
                 let vlc_satip_active = self
                     .selected_channel
                     .and_then(|index| self.tv_channels.get(index))
@@ -7031,7 +7048,7 @@ impl TvApp {
         } else {
             widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_unlimited).on_toggle(Message::SetTimeshiftUnlimited))
-                .push(widget::text::body("Unlimited HDD timeshift (retain history until disk space runs out)"))
+                .push(widget::text::body("Unlimited HDD timeshift (automatically switches to circular storage at 25 GiB free)"))
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .into()
@@ -7063,7 +7080,7 @@ impl TvApp {
             .push(widget::text::caption(if self.timeshift_ram {
                 "Every DVB-C channel starts after a 3-second capture delay. RAM timeshift uses a bounded temporary cache in /dev/shm; it is lost when the app or system stops. Ensure /dev/shm has enough free space."
             } else if self.timeshift_unlimited {
-                "Every DVB-C channel starts after a 3-second capture delay. Unlimited HDD mode keeps all captured history for the current channel session without circular overwrite. It can consume all free space on the selected filesystem; disable it to return to the configured circular limit."
+                "Every DVB-C channel starts after a 3-second capture delay. Unlimited HDD mode retains history until only 25 GiB remain free, then automatically switches to the configured bounded circular buffer. RAM mode remains bounded."
             } else {
                 "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a bounded circular cache; old transport data is overwritten as the ring fills. Changes apply on the next channel tune."
             }))
