@@ -5334,9 +5334,9 @@ fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::
     let mut model = cosmic::widget::segmented_button::Model::builder();
     let mut pages = vec![
         ("video-display-symbolic", "Live TV", Page::Tv),
-        ("view-calendar-symbolic", "Guide", Page::Guide),
+        ("x-office-calendar-symbolic", "Guide", Page::Guide),
         ("media-record-symbolic", "Recordings", Page::Recordings),
-        ("view-text-symbolic", "TXT", Page::Teletext),
+        ("text-x-generic-symbolic", "TXT", Page::Teletext),
         ("preferences-system-symbolic", "Settings", Page::Settings),
     ];
     if log_visible { pages.push(("utilities-terminal-symbolic", "Log", Page::Log)); }
