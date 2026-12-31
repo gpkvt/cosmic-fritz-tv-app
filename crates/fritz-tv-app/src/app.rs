@@ -122,6 +122,7 @@ pub enum Message {
     VolumeUp,
     ToggleTeletext,
     TeletextPageChanged(String),
+    TeletextCommonPageChanged(String),
     TeletextSubpageChanged(String),
     SetTeletextPage(u16),
     ApplyTeletextSubpage,
@@ -2666,6 +2667,14 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::TeletextPageChanged(page) => self.teletext_page = page,
+            Message::TeletextCommonPageChanged(label) => {
+                let page = label.rsplit_once(' ').and_then(|(_, number)| number.parse::<u16>().ok());
+                if let Some(page) = page.filter(|page| (100..=899).contains(page)) {
+                    self.teletext_page = page.to_string();
+                    if let Some(player) = &self.player { player.set_teletext_page(page); }
+                    self.status = format!("Teletext page {page:03}.");
+                }
+            }
             Message::TeletextSubpageChanged(subpage) => self.teletext_subpage = subpage,
             Message::SetTeletextPage(page) => {
                 if (100..=899).contains(&page) {
@@ -3796,7 +3805,22 @@ impl TvApp {
     }
 
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
-        widget::row::with_capacity(10)
+        let common_pages = vec![
+            "Index 100".to_owned(),
+            "News 200".to_owned(),
+            "Sport 300".to_owned(),
+            "Weather 400".to_owned(),
+            "Subtitles 888".to_owned(),
+        ];
+        let selected_common_page = match self.teletext_page.parse::<u16>().ok() {
+            Some(100) => Some("Index 100".to_owned()),
+            Some(200) => Some("News 200".to_owned()),
+            Some(300) => Some("Sport 300".to_owned()),
+            Some(400) => Some("Weather 400".to_owned()),
+            Some(888) => Some("Subtitles 888".to_owned()),
+            _ => None,
+        };
+        widget::row::with_capacity(8)
             .push(widget::button::text("TV").on_press(Message::ToggleTeletext))
             .push(widget::button::text("−").on_press(Message::TeletextPreviousPage))
             .push(widget::text_input("Page", &self.teletext_page)
@@ -3806,15 +3830,9 @@ impl TvApp {
                 self.teletext_page.trim().parse::<u16>().ok()
                     .filter(|page| (100..=899).contains(page))
                     .map(Message::SetTeletextPage).unwrap_or(Message::Noop)))
-            .push(widget::button::text("Index 100").on_press(Message::TeletextHome))
-            .push(widget::button::text("News 200").on_press(Message::SetTeletextPage(200)))
-            .push(widget::button::text("Sport 300").on_press(Message::SetTeletextPage(300)))
-            .push(widget::button::text("Weather 400").on_press(Message::SetTeletextPage(400)))
-            .push(widget::button::text("Subtitles 888").on_press(Message::SetTeletextPage(888)))
-            .push(widget::button::text("Red").on_press(Message::SetTeletextPage(100)))
-            .push(widget::button::text("Green").on_press(Message::SetTeletextPage(200)))
-            .push(widget::button::text("Yellow").on_press(Message::SetTeletextPage(300)))
-            .push(widget::button::text("Blue").on_press(Message::SetTeletextPage(400)))
+            .push(cosmic::iced::widget::pick_list(
+                common_pages, selected_common_page, Message::TeletextCommonPageChanged,
+            ).placeholder("Common pages").width(Length::Fixed(160.0)))
             .spacing(5)
             .into()
     }
