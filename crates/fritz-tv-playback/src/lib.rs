@@ -1153,6 +1153,16 @@ impl Player {
         }
     }
 
+    /// Age of the latest buffer reaching the appsink pad, timestamped directly
+    /// on the GStreamer streaming thread using a lock-free monotonic clock.
+    pub fn appsink_age(&self) -> Option<Duration> {
+        let last = self
+            .pipeline_counters
+            .appsink_last_buffer_ns
+            .load(Ordering::Relaxed);
+        (last != 0).then(|| Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last)))
+    }
+
     /// Read live queue occupancy and transport/video sink counters.
     /// Queue levels are actual queued data, not the configured maximum latency.
     pub fn playback_stats(&self) -> Option<PlaybackStats> {
@@ -1247,15 +1257,7 @@ impl Player {
                 .video_convert_output
                 .load(Ordering::Relaxed),
             appsink_input: self.pipeline_counters.appsink_input.load(Ordering::Relaxed),
-            appsink_age: {
-                let last = self
-                    .pipeline_counters
-                    .appsink_last_buffer_ns
-                    .load(Ordering::Relaxed);
-                (last != 0).then(|| {
-                    Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last))
-                })
-            },
+            appsink_age: self.appsink_age(),
         })
     }
 
