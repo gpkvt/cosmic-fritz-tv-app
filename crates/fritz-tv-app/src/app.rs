@@ -4224,7 +4224,7 @@ impl TvApp {
             let mut indicator = widget::column::with_capacity(3).spacing(8)
                 .align_x(Alignment::Center)
                 .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
-                .push(widget::text::title3(if self.video_frame.is_some() { "Buffering…" } else { "Buffering…" }));
+                .push(widget::text::title3("Buffering…"));
             if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                 indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
                     .width(Length::Fixed(150.0)).height(Length::Fixed(84.0)));
