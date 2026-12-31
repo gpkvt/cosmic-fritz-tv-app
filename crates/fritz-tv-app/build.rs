@@ -1,7 +1,7 @@
 use std::{env, process::Command, time::{SystemTime, UNIX_EPOCH}};
 
 fn source_revision() -> Option<String> {
-    env::var("GITHUB_SHA").ok()
+    env::var("GITHUB_SHA").ok().filter(|value| !value.trim().is_empty())
         .or_else(|| {
             Command::new("git")
                 .args(["rev-parse", "--short=12", "HEAD"])
