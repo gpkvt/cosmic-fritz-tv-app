@@ -6690,9 +6690,17 @@ async fn run_satip_stream(
             .name("fritz-tv-timeshift-reader".into())
             .spawn(move || {
                 while !reader_stop_thread.load(Ordering::Acquire) {
-                    // Keep the cursor lock through the appsrc push. Seek/restart
-                    // takes this same lock, so the pipeline cannot enter READY
-                    // between advancing the cursor and accepting its TS chunk.
+                    // Do not advance the cursor unless the existing bounded
+                    // appsrc queue can accept a full read chunk without blocking.
+                    // This is especially important while playback is paused:
+                    // the reader must remain seekable even when downstream stops.
+                    if !reader_input.can_accept_ts_bytes(256 * 1024) {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    // Keep the cursor lock through the now-capacity-checked push.
+                    // Seek/restart takes this same lock, so READY cannot race a
+                    // cursor advance and an accepted TS chunk.
                     let next = reader_cursor.lock().ok().and_then(|mut slot| {
                         let cursor = slot.as_mut()?;
                         match cursor.read_next(256 * 1024) {
