@@ -19,7 +19,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] DVB-C transport-silence recovery now starts at five seconds; decoder stalls with active RTP retain an eight-second grace period and a 30-second reconnect cooldown.
 - [ ] Tuner-facing UI uses DVB-C terminology while SAT>IP remains in protocol diagnostics and implementation names.
 - [x] Display the full SemVer + unique build identifier only in Settings → About; keep the main toolbar title version-free.
-- [ ] CI is manual-only and is intended to run at release checkpoints, not on development commits.
+- [x] CI is manual-only and runs the complete release gate (formatting, workspace checks, regression tests, Clippy and optimized build) at release checkpoints, not on development commits.
 
 ## In progress
 
