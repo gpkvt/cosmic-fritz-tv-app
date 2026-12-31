@@ -10655,7 +10655,7 @@ mod live_video_top_alignment_regression_tests {
     #[test]
     fn top_alignment_reaches_shader_and_anchors_picture_at_top() {
         assert!(
-            APP_SOURCE.contains("if self.top_aligned {\n                1.0_f32"),
+            APP_SOURCE.contains("if self.top_aligned { 1.0_f32 } else { 0.0_f32 }"),
             "VideoProgram must pass the top-aligned flag to the shader uniform"
         );
         assert!(
