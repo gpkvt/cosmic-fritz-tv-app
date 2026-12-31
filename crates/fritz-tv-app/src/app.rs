@@ -9037,8 +9037,8 @@ mod stream_recovery_decision_tests {
     }
 }
 
-/// Keep the remaining-time label readable instead of compressing it into
-/// the filled portion of the programme progress bar near the end.
+/// Keep the remaining-time label visibility rule covered by unit tests.
+#[cfg(test)]
 fn remaining_time_label_visible(progress: f32) -> bool {
     progress.is_finite() && progress < 0.88
 }
