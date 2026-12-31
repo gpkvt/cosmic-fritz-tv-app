@@ -966,35 +966,33 @@ impl cosmic::Application for TvApp {
                 };
                 let has_quality = selected_channel
                     .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
-                let mut right = widget::row::with_capacity(3).push(playbar_tooltip(
-                    widget::button::text(if self.programme_info_visible {
-                        "ⓘ"
-                    } else {
-                        "ℹ"
-                    })
-                    .on_press(Message::ToggleProgrammeInfo),
-                    "Programme information",
-                ));
                 if has_quality {
-                    right = right.push(playbar_tooltip(
+                    left = left.push(playbar_tooltip(
                         widget::button::text(if self.prefer_hd { "HD" } else { "SD" })
                             .on_press(Message::ToggleChannelQuality),
-                        if self.prefer_hd {
-                            "Switch to SD"
-                        } else {
-                            "Switch to HD"
-                        },
+                        if self.prefer_hd { "Switch to SD" } else { "Switch to HD" },
                     ));
                 }
-                right = right
+                // Pin the two essential actions at the right edge. Secondary
+                // controls remain accessible in a horizontal strip when space is tight.
+                let right = widget::row::with_capacity(2)
+                    .push(playbar_tooltip(
+                        widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
+                            .on_press(Message::ToggleProgrammeInfo),
+                        "Programme information",
+                    ))
                     .push(playbar_tooltip(
                         widget::button::text("⛶").on_press(Message::ExitFullscreen),
                         "Exit fullscreen",
                     ))
                     .spacing(8);
-                let controls = widget::row::with_capacity(3)
+                let left = widget::scrollable(left)
+                    .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
+                        cosmic::iced::widget::scrollable::Scrollbar::new(),
+                    ))
+                    .width(Length::Fill);
+                let controls = widget::row::with_capacity(2)
                     .push(left)
-                    .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                     .push(right)
                     .spacing(8)
                     .align_y(Alignment::Center);
