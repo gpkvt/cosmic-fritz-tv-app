@@ -4795,7 +4795,9 @@ impl TvApp {
                 if let Some(player) = &self.player
                     && player.is_vlc_active()
                 {
-                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                    let actual = player.seek_timeshift_bytes(position)
+                        .map_err(|error| error.to_string())?;
+                    cursor.seek_to(actual).map_err(|error| error.to_string())?;
                 }
                 Ok::<u64, String>(cursor.behind_live_seconds(bitrate))
             })())
@@ -4826,7 +4828,9 @@ impl TvApp {
                 if let Some(player) = &self.player
                     && player.is_vlc_active()
                 {
-                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                    let actual = player.seek_timeshift_bytes(position)
+                        .map_err(|error| error.to_string())?;
+                    cursor.seek_to(actual).map_err(|error| error.to_string())?;
                 }
                 Ok::<u64, String>(cursor.behind_live_seconds(self.current_timeshift_bitrate()))
             })())
@@ -4860,7 +4864,9 @@ impl TvApp {
                 if let Some(player) = &self.player
                     && player.is_vlc_active()
                 {
-                    player.seek_timeshift_bytes(position).map_err(|error| error.to_string())?;
+                    let actual = player.seek_timeshift_bytes(position)
+                        .map_err(|error| error.to_string())?;
+                    cursor.seek_to(actual).map_err(|error| error.to_string())?;
                 }
                 Ok::<u64, String>(position)
             })())
