@@ -3215,7 +3215,9 @@ impl cosmic::Application for TvApp {
                     self.signal_good_since = None;
                     self.last_video_frame_at = Some(Instant::now());
                     self.last_video_decode_progress_at = Some(Instant::now());
-                    self.rebuffer_count = 0;
+                    if !reconnecting {
+                        self.rebuffer_count = 0;
+                    }
                     self.rebuffering_active = false;
                     self.last_video_appsink_input = 0;
                     self.last_recovery_attempt = None;
@@ -4020,7 +4022,14 @@ impl cosmic::Application for TvApp {
                     if rebuffering && self.video_frame.is_some() && !self.rebuffering_active {
                         self.rebuffer_count = self.rebuffer_count.saturating_add(1);
                         self.rebuffering_active = true;
-                        self.record_log(format!("Playback rebuffered (count {}).", self.rebuffer_count));
+                        self.log_entries.push(format!(
+                            "{}  Playback rebuffered (count {}).",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                            self.rebuffer_count
+                        ));
+                        if self.log_entries.len() > 500 {
+                            self.log_entries.drain(..self.log_entries.len() - 500);
+                        }
                     }
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
