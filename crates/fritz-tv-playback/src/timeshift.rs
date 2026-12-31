@@ -15,7 +15,6 @@ use std::{
         Arc, Mutex,
         mpsc::{SyncSender, TrySendError, sync_channel},
     },
-    time::Duration,
 };
 use thiserror::Error;
 
@@ -414,6 +413,62 @@ impl TimeshiftStore {
     }
 }
 
+fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
+    state.current = None;
+    state.current_length = 0;
+    state.current_slot = 0;
+    state.next_offset = 0;
+    let retained_segments = std::mem::take(&mut state.segments);
+    state.random_access_offsets.clear();
+    if state.unlimited {
+        for segment in retained_segments {
+            let path = segment_path(&state.directory, segment.slot);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+    } else {
+        for slot in 0..state.max_segments {
+            let path = segment_path(&state.directory, slot);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_segment_files(directory: &Path) -> Result<(), TimeshiftError> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(index) = name.strip_prefix("segment-").and_then(|name| name.strip_suffix(".ts")) else {
+            continue;
+        };
+        if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn has_random_access_indicator(packet: &[u8]) -> bool {
+    if packet.len() != TS_PACKET_SIZE as usize || packet[0] != 0x47 {
+        return false;
+    }
+    let adaptation_control = (packet[3] >> 4) & 0x03;
+    if adaptation_control != 2 && adaptation_control != 3 {
+        return false;
+    }
+    let adaptation_length = packet[4] as usize;
+    adaptation_length >= 1 && 5 + adaptation_length <= packet.len() && packet[5] & 0x40 != 0
+}
+
+fn segment_path(directory: &Path, slot: usize) -> PathBuf {
+    directory.join(format!("segment-{slot:04}.ts"))
+}
+
 fn available_bytes(directory: &Path) -> Option<u64> {
     let path = CString::new(directory.as_os_str().as_bytes()).ok()?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -643,7 +698,7 @@ impl TimeshiftWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_dir() -> PathBuf {
         let id = SystemTime::now()
