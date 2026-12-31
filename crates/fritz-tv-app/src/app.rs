@@ -807,7 +807,7 @@ impl cosmic::Application for TvApp {
                     let mut time_labels = widget::row::with_capacity(2).push(
                         widget::container(elapsed_label)
                             .width(elapsed_width)
-                            .align_x(Alignment::End)
+                            .align_x(Alignment::Start)
                             .padding([0, 6]),
                     );
                     if remaining_time_label_visible(progress) {
@@ -1053,9 +1053,8 @@ impl cosmic::Application for TvApp {
                     }))
                     .padding([6, 12])
                     .width(Length::Fill)
-                    .style(glass_style);
-                    bottom = bottom.push(status);
-                }
+                    ;
+                    controls = controls.push(status);
                 }
                 controls = controls.push(playbar);
                 let bottom = widget::container(controls)
