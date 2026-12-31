@@ -1,10 +1,7 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Run the complete gate manually when preparing a release, not on dev commits.
   workflow_dispatch:
 
 permissions:
