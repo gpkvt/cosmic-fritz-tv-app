@@ -353,6 +353,8 @@ pub struct Player {
     ts_video_queue: Option<gst::Element>,
     ts_audio_queue: Option<gst::Element>,
     ts_video_sink: Option<gst_app::AppSink>,
+    ts_equalizer: Option<gst::Element>,
+    ts_preamp: Option<gst::Element>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
     teletext_page_cache: Mutex<TeletextPageCache>,
@@ -526,6 +528,8 @@ impl Player {
             ts_video_queue: None,
             ts_audio_queue: None,
             ts_video_sink: None,
+            ts_equalizer: None,
+            ts_preamp: None,
             latest_frame,
             latest_teletext_frame,
             teletext_page_cache: Mutex::new(TeletextPageCache {
@@ -653,6 +657,8 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
+        self.ts_equalizer = None;
+        self.ts_preamp = None;
         if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
         if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
         self.start_vlc_plugin(EngineInput::Uri(uri.to_owned()))
@@ -936,6 +942,22 @@ impl Player {
         let audio_resample = gst::ElementFactory::make("audioresample")
             .name("audio_resample")
             .build()?;
+        let preamp = gst::ElementFactory::make("volume")
+            .name("audio_preamp")
+            .build()?;
+        let equalizer = gst::ElementFactory::make("equalizer-nbands")
+            .name("audio_equalizer")
+            .build()
+            .ok();
+        if let Some(equalizer) = &equalizer {
+            equalizer.set_property("num-bands", 10i32);
+            for (index, frequency) in [60.0f32, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
+                let prefix = format!("band{index}");
+                equalizer.set_property(format!("{prefix}::freq"), *frequency);
+                equalizer.set_property(format!("{prefix}::bandwidth"), *frequency / 1.4);
+                equalizer.set_property(format!("{prefix}::gain"), 0.0f32);
+            }
+        }
         let volume = gst::ElementFactory::make("volume")
             .name("audio_volume")
             .build()?;
@@ -1043,6 +1065,7 @@ impl Player {
             &audio_decode,
             &audio_convert,
             &audio_resample,
+            &preamp,
             &volume,
             &audio_sink,
             &teletext_queue,
@@ -1079,8 +1102,16 @@ impl Player {
         video_caps.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
         audio_convert.link(&audio_resample)?;
-        audio_resample.link(&volume)?;
+        audio_resample.link(&preamp)?;
+        if let Some(equalizer) = &equalizer {
+            preamp.link(equalizer)?;
+            equalizer.link(&volume)?;
+        } else {
+            preamp.link(&volume)?;
+        }
         volume.link(&audio_sink)?;
+        self.ts_equalizer = equalizer;
+        self.ts_preamp = Some(preamp);
         teletext_queue.link(&teletext_decoder)?;
 
         let video_queue_sink = video_queue
@@ -1503,6 +1534,32 @@ impl Player {
         } else if let Some(playbin) = &self.playbin {
             playbin.set_property("mute", muted);
         }
+    }
+
+
+    pub(crate) fn set_gstreamer_equalizer(
+        &self,
+        enabled: bool,
+        preamp_db: f32,
+        bands_db: &[f32; 10],
+    ) -> Result<(), PlaybackError> {
+        let equalizer = self.ts_equalizer.as_ref().ok_or(
+            PlaybackError::BackendUnavailable("GStreamer equalizer-nbands plugin"),
+        )?;
+        let preamp = self.ts_preamp.as_ref().ok_or(
+            PlaybackError::BackendUnavailable("GStreamer audio preamp"),
+        )?;
+        preamp.set_property(
+            "volume",
+            if enabled { 10.0f64.powf(preamp_db.clamp(-20.0, 20.0) as f64 / 20.0) } else { 1.0 },
+        );
+        for (index, gain) in bands_db.iter().enumerate() {
+            equalizer.set_property(
+                format!("band{index}::gain"),
+                if enabled && gain.is_finite() { gain.clamp(-20.0, 12.0) } else { 0.0 },
+            );
+        }
+        Ok(())
     }
 
     pub fn set_audio_equalizer(
