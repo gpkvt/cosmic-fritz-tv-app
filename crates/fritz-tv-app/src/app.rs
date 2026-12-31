@@ -3923,6 +3923,10 @@ impl cosmic::Application for TvApp {
                 if !self.teletext_enabled {
                     return Task::none();
                 }
+                if self.player.as_ref().is_some_and(Player::is_vlc_active) {
+                    self.status = "Teletext decoding currently requires the GStreamer engine. Switch Playback engine to GStreamer and retune this channel.".into();
+                    return Task::none();
+                }
                 let is_satip = self
                     .selected_channel
                     .and_then(|index| self.tv_channels.get(index))
@@ -6800,7 +6804,7 @@ impl TvApp {
                     Message::PlaybackEngineChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("VLC uses embedded libVLC. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C/teletext."))
+            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams and DVB-C timeshift playback. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Teletext decoding remains GStreamer-only."))
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
