@@ -953,9 +953,9 @@ impl Player {
             equalizer.set_property("num-bands", 10i32);
             for (index, frequency) in [60.0f32, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
                 let prefix = format!("band{index}");
-                equalizer.set_property(format!("{prefix}::freq"), *frequency);
-                equalizer.set_property(format!("{prefix}::bandwidth"), *frequency / 1.4);
-                equalizer.set_property(format!("{prefix}::gain"), 0.0f32);
+                equalizer.set_child_property(&format!("{prefix}::freq"), *frequency);
+                equalizer.set_child_property(&format!("{prefix}::bandwidth"), *frequency / 1.4);
+                equalizer.set_child_property(&format!("{prefix}::gain"), 0.0f32);
             }
         }
         let volume = gst::ElementFactory::make("volume")
@@ -1554,8 +1554,8 @@ impl Player {
             if enabled { 10.0f64.powf(preamp_db.clamp(-20.0, 20.0) as f64 / 20.0) } else { 1.0 },
         );
         for (index, gain) in bands_db.iter().enumerate() {
-            equalizer.set_property(
-                format!("band{index}::gain"),
+            equalizer.set_child_property(
+                &format!("band{index}::gain"),
                 if enabled && gain.is_finite() { gain.clamp(-20.0, 12.0) } else { 0.0 },
             );
         }
