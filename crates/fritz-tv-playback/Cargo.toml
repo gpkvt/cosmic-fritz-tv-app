@@ -3,11 +3,12 @@ name = "fritz-tv-playback"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GStreamer playback and embedded video frames"
+description = "GStreamer and libVLC playback engines"
 
 [dependencies]
 gstreamer = "0.23"
 gstreamer-app = "0.23"
 gstreamer-video = "0.23"
+libloading = "0.8"
 thiserror.workspace = true
 url.workspace = true
