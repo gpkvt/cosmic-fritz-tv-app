@@ -3700,7 +3700,7 @@ impl cosmic::Application for TvApp {
                     })
                     .unwrap_or(false)
                     && self.recording_growing.load(Ordering::Acquire);
-                if self.playback_engine == "VLC" && !is_active_capture {
+                if self.playback_engine == "VLC" {
                     if self.player.is_none() {
                         self.player = Player::new().ok();
                     }
@@ -3708,16 +3708,33 @@ impl cosmic::Application for TvApp {
                         self.status = "Could not initialise the playback facade.".into();
                         return Task::none();
                     };
-                    if let Err(error) = player.play_path_vlc(&path) {
+                    let player_cursor = match cursor.try_clone() {
+                        Ok(cursor) => cursor,
+                        Err(error) => {
+                            self.status = format!("Could not clone recording cursor for VLC: {error}");
+                            return Task::none();
+                        }
+                    };
+                    let growing = if is_active_capture {
+                        self.recording_growing.clone()
+                    } else {
+                        Arc::new(AtomicBool::new(false))
+                    };
+                    let paused = Arc::new(AtomicBool::new(false));
+                    if let Err(error) = player.play_recording_vlc(
+                        player_cursor,
+                        growing.clone(),
+                        paused.clone(),
+                    ) {
                         self.status = format!("Could not play recording with VLC: {error}");
                         return Task::none();
                     }
                     player.set_volume(self.volume);
                     player.set_muted(self.muted);
-                    self.recording_playback_cursor = Arc::new(Mutex::new(None));
+                    self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
                     self.recording_playback_input = None;
-                    self.recording_playback_growing = Arc::new(AtomicBool::new(false));
-                    self.recording_reader_paused = Arc::new(AtomicBool::new(false));
+                    self.recording_playback_growing = growing;
+                    self.recording_reader_paused = paused;
                     self.recording_reader_stop = None;
                     self.recording_reader_task = None;
                     self.recording_playback_filename = Some(filename.clone());
