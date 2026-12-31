@@ -1160,7 +1160,9 @@ impl Player {
             .pipeline_counters
             .appsink_last_buffer_ns
             .load(Ordering::Relaxed);
-        (last != 0).then(|| Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last)))
+        (last != 0).then(|| {
+            Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last))
+        })
     }
 
     /// Read live queue occupancy and transport/video sink counters.
