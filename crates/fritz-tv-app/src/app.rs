@@ -60,14 +60,23 @@ struct SeriesRuleDraft {
     weekday: String,
 }
 
+fn duration_label(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let secs = seconds % 60;
+    if hours > 0 { format!("{hours}:{minutes:02}:{secs:02}") }
+    else { format!("{minutes}:{secs:02}") }
+}
+
+fn playbar_tooltip<'a>(content: impl Into<Element<'a, Message>>, label: &'static str) -> Element<'a, Message> {
+    widget::tooltip(content, widget::text::body(label), widget::tooltip::Position::Top).into()
+}
+
 // Some message variants remain intentionally available for programmatic teletext navigation
 // even when the current minimal UI does not construct them directly.
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
-fn playbar_tooltip<'a>(content: impl Into<Element<'a, Message>>, label: &'static str) -> Element<'a, Message> {
-    widget::tooltip(content, widget::text::body(label), widget::tooltip::Position::Top)
-}
-
 pub enum Message {
     SelectPage(Page),
     ActivatePageTab(cosmic::widget::segmented_button::Entity),
