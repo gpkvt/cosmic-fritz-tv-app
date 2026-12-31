@@ -1828,7 +1828,7 @@ impl cosmic::Application for TvApp {
                 if self.playback_active
                     && self.selected_channel_page == Some(Page::Tv)
                     && self.video_frame.is_some()
-                    && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+                    && self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
                 {
                     if let Some(channel) = self.selected_channel.and_then(|index| self.tv_channels.get(index)) {
                         let now = chrono::Utc::now().timestamp();
@@ -3031,6 +3031,8 @@ impl TvApp {
             self.playback_paused = false;
             self.video_frame = None;
             self.last_video_frame_at = None;
+            self.last_video_decode_progress_at = None;
+            self.last_video_appsink_input = 0;
         }
     }
 
@@ -4111,7 +4113,7 @@ impl TvApp {
         if self.playback_active
             && self.selected_channel_page == Some(Page::Tv)
             && (self.video_frame.is_none()
-                || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+                || self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
         {
             let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
             const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
@@ -4166,7 +4168,7 @@ impl TvApp {
         if self.programme_info_visible
             && self.selected_channel_page == Some(Page::Tv)
             && self.video_frame.is_some()
-            && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+            && self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
         {
             let overlay: Element<'_, Message> = widget::container(
                 self.programme_info_overlay()
