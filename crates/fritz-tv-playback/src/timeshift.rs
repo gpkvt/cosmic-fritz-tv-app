@@ -35,6 +35,8 @@ pub enum TimeshiftError {
     Poisoned,
     #[error("timeshift writer has stopped")]
     WriterStopped,
+    #[error("disk timeshift stopped because the configured free-space reserve was reached")]
+    CaptureStopped,
     #[error("timeshift writer belongs to an obsolete channel session")]
     StaleSession,
     #[error("unlimited timeshift segment index exhausted")]
@@ -62,6 +64,7 @@ struct State {
     segment_bytes: u64,
     max_segments: usize,
     unlimited: bool,
+    capture_stopped: bool,
     segments: VecDeque<Segment>,
     current: Option<File>,
     current_slot: usize,
@@ -118,6 +121,7 @@ impl TimeshiftStore {
             segment_bytes,
             max_segments,
             unlimited,
+            capture_stopped: false,
             segments: VecDeque::new(),
             current: None,
             current_slot: 0,
@@ -172,6 +176,7 @@ impl TimeshiftStore {
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
         state.unlimited = unlimited;
+        state.capture_stopped = false;
         if unlimited {
             remove_segment_files(&state.directory)?;
         }
@@ -208,6 +213,9 @@ impl TimeshiftStore {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         if state.generation != generation {
             return Err(TimeshiftError::StaleSession);
+        }
+        if state.capture_stopped {
+            return Err(TimeshiftError::CaptureStopped);
         }
         if state.unlimited && state.last_space_check.elapsed() >= FREE_SPACE_CHECK_INTERVAL {
             state.last_space_check = Instant::now();
@@ -308,6 +316,15 @@ impl TimeshiftStore {
         self.state
             .lock()
             .map(|state| state.unlimited)
+            .map_err(|_| TimeshiftError::Poisoned)
+    }
+
+    /// True once optional disk-history capture has stopped at its free-space reserve.
+    /// Existing segments remain readable; no further bytes are written.
+    pub fn capture_stopped(&self) -> Result<bool, TimeshiftError> {
+        self.state
+            .lock()
+            .map(|state| state.capture_stopped)
             .map_err(|_| TimeshiftError::Poisoned)
     }
 
@@ -418,141 +435,15 @@ fn enforce_free_space_reserve(
     if state.unlimited
         && available.is_none_or(|bytes| bytes <= UNLIMITED_FREE_SPACE_RESERVE_BYTES)
     {
-        switch_to_bounded(state)?;
+        // Disk timeshift is optional user history, not the decoder's live
+        // pre-roll. Stop capture without changing the retained history into
+        // a circular buffer. Playback may continue reading existing segments.
+        state.current.take();
+        state.capture_stopped = true;
     }
     Ok(())
 }
 
-fn switch_to_bounded(state: &mut State) -> Result<(), TimeshiftError> {
-    if !state.unlimited {
-        return Ok(());
-    }
-
-    let had_current = state.current.take().is_some();
-    // Do not let the fallback circular buffer consume more disk than the
-    // history already retained when the free-space reserve was reached.
-    state.max_segments = state.max_segments.min(state.segments.len().max(2));
-    let retain_from = state.segments.len().saturating_sub(state.max_segments);
-    let previous_segments = std::mem::take(&mut state.segments);
-    let mut retained = Vec::with_capacity(previous_segments.len().saturating_sub(retain_from));
-    for (index, segment) in previous_segments.into_iter().enumerate() {
-        if index < retain_from {
-            let path = segment_path(&state.directory, segment.slot);
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-        } else {
-            retained.push(segment);
-        }
-    }
-
-    let mut temporary_paths = Vec::with_capacity(retained.len());
-    for (index, segment) in retained.iter().enumerate() {
-        let source = segment_path(&state.directory, segment.slot);
-        let temporary = state.directory.join(format!(
-            ".timeshift-reserve-{}-{index}.tmp",
-            std::process::id()
-        ));
-        if temporary.exists() {
-            fs::remove_file(&temporary)?;
-        }
-        fs::rename(source, &temporary)?;
-        temporary_paths.push(temporary);
-    }
-
-    for (index, (segment, temporary)) in retained.iter_mut().zip(temporary_paths).enumerate() {
-        let destination = segment_path(&state.directory, index);
-        if destination.exists() {
-            fs::remove_file(&destination)?;
-        }
-        fs::rename(temporary, destination)?;
-        segment.slot = index;
-    }
-
-    state.segments = retained.into();
-    state.current_slot = state.segments.back().map(|segment| segment.slot).unwrap_or(0);
-    state.unlimited = false;
-
-    if had_current {
-        let path = segment_path(&state.directory, state.current_slot);
-        state.current = Some(
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .read(true)
-                .open(path)?,
-        );
-    }
-
-    let oldest = state.segments.front().map(|segment| segment.start).unwrap_or(state.next_offset);
-    while state.random_access_offsets.front().is_some_and(|offset| *offset < oldest) {
-        state.random_access_offsets.pop_front();
-    }
-    Ok(())
-}
-
-fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
-    state.current = None;
-    state.current_length = 0;
-    state.current_slot = 0;
-    state.next_offset = 0;
-    let retained_segments = std::mem::take(&mut state.segments);
-    state.random_access_offsets.clear();
-    if state.unlimited {
-        for segment in retained_segments {
-            let path = segment_path(&state.directory, segment.slot);
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-        }
-    } else {
-        for slot in 0..state.max_segments {
-            let path = segment_path(&state.directory, slot);
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn remove_segment_files(directory: &Path) -> Result<(), TimeshiftError> {
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let Some(index) = name.strip_prefix("segment-").and_then(|name| name.strip_suffix(".ts")) else {
-            continue;
-        };
-        if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
-            fs::remove_file(entry.path())?;
-        }
-    }
-    Ok(())
-}
-
-fn has_random_access_indicator(packet: &[u8]) -> bool {
-    if packet.len() != TS_PACKET_SIZE as usize || packet[0] != 0x47 {
-        return false;
-    }
-    let adaptation_control = (packet[3] >> 4) & 0x03;
-    if adaptation_control != 2 && adaptation_control != 3 {
-        return false;
-    }
-    let adaptation_length = packet[4] as usize;
-    adaptation_length >= 1 && 5 + adaptation_length <= packet.len() && packet[5] & 0x40 != 0
-}
-
-fn segment_path(directory: &Path, slot: usize) -> PathBuf {
-    directory.join(format!("segment-{slot:04}.ts"))
-}
-
-/** A byte-aligned playback cursor over a timeshift ring.
- *
- * Positions are MPEG-TS packet offsets, not codec random-access points.
- * A playback engine must align a requested position to a preceding PAT/PMT
- * and video random-access frame before resuming decoded presentation.
- */
 #[derive(Clone)]
 pub struct TimeshiftCursor {
     store: TimeshiftStore,
@@ -678,6 +569,7 @@ impl TimeshiftCursor {
 pub struct TimeshiftWriter {
     sender: SyncSender<(u64, Vec<u8>)>,
     last_error: Arc<Mutex<Option<String>>>,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TimeshiftWriter {
@@ -694,6 +586,8 @@ impl TimeshiftWriter {
         let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_stopped = stopped.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
@@ -705,7 +599,8 @@ impl TimeshiftWriter {
                             }
                         }
                         Err(error) => {
-                            if matches!(error, TimeshiftError::StaleSession) {
+                            if matches!(error, TimeshiftError::StaleSession | TimeshiftError::CaptureStopped) {
+                                worker_stopped.store(true, Ordering::Release);
                                 break;
                             }
                             if let Ok(mut slot) = worker_error.lock() {
@@ -716,7 +611,7 @@ impl TimeshiftWriter {
                 }
             })
             .map_err(TimeshiftError::Io)?;
-        Ok(Self { sender, last_error })
+        Ok(Self { sender, last_error, stopped })
     }
 
     /// Queue a TS payload without blocking the network receiver.
@@ -728,6 +623,9 @@ impl TimeshiftWriter {
         sequence: u64,
         transport_bytes: &[u8],
     ) -> Result<bool, TimeshiftError> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         if transport_bytes.is_empty() || transport_bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "writer input must contain complete 188-byte TS packets",
@@ -738,6 +636,10 @@ impl TimeshiftWriter {
             Err(TrySendError::Full(_)) => Ok(false),
             Err(TrySendError::Disconnected(_)) => Err(TimeshiftError::WriterStopped),
         }
+    }
+
+    pub fn capture_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
     }
 
     pub fn last_error(&self) -> Result<Option<String>, TimeshiftError> {
@@ -821,42 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn unlimited_retention_switches_to_circular_before_free_space_reserve() {
-        let dir = temp_dir();
-        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
-        store.state.lock().unwrap().last_space_check = Instant::now();
-        store.append(&vec![1; 188 * 8]).unwrap();
-        assert!(store.unlimited().unwrap());
-        assert_eq!(store.window().unwrap().oldest_offset, 0);
-
-        {
-            let mut state = store.state.lock().unwrap();
-            enforce_free_space_reserve(
-                &mut state,
-                Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES),
-            )
-            .unwrap();
-        }
-
-        let window = store.window().unwrap();
-        assert!(!store.unlimited().unwrap());
-        assert_eq!(window.oldest_offset, 188 * 4);
-        assert_eq!(window.live_offset, 188 * 8);
-        assert_eq!(window.capacity_bytes, 188 * 4);
-        assert!(segment_path(&dir, 0).exists());
-        assert!(segment_path(&dir, 1).exists());
-        assert!(!segment_path(&dir, 2).exists());
-        assert!(!segment_path(&dir, 3).exists());
-
-        store.append(&vec![2; 188 * 4]).unwrap();
-        let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, 188 * 8);
-        assert_eq!(window.live_offset, 188 * 12);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn free_space_fallback_does_not_expand_a_small_retained_window() {
+    fn unlimited_retention_stops_at_free_space_reserve_without_overwriting_history() {
         let dir = temp_dir();
         let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 8, true).unwrap();
         store.state.lock().unwrap().last_space_check = Instant::now();
@@ -864,20 +731,20 @@ mod tests {
 
         {
             let mut state = store.state.lock().unwrap();
-            enforce_free_space_reserve(
-                &mut state,
-                Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES),
-            )
-            .unwrap();
+            enforce_free_space_reserve(&mut state, Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES)).unwrap();
         }
 
-        assert_eq!(store.window().unwrap().capacity_bytes, 188 * 4);
-        store.append(&vec![2; 188 * 20]).unwrap();
         let window = store.window().unwrap();
-        assert_eq!(window.capacity_bytes, 188 * 4);
-        assert_eq!(window.live_offset, 188 * 24);
-        assert_eq!(window.oldest_offset, 188 * 20);
-        assert!(!segment_path(&dir, 2).exists());
+        assert!(store.capture_stopped().unwrap());
+        assert!(store.unlimited().unwrap());
+        assert_eq!(window.oldest_offset, 0);
+        assert_eq!(window.live_offset, 188 * 4);
+        assert_eq!(window.capacity_bytes, u64::MAX);
+        assert!(matches!(store.append(&[2; 188]), Err(TimeshiftError::CaptureStopped)));
+        assert_eq!(store.window().unwrap().live_offset, 188 * 4);
+        for slot in 0..2 {
+            assert!(segment_path(&dir, slot).exists());
+        }
         let _ = fs::remove_dir_all(dir);
     }
 
