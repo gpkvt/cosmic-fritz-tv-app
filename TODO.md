@@ -57,6 +57,20 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Build and runtime-verify teletext alpha compositing, zoom, common-page selection and state restoration on DVB-C. Confirm black text/background edge cases in transparent mode.
 - [ ] Verify appsink progress counters remain a reliable decoder-health signal across supported GStreamer versions and that actual decoder starvation still recovers promptly.
 
+## Milestone: first public release (v0.1.0)
+
+**Status: release candidate; publication is blocked pending verification.**
+
+The initial integrated COSMIC FRITZ! TV feature set is being prepared as the first public milestone. The workspace version is already `0.1.0`; keep it unchanged for this release. Do not create the `v0.1.0` tag or publish release artifacts until the release gate below passes.
+
+Release acceptance:
+- [ ] Latest `main` builds successfully, including the timeshift duration type fix.
+- [ ] Formatting, workspace checks, all regression tests and Clippy pass.
+- [ ] Recording, Teletext, shared-workspace playback, timeshift controls and recovery receive the required local runtime verification.
+- [ ] Live DVB-C playback and A/V synchronization are verified against the FRITZ!Box tuner.
+- [ ] README claims and known limitations match the verified implementation.
+- [ ] Record the exact verified source commit and build identifier, then publish tag `v0.1.0`.
+
 ## Release preparation
 
 - [ ] Run the release verification gate from AGENTS.md: formatting, workspace checks, regression tests, Clippy and package build.
