@@ -27,7 +27,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -360,7 +360,7 @@ pub struct Player {
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
     last_pipeline_counts: Mutex<Option<[u64; 15]>>,
-    vlc_session: Option<Mutex<HostedEngineSession>>,
+    vlc_session: Option<Mutex<EnginePipelineSession>>,
     using_vlc: bool,
 }
 
@@ -535,11 +535,15 @@ impl Player {
         let mut registry = EngineRegistry::new();
         registry.register(Arc::new(VlcEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
-        let host = EngineHost::new(registry);
+        let processors = EngineProcessorRegistry::new();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("vlc");
+        let mut inputs = BTreeMap::new();
+        inputs.insert("vlc".to_owned(), input);
         let sink: Arc<dyn EngineOutputSink> = Arc::new(LatestVideoFrameSink {
             latest: Arc::clone(&self.latest_frame),
         });
-        let session = host.start("vlc", input, sink)?;
+        let session = EnginePipelineHost::start(&plan, &registry, &processors, inputs, sink)?;
         self.vlc_session = Some(Mutex::new(session));
         self.using_vlc = true;
         Ok(())
