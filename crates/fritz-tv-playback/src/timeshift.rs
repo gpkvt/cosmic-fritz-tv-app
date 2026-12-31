@@ -628,6 +628,32 @@ mod tests {
     }
 
     #[test]
+    fn cursor_stays_behind_live_while_capture_continues() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 256, 2).unwrap();
+        store.append(&vec![1; 188 * 100]).unwrap();
+
+        let mut cursor = TimeshiftCursor::at_live_edge(store.clone()).unwrap();
+        assert_eq!(cursor.seek_to(188 * 40).unwrap(), 188 * 40);
+        assert_eq!(cursor.behind_live_seconds(188 * 8), 60);
+
+        // New live packets must extend the live edge without moving the
+        // playback cursor. Reading a small amount must preserve the delay.
+        store.append(&vec![2; 188 * 20]).unwrap();
+        assert_eq!(cursor.read_next(188 * 5).unwrap().unwrap(), vec![1; 188 * 5]);
+        assert_eq!(cursor.offset(), 188 * 45);
+        assert_eq!(cursor.behind_live_seconds(188 * 8), 75);
+
+        store.append(&vec![3; 188 * 10]).unwrap();
+        assert_eq!(cursor.read_next(188 * 5).unwrap().unwrap(), vec![1; 188 * 5]);
+        assert_eq!(cursor.offset(), 188 * 50);
+        assert_eq!(cursor.behind_live_seconds(188 * 8), 80);
+        assert_ne!(cursor.offset(), store.window().unwrap().live_offset);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn reconfigure_invalidates_old_generation_and_changes_capacity() {
         let first_dir = temp_dir();
         let second_dir = temp_dir();
