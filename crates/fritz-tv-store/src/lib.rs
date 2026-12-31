@@ -15,7 +15,30 @@ pub enum StoreError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordingRule { pub channel_id: String, pub title: String }
+pub struct RecordingRule {
+    /// Stable original EPG title used as the rule's database identity.
+    pub channel_id: String,
+    pub title: String,
+    /// User-editable title used for future EPG matching.
+    pub search_title: String,
+    /// Monday = 0 through Sunday = 6; None records every weekday.
+    pub weekday: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledRecording {
+    pub programme_id: String,
+    pub channel_id: String,
+    pub title: String,
+    pub raw_url: String,
+    pub starts_at: i64,
+    pub ends_at: i64,
+    pub pre_roll_seconds: i64,
+    pub post_roll_seconds: i64,
+    pub status: String,
+    pub recording_path: Option<String>,
+    pub error: Option<String>,
+}
 
 pub struct Store {
     connection: Connection,
@@ -87,6 +110,21 @@ impl Store {
                  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                  PRIMARY KEY(channel_id, title)
              );
+             CREATE TABLE IF NOT EXISTS scheduled_recordings (
+                 programme_id TEXT PRIMARY KEY,
+                 channel_id TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 raw_url TEXT NOT NULL,
+                 starts_at INTEGER NOT NULL,
+                 ends_at INTEGER NOT NULL,
+                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 900),
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 1800,
+                 status TEXT NOT NULL DEFAULT 'pending',
+                 recording_path TEXT,
+                 error TEXT,
+                 created_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             CREATE INDEX IF NOT EXISTS scheduled_recordings_due ON scheduled_recordings(status, starts_at);
              CREATE TABLE IF NOT EXISTS layouts (
                  id INTEGER PRIMARY KEY,
                  name TEXT NOT NULL UNIQUE,
@@ -103,6 +141,29 @@ impl Store {
                 "ALTER TABLE channels ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'", []
             )?;
         }
+        let has_rule_search_title: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='search_title'",
+            [], |row| row.get(0)
+        )?;
+        if has_rule_search_title == 0 {
+            self.connection.execute(
+                "ALTER TABLE recording_rules ADD COLUMN search_title TEXT NOT NULL DEFAULT ''", []
+            )?;
+        }
+        let has_rule_weekday: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('recording_rules') WHERE name='weekday'",
+            [], |row| row.get(0)
+        )?;
+        if has_rule_weekday == 0 {
+            self.connection.execute(
+                "ALTER TABLE recording_rules ADD COLUMN weekday INTEGER CHECK(weekday BETWEEN 0 AND 6)", []
+            )?;
+        }
+        // Existing rules retain their exact historical title and all-days behavior.
+        self.connection.execute(
+            "UPDATE recording_rules SET search_title=title WHERE search_title=''", []
+        )?;
+
         let has_notified: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('reminders') WHERE name='notified_at'",
             [], |row| row.get(0)
@@ -110,6 +171,59 @@ impl Store {
         if has_notified == 0 {
             self.connection.execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
+        // Upgrade existing schedules to the single programme-guide policy:
+        // fifteen minutes before and thirty minutes after each programme.
+        // Rebuild the table because SQLite cannot alter an existing CHECK constraint.
+        let schedule_sql: String = self.connection.query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='scheduled_recordings'",
+            [], |row| row.get(0)
+        )?;
+        if schedule_sql.contains("IN (300, 600)") {
+            self.connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE scheduled_recordings RENAME TO scheduled_recordings_old;
+                 CREATE TABLE scheduled_recordings (
+                     programme_id TEXT PRIMARY KEY,
+                     channel_id TEXT NOT NULL,
+                     title TEXT NOT NULL,
+                     raw_url TEXT NOT NULL,
+                     starts_at INTEGER NOT NULL,
+                     ends_at INTEGER NOT NULL,
+                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 900),
+                     post_roll_seconds INTEGER NOT NULL DEFAULT 1800,
+                     status TEXT NOT NULL DEFAULT 'pending',
+                     recording_path TEXT,
+                     error TEXT,
+                     created_at INTEGER NOT NULL DEFAULT (unixepoch())
+                 );
+                 INSERT INTO scheduled_recordings
+                     (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+                      pre_roll_seconds, post_roll_seconds, status, recording_path, error, created_at)
+                 SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at,
+                        900, 1800, status, recording_path, error, created_at
+                 FROM scheduled_recordings_old;
+                 DROP TABLE scheduled_recordings_old;
+                 CREATE INDEX scheduled_recordings_due ON scheduled_recordings(status, starts_at);
+                 COMMIT;"
+            )?;
+        }
+        // Pending jobs are safe to update; never alter a recording already underway.
+        self.connection.execute(
+            "UPDATE scheduled_recordings SET pre_roll_seconds=900, post_roll_seconds=1800
+             WHERE status='pending'", []
+        )?;
+        self.connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS series_recording_occurrences (
+                 programme_id TEXT PRIMARY KEY,
+                 rule_channel_id TEXT NOT NULL,
+                 rule_title TEXT NOT NULL
+             );
+             INSERT OR IGNORE INTO series_recording_occurrences(programme_id, rule_channel_id, rule_title)
+             SELECT s.programme_id, r.channel_id, r.title
+             FROM scheduled_recordings s
+             JOIN recording_rules r ON r.channel_id=s.channel_id AND lower(r.title)=lower(s.title)
+             WHERE s.status='pending';"
+        )?;
         Ok(())
     }
 
@@ -337,21 +451,176 @@ impl Store {
         Ok(unique)
     }
 
-    /// Persist a series rule; future EPG occurrences matching this channel and title are scheduled.
-    pub fn add_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
+    pub fn schedule_recording(&self, job: &ScheduledRecording) -> Result<(), StoreError> {
         self.connection.execute(
-            "INSERT OR IGNORE INTO recording_rules(channel_id, title) VALUES (?1, ?2)",
-            params![channel_id, title.trim()],
+            "INSERT INTO scheduled_recordings (programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)
+             ON CONFLICT(programme_id) DO UPDATE SET channel_id=excluded.channel_id, title=excluded.title,
+               raw_url=excluded.raw_url, starts_at=excluded.starts_at, ends_at=excluded.ends_at,
+               pre_roll_seconds=excluded.pre_roll_seconds, post_roll_seconds=excluded.post_roll_seconds,
+               status='pending', recording_path=NULL, error=NULL",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url, job.starts_at, job.ends_at,
+                job.pre_roll_seconds, job.post_roll_seconds],
+        )?;
+        Ok(())
+    }
+
+    /// Insert a series-rule occurrence only when it has not already been
+    /// scheduled. Repeated EPG refreshes must never reset a recording that is
+    /// already starting, recording, completed, failed, or missed.
+    pub fn schedule_recording_if_absent(&self, job: &ScheduledRecording) -> Result<bool, StoreError> {
+        Ok(self.connection.execute(
+            "INSERT OR IGNORE INTO scheduled_recordings
+             (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+              pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url,
+                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+        )? > 0)
+    }
+
+    /// Insert a series occurrence and retain its rule identity so rule edits can
+    /// safely remove only pending jobs created by that rule (never one-off jobs).
+    pub fn schedule_series_recording_if_absent(
+        &self, job: &ScheduledRecording, rule_channel_id: &str, rule_title: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO scheduled_recordings
+             (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+              pre_roll_seconds, post_roll_seconds, status, recording_path, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', NULL, NULL)",
+            params![job.programme_id, job.channel_id, job.title, job.raw_url,
+                job.starts_at, job.ends_at, job.pre_roll_seconds, job.post_roll_seconds],
+        )? > 0;
+        if inserted {
+            tx.execute(
+                "INSERT OR IGNORE INTO series_recording_occurrences(programme_id, rule_channel_id, rule_title)
+                 VALUES (?1, ?2, ?3)",
+                params![job.programme_id, rule_channel_id, rule_title],
+            )?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    /// Remove future pending occurrences owned by one rule. Active and terminal
+    /// recordings, as well as unrelated one-off schedules, remain untouched.
+    pub fn clear_pending_series_occurrences(
+        &self, rule_channel_id: &str, rule_title: &str,
+    ) -> Result<usize, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM scheduled_recordings
+             WHERE status='pending' AND programme_id IN (
+                 SELECT programme_id FROM series_recording_occurrences
+                 WHERE rule_channel_id=?1 AND rule_title=?2
+             )",
+            params![rule_channel_id, rule_title],
+        )?;
+        tx.execute(
+            "DELETE FROM series_recording_occurrences
+             WHERE programme_id NOT IN (SELECT programme_id FROM scheduled_recordings)", [],
+        )?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Atomically claim due jobs so one scheduler tick cannot launch them twice.
+    pub fn claim_due_recordings(&self, now: i64) -> Result<Vec<ScheduledRecording>, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let mut statement = tx.prepare(
+            "SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error
+             FROM scheduled_recordings WHERE status='pending' AND starts_at-pre_roll_seconds<=?1 ORDER BY starts_at"
+        )?;
+        let rows = statement.query_map([now], scheduled_recording_from_row)?;
+        let jobs = rows.collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        for job in &jobs {
+            tx.execute("UPDATE scheduled_recordings SET status='starting' WHERE programme_id=?1 AND status='pending'", [&job.programme_id])?;
+        }
+        tx.commit()?;
+        Ok(jobs)
+    }
+
+    pub fn cancel_scheduled_recording(&self, programme_id: &str) -> Result<bool, StoreError> {
+        Ok(self.connection.execute(
+            "DELETE FROM scheduled_recordings WHERE programme_id=?1 AND status='pending'", [programme_id],
+        )? > 0)
+    }
+
+    pub fn update_scheduled_recording(&self, programme_id: &str, status: &str, path: Option<&str>, error: Option<&str>) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE scheduled_recordings SET status=?2, recording_path=?3, error=?4 WHERE programme_id=?1",
+            params![programme_id, status, path, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn recover_interrupted_recordings(&self) -> Result<usize, StoreError> {
+        let interrupted = self.connection.execute(
+            "UPDATE scheduled_recordings SET status='interrupted', error='The app closed before this recording finished.' WHERE status IN ('starting','recording')", [],
+        )?;
+        let missed = self.connection.execute(
+            "UPDATE scheduled_recordings SET status='missed', error='The app was not running when recording should have started.' WHERE status='pending' AND starts_at-pre_roll_seconds<=unixepoch()", [],
+        )?;
+        Ok(interrupted + missed)
+    }
+
+    pub fn load_scheduled_recordings(&self) -> Result<Vec<ScheduledRecording>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at, pre_roll_seconds, post_roll_seconds, status, recording_path, error
+             FROM scheduled_recordings ORDER BY starts_at DESC LIMIT 500"
+        )?;
+        let rows = statement.query_map([], scheduled_recording_from_row)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    /// Compatibility helper for older callers: new rules record every weekday.
+    pub fn add_recording_rule(&self, channel_id: &str, title: &str) -> Result<(), StoreError> {
+        self.add_recording_rule_with_options(channel_id, title, title, None)
+    }
+
+    /// Save a series rule while preserving its stable original-title identity.
+    pub fn add_recording_rule_with_options(
+        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+    ) -> Result<(), StoreError> {
+        if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
+            return Ok(());
+        }
+        self.connection.execute(
+            "INSERT INTO recording_rules(channel_id, title, search_title, weekday)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(channel_id, title) DO UPDATE SET
+               search_title=excluded.search_title, weekday=excluded.weekday",
+            params![channel_id, identity_title.trim(), search_title.trim(), weekday],
+        )?;
+        Ok(())
+    }
+
+    /// Change the search title and weekday without recreating the rule.
+    pub fn update_recording_rule(
+        &self, channel_id: &str, identity_title: &str, search_title: &str, weekday: Option<u8>,
+    ) -> Result<(), StoreError> {
+        if search_title.trim().is_empty() || weekday.is_some_and(|day| day > 6) {
+            return Ok(());
+        }
+        self.connection.execute(
+            "UPDATE recording_rules SET search_title=?3, weekday=?4
+             WHERE channel_id=?1 AND title=?2",
+            params![channel_id, identity_title, search_title.trim(), weekday],
         )?;
         Ok(())
     }
 
     pub fn load_recording_rules(&self) -> Result<Vec<RecordingRule>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT channel_id, title FROM recording_rules ORDER BY title COLLATE NOCASE, channel_id"
+            "SELECT channel_id, title, search_title, weekday FROM recording_rules
+             ORDER BY search_title COLLATE NOCASE, channel_id"
         )?;
         let rows = statement.query_map([], |row| Ok(RecordingRule {
-            channel_id: row.get(0)?, title: row.get(1)?,
+            channel_id: row.get(0)?, title: row.get(1)?, search_title: row.get(2)?,
+            weekday: row.get::<_, Option<i64>>(3)?.map(|day| day as u8),
         }))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
     }
@@ -388,6 +657,14 @@ impl Store {
         self.connection.execute("DELETE FROM reminders WHERE programme_id=?1", [programme_id])?;
         Ok(())
     }
+}
+
+fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
+    Ok(ScheduledRecording {
+        programme_id: row.get(0)?, channel_id: row.get(1)?, title: row.get(2)?, raw_url: row.get(3)?,
+        starts_at: row.get(4)?, ends_at: row.get(5)?, pre_roll_seconds: row.get(6)?, post_roll_seconds: row.get(7)?,
+        status: row.get(8)?, recording_path: row.get(9)?, error: row.get(10)?,
+    })
 }
 
 fn now_unix() -> i64 {
@@ -481,6 +758,139 @@ mod tests {
         assert_eq!(rules[0].title, "Evening News");
         store.remove_recording_rule("NPO 1", "Evening News").unwrap();
         assert!(store.load_recording_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn series_rules_can_change_search_title_and_weekday_without_recreation() {
+        let store = Store::in_memory().unwrap();
+        store.add_recording_rule_with_options("NPO 1", "Original EPG title", "Series name", Some(2)).unwrap();
+        let rule = store.load_recording_rules().unwrap().remove(0);
+        assert_eq!(rule.title, "Original EPG title");
+        assert_eq!(rule.search_title, "Series name");
+        assert_eq!(rule.weekday, Some(2));
+
+        store.update_recording_rule("NPO 1", "Original EPG title", "Series (edited)", Some(5)).unwrap();
+        let rules = store.load_recording_rules().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].search_title, "Series (edited)");
+        assert_eq!(rules[0].weekday, Some(5));
+    }
+
+    #[test]
+    fn editing_or_removing_a_rule_only_clears_its_pending_series_jobs() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let make_job = |id: &str, title: &str| ScheduledRecording {
+            programme_id: id.into(), channel_id: "news".into(), title: title.into(),
+            raw_url: "rtsp://example.com/?freq=482".into(),
+            starts_at: now + 900, ends_at: now + 1800,
+            pre_roll_seconds: 900, post_roll_seconds: 1800,
+            status: "pending".into(), recording_path: None, error: None,
+        };
+        let series = make_job("series-pending", "Evening News");
+        let one_off = make_job("one-off", "Other programme");
+        let completed = make_job("series-completed", "Evening News");
+        store.schedule_series_recording_if_absent(&series, "news", "Evening News").unwrap();
+        store.schedule_series_recording_if_absent(&completed, "news", "Evening News").unwrap();
+        store.update_scheduled_recording("series-completed", "completed", Some("/completed.ts"), None).unwrap();
+        store.schedule_recording_if_absent(&one_off).unwrap();
+
+        assert_eq!(store.clear_pending_series_occurrences("news", "Evening News").unwrap(), 1);
+        let remaining = store.load_scheduled_recordings().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|job| job.programme_id == "one-off"));
+        assert!(remaining.iter().any(|job| job.programme_id == "series-completed" && job.status == "completed"));
+    }
+
+    #[test]
+    fn existing_series_rules_migrate_to_original_search_title_and_all_days() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE recording_rules (
+                channel_id TEXT NOT NULL, title TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY(channel_id, title)
+             );
+             INSERT INTO recording_rules(channel_id, title) VALUES ('NPO 1', 'Evening News');"
+        ).unwrap();
+        let store = Store { connection };
+        store.initialize().unwrap();
+        let rules = store.load_recording_rules().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].search_title, "Evening News");
+        assert_eq!(rules[0].weekday, None);
+    }
+
+    #[test]
+    fn series_occurrence_insert_is_idempotent_and_preserves_terminal_state() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "series-1".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600,
+            ends_at: now + 2400, pre_roll_seconds: 300, post_roll_seconds: 600,
+            status: "pending".into(), recording_path: None, error: None,
+        };
+        assert!(store.schedule_recording_if_absent(&job).unwrap());
+        store.update_scheduled_recording("series-1", "completed", Some("/news.ts"), None).unwrap();
+        assert!(!store.schedule_recording_if_absent(&job).unwrap());
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "completed");
+        assert_eq!(loaded[0].recording_path.as_deref(), Some("/news.ts"));
+    }
+
+    #[test]
+    fn scheduled_recordings_are_persisted_and_claimed_only_once() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-1".into(), channel_id: "news".into(), title: "Evening News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 2400,
+            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert_eq!(store.claim_due_recordings(now + 299).unwrap().len(), 0);
+        let claimed = store.claim_due_recordings(now + 300).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].programme_id, "scheduled-1");
+        assert_eq!(store.claim_due_recordings(now + 301).unwrap().len(), 0);
+        assert!(store.cancel_scheduled_recording("scheduled-1").unwrap() == false);
+        store.update_scheduled_recording("scheduled-1", "completed", Some("/recording.ts"), None).unwrap();
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "completed");
+        assert_eq!(loaded[0].recording_path.as_deref(), Some("/recording.ts"));
+    }
+
+    #[test]
+    fn startup_marks_overdue_pending_recordings_as_missed() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-missed".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now - 60, ends_at: now + 1800,
+            pre_roll_seconds: 300, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert_eq!(store.recover_interrupted_recordings().unwrap(), 1);
+        let loaded = store.load_scheduled_recordings().unwrap();
+        assert_eq!(loaded[0].status, "missed");
+    }
+
+    #[test]
+    fn pending_scheduled_recordings_can_be_cancelled() {
+        let store = Store::in_memory().unwrap();
+        let now = now_unix();
+        let job = ScheduledRecording {
+            programme_id: "scheduled-cancel".into(), channel_id: "news".into(), title: "News".into(),
+            raw_url: "rtsp://example.com/?freq=482".into(), starts_at: now + 600, ends_at: now + 1200,
+            pre_roll_seconds: 600, post_roll_seconds: 0, status: "pending".into(),
+            recording_path: None, error: None,
+        };
+        store.schedule_recording(&job).unwrap();
+        assert!(store.cancel_scheduled_recording("scheduled-cancel").unwrap());
+        assert!(store.load_scheduled_recordings().unwrap().is_empty());
     }
 
     #[test]
