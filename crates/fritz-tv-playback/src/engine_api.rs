@@ -349,7 +349,7 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
                 // Never create an audio gap because an optional processor is
                 // behind. Bypass the stage for this chunk; stale video/text
                 // remains droppable under the bounded real-time policy.
-                if matches!(output, EngineOutput::Audio(_)) {
+                if matches!(&output, EngineOutput::Audio(_)) {
                     self.fallback.try_publish(output)
                 } else {
                     PublishResult::Dropped
