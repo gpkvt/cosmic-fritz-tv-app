@@ -290,6 +290,7 @@ struct Api {
     video_set_teletext: unsafe extern "C" fn(*mut c_void, c_int),
     video_toggle_teletext: unsafe extern "C" fn(*mut c_void),
     video_get_aspect_ratio: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
+    video_set_aspect_ratio: unsafe extern "C" fn(*mut c_void, *const c_char),
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
         Option<LockCallback>,
@@ -341,6 +342,7 @@ impl Api {
                 video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
                 video_toggle_teletext: symbol(&library, b"libvlc_toggle_teletext\0")?,
                 video_get_aspect_ratio: symbol(&library, b"libvlc_video_get_aspect_ratio\0")?,
+                video_set_aspect_ratio: symbol(&library, b"libvlc_video_set_aspect_ratio\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
                 video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
                 _library: library,
@@ -579,7 +581,11 @@ impl VlcPlayer {
         }
         self.timeshift_stream = None;
         self.recording_stream = None;
+        // DVB-C channels are presented in a 16:9 viewport regardless of
+        // incomplete or incorrect aspect-ratio metadata in the transport stream.
+        static ASPECT_RATIO_16_9: &[u8] = b"16:9\0";
         unsafe {
+            (self.api.video_set_aspect_ratio)(player, ASPECT_RATIO_16_9.as_ptr().cast());
             (self.api.video_set_callbacks)(
                 player,
                 Some(video_lock),
