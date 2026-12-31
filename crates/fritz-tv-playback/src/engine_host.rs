@@ -166,7 +166,9 @@ impl EnginePipelineHost {
             }
         }
         if let Some(unknown) = inputs.keys().find(|id| {
-            !plan.plugins().iter().any(|plugin_id| plugin_id == *id) || engines.get(id.as_str()).is_none()
+            let id = id.as_str();
+            !plan.plugins().iter().any(|plugin_id| plugin_id.as_str() == id)
+                || engines.get(id).is_none()
         }) {
             return Err(PlaybackError::Pipeline(format!("input supplied for unknown or non-source plugin: {unknown}")));
         }
