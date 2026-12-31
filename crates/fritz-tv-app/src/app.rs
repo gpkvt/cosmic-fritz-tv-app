@@ -62,6 +62,7 @@ pub enum Page {
     Guide,
     Recordings,
     Teletext,
+    Equalizer,
     Settings,
     Log,
 }
@@ -209,6 +210,9 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     PlaybackEngineChanged(String),
+    GraphicEqEnabledChanged(bool),
+    GraphicEqPreampChanged(f32),
+    GraphicEqBandChanged(usize, f32),
     VideoBrightnessChanged(f32),
     VideoContrastChanged(f32),
     VideoGammaChanged(f32),
@@ -295,6 +299,7 @@ pub struct TvApp {
     teletext_visible: bool,
     teletext_enabled: bool,
     playback_engine: String,
+    graphic_eq: fritz_tv_playback::GraphicEqPlugin,
     video_brightness: f32,
     video_contrast: f32,
     video_gamma: f32,
@@ -550,6 +555,7 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             playback_engine: load_playback_engine(),
+            graphic_eq: load_graphic_eq_plugin(),
             video_brightness: load_f32_preference("video-brightness", 0.0, -0.5, 0.5),
             video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
             video_gamma: load_f32_preference("video-gamma", 1.0, 0.5, 2.0),
@@ -1524,6 +1530,7 @@ impl cosmic::Application for TvApp {
                 Page::Guide => self.guide_page(),
                 Page::Recordings => self.recordings_page(),
                 Page::Teletext => self.teletext_page(),
+                Page::Equalizer => self.graphic_eq_page(),
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
@@ -7939,6 +7946,7 @@ fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::
         ("x-office-calendar-symbolic", "Guide", Page::Guide),
         ("media-record-symbolic", "Recordings", Page::Recordings),
         ("text-x-generic-symbolic", "TXT", Page::Teletext),
+        ("audio-speakers-symbolic", "Graphic EQ", Page::Equalizer),
         ("preferences-system-symbolic", "Settings", Page::Settings),
     ];
     if log_visible {
