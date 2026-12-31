@@ -7567,7 +7567,7 @@ fn video_image_handle(
     }
 
     // Teletext is an infrequent snapshot path. Copy only on this path.
-    let packed = frame.with_bytes(|bytes| {
+    let mut packed = frame.with_bytes(|bytes| {
         let mut packed =
             Vec::with_capacity(source_width.saturating_mul(source_height).saturating_mul(4));
         for row in 0..source_height {
