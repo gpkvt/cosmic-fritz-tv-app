@@ -5338,7 +5338,7 @@ fn build_page_tab_model(log_visible: bool) -> cosmic::widget::segmented_button::
     if log_visible { pages.push(("utilities-terminal-symbolic", "Log", Page::Log)); }
     for (icon, label, page) in pages {
         model = model.insert(|builder| {
-            let item = builder.icon(icon).text(label).data(page);
+            let item = builder.icon(widget::icon::from_name(icon).size(18).icon()).text(label).data(page);
             if page == Page::Tv { item.activate() } else { item }
         });
     }
