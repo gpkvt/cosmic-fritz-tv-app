@@ -2444,10 +2444,11 @@ impl cosmic::Application for TvApp {
             }
             Message::PlayRecording(filename) => {
                 if self.playback_active && !self.recording_playback_active {
-                    self.recording_return_channel = if self.selected_channel_page == Some(Page::Tv) {
+                    let resume_channel = if self.selected_channel_page == Some(Page::Tv) {
                         self.selected_channel
                     } else { None };
                     let _ = self.update(Message::StopPlayback);
+                    self.recording_return_channel = resume_channel;
                 } else if self.recording_playback_active {
                     self.stop_recording_playback();
                 }
