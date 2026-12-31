@@ -3564,7 +3564,7 @@ impl cosmic::Application for TvApp {
                                     match start_result {
                                     Ok(()) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
-                                        if player.is_vlc_active() {
+                                        if player.is_plugin_active() {
                                             let _ = self.graphic_eq.apply(player);
                                         }
                                         player.set_muted(self.muted);
@@ -3835,7 +3835,7 @@ impl cosmic::Application for TvApp {
                     return Task::none();
                 }
                 player.set_volume(self.volume);
-                if self.playback_engine == "VLC" {
+                if player.is_plugin_active() {
                     let _ = self.graphic_eq.apply(player);
                 }
                 player.set_muted(self.muted);
