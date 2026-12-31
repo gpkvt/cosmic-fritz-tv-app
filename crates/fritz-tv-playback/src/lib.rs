@@ -1279,11 +1279,23 @@ impl Player {
     }
 
     pub fn seek_media_ms(&self, position: u64) -> Result<(), PlaybackError> {
-        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
-        self.vlc_session.as_ref()
-            .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
-            .seek_ns(position.saturating_mul(1_000_000))
+        if self.using_vlc {
+            return self.vlc_session.as_ref()
+                .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .seek_ns(position.saturating_mul(1_000_000));
+        }
+        if let Some(playbin) = &self.playbin {
+            playbin.seek_simple(
+                gst::Format::Time,
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                gst::ClockTime::from_mseconds(position),
+            )?;
+            return Ok(());
+        }
+        Err(PlaybackError::BackendUnavailable(
+            "seeking is unavailable for this GStreamer transport-stream input",
+        ))
     }
 
     pub fn media_position_ms(&self) -> Option<u64> {
