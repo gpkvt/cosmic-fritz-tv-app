@@ -2221,7 +2221,7 @@ impl cosmic::Application for TvApp {
                             ) {
                                 Ok(()) => {
                                     self.status = if unlimited {
-                                        "Mandatory timeshift configured with unlimited HDD retention and a 3-second live delay. Retained history uses available disk space.".into()
+                                        "Mandatory timeshift configured with unlimited HDD retention and a 3-second live delay. Append-only retention switches to a bounded, non-growing window at 25 GB free.".into()
                                     } else {
                                         format!(
                                             "Mandatory timeshift configured using {} with a {} GiB circular limit and 3-second live delay.",
