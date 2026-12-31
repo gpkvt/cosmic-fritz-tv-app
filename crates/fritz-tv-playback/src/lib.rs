@@ -952,13 +952,13 @@ impl Player {
             .ok();
         if let Some(equalizer) = &equalizer {
             equalizer.set_property("num-bands", 10u32);
-            for (index, frequency) in [60.0f32, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
+            for (index, frequency) in [60.0f64, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
                 let prefix = format!("band{index}");
                 if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>() {
                     if let Some(band) = proxy.child_by_name(&prefix) {
                         band.set_property("freq", *frequency);
                         band.set_property("bandwidth", *frequency / 1.4);
-                        band.set_property("gain", 0.0f32);
+                        band.set_property("gain", 0.0f64);
                     }
                 }
             }
