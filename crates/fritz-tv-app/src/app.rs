@@ -4095,9 +4095,15 @@ impl cosmic::Application for TvApp {
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
                     let recovery_reason = match cause {
-                        StreamRecoveryCause::RtpStopped => "RTP transport stopped after media activity",
-                        StreamRecoveryCause::NoRtpObserved => "no valid RTP media packets received since tuning",
-                        StreamRecoveryCause::VideoStopped => "RTP is arriving but no decoded video frames are reaching appsink",
+                        StreamRecoveryCause::RtpStopped => {
+                            "RTP transport stopped after media activity"
+                        }
+                        StreamRecoveryCause::NoRtpObserved => {
+                            "no valid RTP media packets received since tuning"
+                        }
+                        StreamRecoveryCause::VideoStopped => {
+                            "RTP is arriving but no decoded video frames are reaching appsink"
+                        }
                     };
                     self.status = match cause {
                         StreamRecoveryCause::RtpStopped | StreamRecoveryCause::NoRtpObserved => {
@@ -8352,9 +8358,7 @@ mod stream_recovery_decision_tests {
 
     #[test]
     fn session_without_any_rtp_gets_eight_second_startup_grace() {
-        assert!(
-            stream_recovery_decision(Duration::from_secs(7), None, None).is_none()
-        );
+        assert!(stream_recovery_decision(Duration::from_secs(7), None, None).is_none());
         assert_eq!(
             stream_recovery_decision(Duration::from_secs(8), None, None),
             Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)))
