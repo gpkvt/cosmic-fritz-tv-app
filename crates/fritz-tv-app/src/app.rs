@@ -1017,21 +1017,59 @@ impl cosmic::Application for TvApp {
                     playbar = playbar.push(self.teletext_navigation_controls());
                 }
                 let playbar = playbar.padding([10, 14]).spacing(8);
-                let overlay: Element<'_, Message> = widget::container(playbar)
+                let glass_style = |_: &_| {
+                    widget::container::Style::default()
+                        .background(cosmic::iced::Background::Color(
+                            cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
+                        ))
+                        .border(cosmic::iced::Border {
+                            color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                            width: 1.0,
+                            radius: 14.0.into(),
+                        })
+                };
+                let mut bottom = widget::column::with_capacity(2).spacing(6);
+                if self.status_bar_visible {
+                    let buffer_state = if !self.playback_active {
+                        "Stopped"
+                    } else if self.playback_paused {
+                        "Paused"
+                    } else if self.last_video_decode_progress_at
+                        .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                    {
+                        "Buffering"
+                    } else if self.video_frame.is_none() {
+                        "Starting"
+                    } else {
+                        "Live"
+                    };
+                    let stats = self.player.as_ref().and_then(Player::playback_stats);
+                    let buffer_detail = self.timeshift_status_text()
+                        .or_else(|| stats.as_ref().map(format_playback_buffer))
+                        .unwrap_or_else(|| "Buffer: n/a".to_owned());
+                    let frame_detail = stats.as_ref()
+                        .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
+                        .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                    let status_text = self.status.clone();
+                    let bitrate = self.playback_bitrate.clone()
+                        .unwrap_or_else(|| "Unavailable".to_owned());
+                    let buffer_state = buffer_state.to_owned();
+                    let frame = self.buffering_animation_frame;
+                    let status = widget::container(widget::responsive(move |size| {
+                        status_row(&status_text, &buffer_state, frame, &bitrate,
+                            &buffer_detail, &frame_detail, size.width)
+                    }))
+                    .padding([6, 12])
                     .width(Length::Fill)
-                    .style(|_| {
-                        widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.58),
-                            ))
-                            .border(cosmic::iced::Border {
-                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.22),
-                                width: 1.0,
-                                radius: 14.0.into(),
-                            })
-                    })
-                    .into();
-                let overlay: Element<'_, Message> = widget::container(overlay)
+                    .style(glass_style);
+                    bottom = bottom.push(status);
+                }
+                bottom = bottom.push(
+                    widget::container(playbar)
+                        .width(Length::Fill)
+                        .style(glass_style),
+                );
+                let overlay: Element<'_, Message> = widget::container(bottom)
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_y(Alignment::End)
@@ -6088,6 +6126,54 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
+        // Keep playback controls and the optional diagnostics bar over the
+        // moving picture. A translucent glass surface preserves video visibility
+        // while keeping the controls legible.
+        let mut bottom_overlay = widget::column::with_capacity(2).spacing(6);
+        if let Some(playbar) = playbar {
+            bottom_overlay = bottom_overlay.push(
+                widget::container(playbar)
+                    .width(Length::Fill)
+                    .style(|_| {
+                        widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                                width: 1.0,
+                                radius: 14.0.into(),
+                            })
+                    }),
+            );
+        }
+        if let Some(status) = status {
+            bottom_overlay = bottom_overlay.push(
+                widget::container(status)
+                    .width(Length::Fill)
+                    .style(|_| {
+                        widget::container::Style::default()
+                            .background(cosmic::iced::Background::Color(
+                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
+                            ))
+                            .border(cosmic::iced::Border {
+                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                                width: 1.0,
+                                radius: 12.0.into(),
+                            })
+                    }),
+            );
+        }
+        if self.playback_active && (self.selected_channel_page == Some(Page::Tv)
+            || self.recording_playback_active) && (self.status_bar_visible || self.playback_active) {
+            let overlay: Element<'_, Message> = widget::container(bottom_overlay)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(Alignment::End)
+                .padding(12)
+                .into();
+            preview_stack = preview_stack.push(overlay);
+        }
         let preview: Element<'_, Message> = widget::container(preview_stack)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -6107,11 +6193,6 @@ impl TvApp {
                 .center_x(Length::Fill)
                 .center_y(Length::Fill),
         );
-        // Keep programme progress and playback controls directly beneath the
-        // live picture in windowed mode; fullscreen owns its own overlay.
-        if let Some(playbar) = playbar {
-            right = right.push(playbar);
-        }
         if let Some(frame) = &self.pip_frame {
             let pip_content = video_shader_view(frame, false, self.video_adjustments());
             let pip_label = self
@@ -6144,9 +6225,6 @@ impl TvApp {
             right = right.push(widget::container(pip_panel).width(Length::Fill));
         }
         right = right.push(self.tv_page_heading());
-        if let Some(status) = status {
-            right = right.push(status);
-        }
         widget::row::with_capacity(2)
             .push(
                 widget::container(list)
