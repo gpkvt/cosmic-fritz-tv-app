@@ -720,16 +720,15 @@ impl Player {
                     .field("format", "RGBA")
                     .build(),
             )
-            // The UI presents the newest available frame, but appsink must
-            // still schedule buffer delivery against the pipeline clock. The
-            // audio sink uses that same clock; bypassing clock sync here lets
-            // video run independently and can leave A/V out of sync after a
-            // transport rebuffer or timestamp discontinuity. The one-frame
-            // downstream-leaky queue keeps this clock wait isolated from RTP
-            // reception and drops stale decoded frames rather than adding lag.
+            // This sink feeds a newest-frame UI, not a display device. Do
+            // not block the streaming thread waiting for transport timestamps:
+            // after SAT>IP rebuffer those timestamps can be offset from the new
+            // pipeline clock, throttling appsink to a few frames per second.
+            // Audio remains clock-synchronised by its own sink; the UI always
+            // presents the newest decoded video frame at its refresh cadence.
             .max_buffers(1)
             .drop(true)
-            .sync(true)
+            .sync(false)
             .build();
         let audio_queue = gst::ElementFactory::make("queue")
             .name("audio_queue")
