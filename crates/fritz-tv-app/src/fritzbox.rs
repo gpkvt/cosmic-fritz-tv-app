@@ -236,14 +236,18 @@ pub async fn fetch_channel_playlist(address: &str, username: &str, password: &st
 /// Resolve a FRITZ!Box channel label to AVM's known logo filename convention.
 pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
     let lower = name.to_ascii_lowercase();
-    let is_hd = quality == "hd" || [" hd", " uhd", " fhd"].iter().any(|suffix| lower.ends_with(suffix));
-    let mut compact: String = lower.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect();
-    for suffix in ["uhd", "fhd", "1080p", "720p", "hd", "sd"] {
-        if compact.ends_with(suffix) {
-            compact.truncate(compact.len() - suffix.len());
-            break;
-        }
-    }
+    // Strip a quality suffix only when it is a separate trailing token.
+    // Removing "uhd" from a compact name like "kabeleinsdokuhd" would
+    // accidentally consume the final "u" in "doku" as part of the suffix.
+    let suffix = lower.split_whitespace().last().unwrap_or_default();
+    let is_hd = quality == "hd" || matches!(suffix, "hd" | "uhd" | "fhd" | "1080p" | "720p");
+    let base_name = if matches!(suffix, "uhd" | "fhd" | "1080p" | "720p" | "hd" | "sd") {
+        let suffix_start = lower.rfind(suffix).unwrap_or(lower.len());
+        &lower[..suffix_start]
+    } else {
+        lower.as_str()
+    };
+    let compact: String = base_name.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect();
     if compact.is_empty() { return None; }
 
     // AVM's archive is a curated catalogue, not a mechanical transliteration
@@ -255,7 +259,7 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         ("aljazeeraenglish", "aljazeera"), ("aljazeera", "aljazeera"),
         ("deutschewelle", "deutsche_welle"), ("dw", "deutsche_welle"),
         ("tv5monde", "tv5_monde"), ("euronews", "euronews"),
-        ("qvcbeautyandstyle", "qvc"), ("qvc", "qvc"),
+        ("qvcbeautyandstyle", "qvc"), ("qvcbeautystyle", "qvc"), ("qvc", "qvc"),
         ("qvcplus", "qvc_plus"), ("hse24extra", "hse24_extra"),
         ("hse24", "hse24"), ("channel21", "channel21"),
         ("juwelo", "juwelo"), ("sonnenklar", "sonnenklar"),
