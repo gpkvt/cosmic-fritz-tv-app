@@ -1310,6 +1310,10 @@ impl Player {
 
     /// Pause or resume the active GStreamer pipeline. This pauses live playback;
     /// it does not create a rewindable timeshift buffer.
+    pub fn is_vlc_active(&self) -> bool {
+        self.using_vlc
+    }
+
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if !self.using_vlc {
             return Err(PlaybackError::Stream("active backend is not libVLC".into()));
