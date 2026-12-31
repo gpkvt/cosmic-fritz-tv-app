@@ -62,9 +62,7 @@ impl HostedEngineSession {
     }
 
     pub fn stop(&mut self) {
-        if self.cancelled.swap(true, Ordering::AcqRel) {
-            return;
-        }
+        self.cancelled.store(true, Ordering::Release);
         if let Some(mut session) = self.session.take() {
             session.stop();
         }
