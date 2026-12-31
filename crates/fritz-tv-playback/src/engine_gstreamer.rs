@@ -18,6 +18,13 @@ use std::time::{Duration, Instant};
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const LIVE_DELAY_SECONDS: u64 = 3;
 
+fn effective_bitrate(bitrate_bits_per_second: &std::sync::atomic::AtomicU64) -> u64 {
+    match bitrate_bits_per_second.load(Ordering::Relaxed) {
+        0 => 8_000_000,
+        bitrate => bitrate,
+    }
+}
+
 pub struct GStreamerEnginePlugin;
 
 impl EnginePlugin for GStreamerEnginePlugin {
@@ -159,7 +166,7 @@ fn spawn_reader(
                             thread::sleep(Duration::from_millis(20));
                             continue;
                         }
-                        let bitrate = bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+                        let bitrate = effective_bitrate(&bitrate_bits_per_second);
                         let snapshot = cursor.try_lock().ok().and_then(|slot| {
                             let cursor = slot.as_ref()?;
                             let window = cursor.window().ok()?;
@@ -301,8 +308,8 @@ impl EngineSession for GStreamerEngineSession {
             if let Some(input) = &self.active_ts_input { input.flush()?; }
             let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
             let bitrate = self.timeshift_bitrate.as_ref()
-                .map(|value| value.load(Ordering::Relaxed).max(1))
-                .unwrap_or(1);
+                .map(|value| effective_bitrate(value))
+                .unwrap_or(8_000_000);
             cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
                 .map_err(|error| PlaybackError::Stream(error.to_string()))?;
             return Ok(());
@@ -377,7 +384,7 @@ impl EngineSession for GStreamerEngineSession {
         let cursor = self.timeshift_cursor.as_ref()?.try_lock().ok()?;
         let cursor = cursor.as_ref()?;
         let window = cursor.window().ok()?;
-        let bitrate = self.timeshift_bitrate.as_ref()?.load(Ordering::Relaxed).max(1);
+        let bitrate = effective_bitrate(self.timeshift_bitrate.as_ref()?);
         Some((cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
     }
 
@@ -386,7 +393,7 @@ impl EngineSession for GStreamerEngineSession {
         let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
         if let Some(input) = &self.active_ts_input { input.flush()?; }
         let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-        let bitrate = self.timeshift_bitrate.as_ref().map(|value| value.load(Ordering::Relaxed).max(1)).unwrap_or(1);
+        let bitrate = self.timeshift_bitrate.as_ref().map(|value| effective_bitrate(value)).unwrap_or(8_000_000);
         cursor.seek_seconds(seconds, bitrate).map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
