@@ -29,12 +29,38 @@ pub struct VideoFrame {
     /// Pixel aspect ratio from negotiated video caps (display width / stored width).
     pub par_n: u32,
     pub par_d: u32,
-    /// Retain the GStreamer-owned frame buffer instead of copying every row
-    /// into a newly allocated Vec on the streaming thread.
-    pub buffer: gst::Buffer,
-    /// Byte stride and offset of the packed RGBA plane in the retained buffer.
+    /// Backend-neutral storage. GStreamer frames retain their native buffer;
+    /// libVLC frames retain the callback-published newest RGBA frame.
+    pub storage: VideoFrameStorage,
+    /// Byte stride and offset of the packed RGBA plane.
     pub stride: usize,
     pub offset: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum VideoFrameStorage {
+    GStreamer(gst::Buffer),
+    Owned(Arc<[u8]>),
+}
+
+impl VideoFrame {
+    pub fn byte_len(&self) -> usize {
+        match &self.storage {
+            VideoFrameStorage::GStreamer(buffer) => buffer.size(),
+            VideoFrameStorage::Owned(bytes) => bytes.len(),
+        }
+    }
+
+    /// Access frame bytes without forcing a copy for either backend.
+    pub fn with_bytes<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        match &self.storage {
+            VideoFrameStorage::GStreamer(buffer) => {
+                let mapped = buffer.map_readable().ok()?;
+                Some(f(mapped.as_slice()))
+            }
+            VideoFrameStorage::Owned(bytes) => Some(f(bytes)),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -1597,7 +1623,7 @@ fn configure_video_sink(
                         fps_d: info.fps().denom().max(0) as u32,
                         par_n: pixel_aspect.numer().max(1) as u32,
                         par_d: pixel_aspect.denom().max(1) as u32,
-                        buffer: buffer.to_owned(),
+                        storage: VideoFrameStorage::GStreamer(buffer.to_owned()),
                         stride,
                         offset,
                     });
