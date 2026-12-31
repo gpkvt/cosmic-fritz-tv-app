@@ -7,7 +7,7 @@
 
 use crate::{TimeshiftCursor, VideoFrame, VideoFrameStorage};
 use libloading::Library;
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -65,6 +65,15 @@ struct CallbackFrame {
 
 /// The pool owns one reference; the published frame may own another.
 /// Extra references mean the UI still holds a snapshot of this buffer.
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
+}
+
 fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
     Arc::strong_count(buffer) <= 2
 }
@@ -199,6 +208,7 @@ struct Api {
     player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     player_audio_set_mute: unsafe extern "C" fn(*mut c_void, bool),
     video_set_teletext: unsafe extern "C" fn(*mut c_void, c_int),
+    video_get_aspect_ratio: unsafe extern "C" fn(*mut c_void) -> *mut c_char,
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
         Option<LockCallback>,
@@ -248,6 +258,7 @@ impl Api {
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
                 video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
+                video_get_aspect_ratio: symbol(&library, b"libvlc_video_get_aspect_ratio\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
                 video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
                 _library: library,
@@ -273,6 +284,7 @@ pub struct VlcPlayer {
     callback_state: *const SharedVideo,
     timeshift_stream: Option<Box<Mutex<TimeshiftStream>>>,
     timeshift_stop: Option<Arc<AtomicBool>>,
+    aspect_ratio_cache: Mutex<Option<(u32, u32, u32, u32)>>,
 }
 
 // libVLC invokes callbacks from its own worker threads. The callback state is
@@ -324,6 +336,7 @@ impl VlcPlayer {
             callback_state,
             timeshift_stream: None,
             timeshift_stop: None,
+            aspect_ratio_cache: Mutex::new(None),
         })
     }
 
@@ -504,9 +517,45 @@ impl VlcPlayer {
         unsafe { (self.api.player_is_playing)(self.player) == 1 }
     }
 
+    fn pixel_aspect_ratio(&self, width: u32, height: u32) -> (u32, u32) {
+        if let Ok(cache) = self.aspect_ratio_cache.lock()
+            && let Some((cached_width, cached_height, par_n, par_d)) = *cache
+            && cached_width == width
+            && cached_height == height
+        {
+            return (par_n, par_d);
+        }
+
+        let aspect_ptr = unsafe { (self.api.video_get_aspect_ratio)(self.player) };
+        let mut par = (1, 1);
+        if !aspect_ptr.is_null() {
+            let aspect = unsafe { CStr::from_ptr(aspect_ptr) }.to_string_lossy();
+            if let Some((numerator, denominator)) = aspect.split_once(':')
+                && let (Ok(numerator), Ok(denominator)) =
+                    (numerator.parse::<u32>(), denominator.parse::<u32>())
+                && numerator > 0
+                && denominator > 0
+            {
+                let pixel_n = u64::from(numerator) * u64::from(height);
+                let pixel_d = u64::from(denominator) * u64::from(width.max(1));
+                let divisor = gcd(pixel_n, pixel_d).max(1);
+                par = (
+                    (pixel_n / divisor).min(u64::from(u32::MAX)) as u32,
+                    (pixel_d / divisor).min(u64::from(u32::MAX)) as u32,
+                );
+            }
+            unsafe { (self.api.free)(aspect_ptr.cast()) };
+        }
+        if let Ok(mut cache) = self.aspect_ratio_cache.lock() {
+            *cache = Some((width, height, par.0, par.1));
+        }
+        par
+    }
+
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
         let frame = shared.published.lock().ok()?.latest.clone()?;
+        let (par_n, par_d) = self.pixel_aspect_ratio(frame.width, frame.height);
         Some(VideoFrame {
             width: frame.width,
             height: frame.height,
@@ -514,8 +563,8 @@ impl VlcPlayer {
             // libVLC does not expose a frame-rate callback in this interface.
             fps_n: 25,
             fps_d: 1,
-            par_n: 1,
-            par_d: 1,
+            par_n,
+            par_d,
             storage: VideoFrameStorage::Shared(frame.pixels),
             stride: frame.stride,
             offset: 0,
