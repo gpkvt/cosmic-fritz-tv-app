@@ -102,12 +102,94 @@ struct PipelineCounters {
     input_pushed: Arc<AtomicU64>,
     appsrc_output: Arc<AtomicU64>,
     jitter_output: Arc<AtomicU64>,
+    /// RFC 3550 interarrival jitter measured at RTP ingress, in nanoseconds.
+    rtp_jitter_ns: Arc<AtomicU64>,
+    rtp_jitter: Arc<RtpJitterEstimator>,
     depay_output: Arc<AtomicU64>,
     demux_video: Arc<AtomicU64>,
     encoded_video: Arc<AtomicU64>,
     decoded_video: Arc<AtomicU64>,
     deinterlace_output: Arc<AtomicU64>,
     appsink_input: Arc<AtomicU64>,
+}
+
+/// Lock-free RFC 3550 interarrival-jitter estimator for the single SAT>IP
+/// receive producer. Out-of-order/duplicate sequence numbers are ignored so
+/// they cannot move the estimator's baseline backwards.
+#[derive(Default)]
+struct RtpJitterEstimator {
+    initialized: std::sync::atomic::AtomicBool,
+    last_sequence: std::sync::atomic::AtomicU32,
+    last_timestamp: std::sync::atomic::AtomicU32,
+    last_arrival_ns: AtomicU64,
+    jitter_ns: AtomicU64,
+}
+
+impl RtpJitterEstimator {
+    fn observe(&self, packet: &[u8], arrival_ns: u64) {
+        let Some((sequence, timestamp)) = rtp_sequence_and_timestamp(packet) else { return; };
+        if !self.initialized.load(Ordering::Relaxed) {
+            self.last_sequence.store(sequence as u32, Ordering::Relaxed);
+            self.last_timestamp.store(timestamp, Ordering::Relaxed);
+            self.last_arrival_ns.store(arrival_ns, Ordering::Relaxed);
+            self.initialized.store(true, Ordering::Release);
+            return;
+        }
+
+        let previous_sequence = self.last_sequence.load(Ordering::Relaxed) as u16;
+        let sequence_delta = sequence.wrapping_sub(previous_sequence);
+        if sequence_delta == 0 || sequence_delta >= 0x8000 {
+            return;
+        }
+
+        let previous_timestamp = self.last_timestamp.swap(timestamp, Ordering::Relaxed);
+        let previous_arrival_ns = self.last_arrival_ns.swap(arrival_ns, Ordering::Relaxed);
+        self.last_sequence.store(sequence as u32, Ordering::Relaxed);
+
+        let arrival_delta_ns = arrival_ns.saturating_sub(previous_arrival_ns) as i128;
+        let timestamp_delta = timestamp.wrapping_sub(previous_timestamp) as i32 as i128;
+        const RTP_CLOCK_HZ: i128 = 90_000;
+        let media_delta_ns = timestamp_delta * 1_000_000_000 / RTP_CLOCK_HZ;
+        let transit_delta_ns = (arrival_delta_ns - media_delta_ns).unsigned_abs().min(u64::MAX as u128) as u64;
+
+        // RFC 3550: J <- J + (|D| - J) / 16. Integer arithmetic avoids
+        // floating-point work on the packet receive path.
+        let previous_jitter = self.jitter_ns.load(Ordering::Relaxed);
+        let next_jitter = if transit_delta_ns >= previous_jitter {
+            previous_jitter + (transit_delta_ns - previous_jitter) / 16
+        } else {
+            previous_jitter - (previous_jitter - transit_delta_ns) / 16
+        };
+        self.jitter_ns.store(next_jitter, Ordering::Relaxed);
+    }
+
+    fn value_ns(&self) -> u64 {
+        self.jitter_ns.load(Ordering::Relaxed)
+    }
+}
+
+/// Read the RTP sequence number and timestamp, validating CSRC and extension
+/// lengths before accessing the fixed header fields.
+fn rtp_sequence_and_timestamp(packet: &[u8]) -> Option<(u16, u32)> {
+    if packet.len() < 12 || packet[0] >> 6 != 2 { return None; }
+    let csrc_count = (packet[0] & 0x0f) as usize;
+    let mut header_len = 12usize.checked_add(csrc_count.checked_mul(4)?)?;
+    if packet.len() < header_len { return None; }
+    if packet[0] & 0x10 != 0 {
+        if packet.len() < header_len + 4 { return None; }
+        let extension_words = u16::from_be_bytes([packet[header_len + 2], packet[header_len + 3]]) as usize;
+        header_len = header_len.checked_add(4)?.checked_add(extension_words.checked_mul(4)?)?;
+        if packet.len() < header_len { return None; }
+    }
+    Some((
+        u16::from_be_bytes([packet[2], packet[3]]),
+        u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]),
+    ))
+}
+
+fn monotonic_arrival_ns() -> u64 {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
 }
 
 fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
@@ -211,6 +293,11 @@ impl TsInput {
         if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
             return Err(PlaybackError::Stream("invalid RTP packet header".into()));
         }
+        // Measure arrival variation independently of GStreamer's optional
+        // stats structure. The receive path does only header reads and atomics.
+        // The estimator is shared with the pipeline counters and is updated
+        // before handing the datagram to appsrc.
+        self.counters.rtp_jitter.observe(rtp_packet, monotonic_arrival_ns());
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
             .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
@@ -758,7 +845,14 @@ impl Player {
             jitter_lost: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-lost").ok()).unwrap_or(0),
             jitter_late: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-late").ok()).unwrap_or(0),
             jitter_duplicates: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("num-duplicates").ok()).unwrap_or(0),
-            jitter_avg_ns: jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0),
+            // Our ingress estimator is reliable across GStreamer versions;
+            // retain the plugin statistic as a fallback if no RTP sample has
+            // established a non-zero measurement yet.
+            jitter_avg_ns: {
+                let measured = self.pipeline_counters.rtp_jitter.value_ns();
+                if measured > 0 { measured }
+                else { jitter_stats.as_ref().and_then(|stats| stats.get::<u64>("avg-jitter").ok()).unwrap_or(0) }
+            },
             video_dropped: sink_stats.get::<u64>("dropped").unwrap_or(0),
             video_rendered: sink_stats.get::<u64>("rendered").unwrap_or(0),
             video_average_fps: sink_stats.get::<f64>("average-rate").ok().filter(|fps| fps.is_finite() && *fps > 0.0),
@@ -954,5 +1048,87 @@ mod regression_tests {
             select_satip_input_mode(false, false),
             select_satip_input_mode(true, true)
         );
+    }
+}
+
+#[cfg(test)]
+mod rtp_jitter_tests {
+    use super::*;
+
+    fn packet(sequence: u16, timestamp: u32) -> Vec<u8> {
+        let mut packet = vec![0u8; 12 + 188];
+        packet[0] = 0x80;
+        packet[1] = 33;
+        packet[2..4].copy_from_slice(&sequence.to_be_bytes());
+        packet[4..8].copy_from_slice(&timestamp.to_be_bytes());
+        packet
+    }
+
+    #[test]
+    fn parses_rtp_sequence_and_timestamp() {
+        assert_eq!(rtp_sequence_and_timestamp(&packet(7, 90_000)), Some((7, 90_000)));
+    }
+
+    #[test]
+    fn rejects_truncated_and_non_rtp_headers() {
+        assert_eq!(rtp_sequence_and_timestamp(&[0x80; 11]), None);
+        let mut invalid = packet(1, 2);
+        invalid[0] = 0x40;
+        assert_eq!(rtp_sequence_and_timestamp(&invalid), None);
+    }
+
+    #[test]
+    fn validates_csrc_and_extension_lengths() {
+        let mut csrc = packet(1, 2);
+        csrc[0] |= 1;
+        assert_eq!(rtp_sequence_and_timestamp(&csrc), Some((1, 2)));
+        csrc.truncate(12);
+        assert_eq!(rtp_sequence_and_timestamp(&csrc), None);
+
+        let mut extension = packet(2, 3);
+        extension[0] |= 0x10;
+        extension[12..16].copy_from_slice(&[0xBE, 0xDE, 0, 1]);
+        assert_eq!(rtp_sequence_and_timestamp(&extension), Some((2, 3)));
+        extension.truncate(15);
+        assert_eq!(rtp_sequence_and_timestamp(&extension), None);
+    }
+
+    #[test]
+    fn stable_packet_timing_reports_zero_jitter() {
+        let estimator = RtpJitterEstimator::default();
+        estimator.observe(&packet(1, 0), 1_000_000_000);
+        estimator.observe(&packet(2, 1_800), 1_020_000_000);
+        estimator.observe(&packet(3, 3_600), 1_040_000_000);
+        assert_eq!(estimator.value_ns(), 0);
+    }
+
+    #[test]
+    fn arrival_variation_updates_jitter_estimate() {
+        let estimator = RtpJitterEstimator::default();
+        estimator.observe(&packet(1, 0), 1_000_000_000);
+        estimator.observe(&packet(2, 1_800), 1_020_000_000);
+        estimator.observe(&packet(3, 3_600), 1_041_000_000);
+        assert_eq!(estimator.value_ns(), 62_500);
+    }
+
+    #[test]
+    fn ignores_out_of_order_and_duplicate_packets_without_regressing_baseline() {
+        let estimator = RtpJitterEstimator::default();
+        estimator.observe(&packet(10, 0), 1_000_000_000);
+        estimator.observe(&packet(12, 3_600), 1_040_000_000);
+        let before = estimator.value_ns();
+        estimator.observe(&packet(11, 1_800), 1_060_000_000);
+        estimator.observe(&packet(12, 3_600), 1_080_000_000);
+        assert_eq!(estimator.value_ns(), before);
+        estimator.observe(&packet(13, 5_400), 1_060_000_000);
+        assert_eq!(estimator.value_ns(), before);
+    }
+
+    #[test]
+    fn handles_rtp_sequence_and_timestamp_wraparound() {
+        let estimator = RtpJitterEstimator::default();
+        estimator.observe(&packet(u16::MAX, u32::MAX - 899), 1_000_000_000);
+        estimator.observe(&packet(0, 900), 1_020_000_000);
+        assert_eq!(estimator.value_ns(), 0);
     }
 }
