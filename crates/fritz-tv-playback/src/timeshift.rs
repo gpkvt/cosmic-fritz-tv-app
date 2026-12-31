@@ -495,7 +495,7 @@ impl TimeshiftCursor {
 /// must treat a new window start as a discontinuity.
 #[derive(Clone)]
 pub struct TimeshiftWriter {
-    sender: SyncSender<(u64, Vec<u8>)>,
+    sender: SyncSender<Vec<u8>>,
     last_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -510,13 +510,13 @@ impl TimeshiftWriter {
         // Invalidate queued writes from an older tuned service before starting
         // this writer, so two channel sessions can never interleave TS packets.
         let generation = store.begin_session()?;
-        let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
+        let (sender, receiver) = sync_channel::<Vec<u8>>(queue_capacity);
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
-                while let Ok((_sequence, bytes)) = receiver.recv() {
+                while let Ok(bytes) = receiver.recv() {
                     match store.append_for_generation(generation, &bytes) {
                         Ok(_) => {
                             if let Ok(mut slot) = worker_error.lock() {
@@ -542,17 +542,13 @@ impl TimeshiftWriter {
     /// Returns false when the bounded queue is full; a later sequence gap
     /// invalidates the previous window rather than presenting corrupted TS.
     #[allow(clippy::manual_is_multiple_of)]
-    pub fn try_append(
-        &self,
-        sequence: u64,
-        transport_bytes: &[u8],
-    ) -> Result<bool, TimeshiftError> {
+    pub fn try_append(&self, transport_bytes: &[u8]) -> Result<bool, TimeshiftError> {
         if transport_bytes.is_empty() || transport_bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "writer input must contain complete 188-byte TS packets",
             ));
         }
-        match self.sender.try_send((sequence, transport_bytes.to_vec())) {
+        match self.sender.try_send(transport_bytes.to_vec()) {
             Ok(()) => Ok(true),
             Err(TrySendError::Full(_)) => Ok(false),
             Err(TrySendError::Disconnected(_)) => Err(TimeshiftError::WriterStopped),
@@ -753,6 +749,27 @@ mod tests {
         let mut output = vec![0; 188];
         store.read_at(0, &mut output).unwrap();
         assert_eq!(output, vec![3; 188]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn writer_preserves_rewind_history_across_capture_gaps() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
+        let writer = TimeshiftWriter::spawn(store.clone(), 8).unwrap();
+        assert!(writer.try_append(&[1; 188]).unwrap());
+        // A missing capture chunk must not clear the already retained range.
+        assert!(writer.try_append(&[2; 188]).unwrap());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while store.window().unwrap().live_offset < 188 * 2
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, 0);
+        assert_eq!(window.live_offset, 188 * 2);
         let _ = fs::remove_dir_all(dir);
     }
 
