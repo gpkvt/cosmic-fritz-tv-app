@@ -9427,8 +9427,12 @@ async fn run_satip_stream(
                         let sample_rate = received as f64 / elapsed;
                         estimated_bytes_per_second = if estimated_bytes_per_second == 0.0 {
                             sample_rate
-                        } else {
+                        } else if sample_rate >= estimated_bytes_per_second {
                             estimated_bytes_per_second * 0.75 + sample_rate * 0.25
+                        } else {
+                            // Short transport gaps must not collapse the target
+                            // delay and make playback chase the live edge.
+                            estimated_bytes_per_second * 0.98 + sample_rate * 0.02
                         };
                     }
                     last_sample_offset = window.live_offset;
