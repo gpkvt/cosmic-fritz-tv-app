@@ -192,8 +192,8 @@ impl EngineOutputSink for EngineOutputRouter {
 }
 
 
-/// Interface for downstream processing plugins (transcription, translation,
-/// subtitle conversion, analytics). Implementations must accept input quickly
+/// Interface for downstream processing plugins (filters, converters,
+/// renderers, and other media consumers). Implementations must accept input quickly
 /// and use their own bounded work queue; expensive inference belongs on their
 /// worker thread, never in the upstream media callback.
 pub trait EngineOutputProcessor: Send + Sync {
