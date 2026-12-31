@@ -1625,9 +1625,8 @@ impl cosmic::Application for TvApp {
                         cosmic::iced::keyboard::Event::KeyPressed {
                             key: cosmic::iced::keyboard::Key::Character(character),
                             ..
-                        } if character.as_str() == " "
                         },
-                    ) => None,
+                    ) if character.as_str() == " " => None,
                     cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
                         ..
                     }) => Some(Message::FullscreenActivity),
