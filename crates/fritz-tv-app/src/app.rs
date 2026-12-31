@@ -104,6 +104,7 @@ pub enum Message {
     TogglePlaybackPause,
     TimeshiftSeekBackward,
     TimeshiftSeekForward,
+    TimeshiftGoStart,
     TimeshiftGoLive,
     ToggleChannelQuality,
     ChannelStep(i32),
@@ -718,6 +719,7 @@ impl cosmic::Application for TvApp {
                 let mut left = widget::row::with_capacity(12);
                 if timeshift_active {
                     left = left
+                        .push(playbar_tooltip(widget::button::text("⏮").on_press(Message::TimeshiftGoStart), "Jump to start of timeshift buffer"))
                         .push(playbar_tooltip(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward), "Rewind"))
                         .push(playbar_tooltip(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward), "Fast-forward"))
                         .push(playbar_tooltip(widget::button::text("◉").on_press(Message::TimeshiftGoLive), "Return to live TV"));
@@ -961,6 +963,7 @@ impl cosmic::Application for TvApp {
             let mut controls = widget::row::with_capacity(12);
             if timeshift_active {
                 controls = controls
+                    .push(playbar_tooltip(widget::button::text("⏮").on_press(Message::TimeshiftGoStart), "Jump to start of timeshift buffer"))
                     .push(playbar_tooltip(widget::button::text("⏪").on_press(Message::TimeshiftSeekBackward), "Rewind"))
                     .push(playbar_tooltip(widget::button::text("⏩").on_press(Message::TimeshiftSeekForward), "Fast-forward"))
                     .push(playbar_tooltip(widget::button::text("◉").on_press(Message::TimeshiftGoLive), "Return to live TV"));
@@ -1299,6 +1302,7 @@ impl cosmic::Application for TvApp {
             }
             Message::TimeshiftSeekBackward => self.seek_timeshift(-30),
             Message::TimeshiftSeekForward => self.seek_timeshift(30),
+            Message::TimeshiftGoStart => self.seek_timeshift_start(),
             Message::TimeshiftGoLive => self.seek_timeshift_live(),
             Message::TogglePlaybackPause => {
                 if self.playback_active {
@@ -3210,6 +3214,26 @@ impl TvApp {
                 self.status = format!("Timeshift seek complete; approximately {behind} seconds behind live. Playback resumes at the next decodable frame.");
             }
             Some(Err(error)) => self.status = format!("Could not seek timeshift playback: {error}"),
+            None => self.status = "Timeshift is not active for this channel.".into(),
+        }
+    }
+
+    fn seek_timeshift_start(&mut self) {
+        let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
+            let cursor = slot.as_mut()?;
+            if let Some(player) = &self.player {
+                if let Err(error) = player.restart_timeshift_source(self.playback_paused) {
+                    return Some(Err(error.to_string()));
+                }
+            }
+            Some(cursor.window()
+                .and_then(|window| cursor.seek_to(window.oldest_offset))
+                .map(|_| cursor.behind_live_seconds(self.current_timeshift_bitrate()))
+                .map_err(|error| error.to_string()))
+        });
+        match result {
+            Some(Ok(behind)) => self.status = format!("Timeshift: moved to oldest retained point ({}) behind live.", duration_label(behind)),
+            Some(Err(error)) => self.status = format!("Timeshift start seek failed: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
     }
