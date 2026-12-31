@@ -7087,7 +7087,7 @@ impl TvApp {
             .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
-                .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
+                .push(widget::text::body("Use RAM-backed timeshift (/dev/shm, up to 8 GiB)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(timeshift_unlimited_control)
             .push(widget::row::with_capacity(2)
