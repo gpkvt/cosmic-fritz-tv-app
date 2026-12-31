@@ -959,7 +959,7 @@ impl cosmic::Application for TvApp {
                 } else {
                     left
                 };
-                let left = if let Some(status) = self.timeshift_status_text() {
+                let mut left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
                 } else {
                     left
