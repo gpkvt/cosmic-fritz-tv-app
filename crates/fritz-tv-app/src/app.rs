@@ -3918,7 +3918,7 @@ impl TvApp {
                     .background(glass_background(0.62))))
             .push(widget::container(display)
                 .width(Length::Fill).height(Length::Fill)
-                .center_x(Length::Fill).center_y(Length::Center))
+                .center_x(Length::Fill).center_y(Length::Fill))
             .spacing(8).height(Length::Fill).into()
     }
 
