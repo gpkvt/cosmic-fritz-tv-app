@@ -325,6 +325,25 @@ struct TeletextPageCache {
     entries: VecDeque<((u16, i32), VideoFrame)>,
 }
 
+struct LatestVideoFrameSink {
+    latest: Arc<Mutex<Option<VideoFrame>>>,
+}
+
+impl EngineOutputSink for LatestVideoFrameSink {
+    fn try_publish(&self, output: EngineOutput) -> PublishResult {
+        let EngineOutput::Video(frame) = output else {
+            return PublishResult::Dropped;
+        };
+        match self.latest.try_lock() {
+            Ok(mut latest) => {
+                *latest = Some(frame);
+                PublishResult::Accepted
+            }
+            Err(_) => PublishResult::Dropped,
+        }
+    }
+}
+
 pub struct Player {
     playbin: Option<gst::Element>,
     ts_pipeline: Option<gst::Pipeline>,
@@ -341,7 +360,7 @@ pub struct Player {
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
     last_pipeline_counts: Mutex<Option<[u64; 15]>>,
-    vlc_player: Option<vlc::VlcPlayer>,
+    vlc_session: Option<Mutex<HostedEngineSession>>,
     using_vlc: bool,
 }
 
@@ -506,9 +525,32 @@ impl Player {
             pipeline_counters,
             last_pipeline_report: Mutex::new(None),
             last_pipeline_counts: Mutex::new(None),
-            vlc_player: None,
+            vlc_session: None,
             using_vlc: false,
         })
+    }
+
+    fn start_vlc_plugin(&mut self, input: EngineInput) -> Result<(), PlaybackError> {
+        self.stop_vlc_plugin();
+        let mut registry = EngineRegistry::new();
+        registry.register(Arc::new(VlcEnginePlugin))
+            .map_err(|error| PlaybackError::Pipeline(error.into()))?;
+        let host = EngineHost::new(registry);
+        let sink: Arc<dyn EngineOutputSink> = Arc::new(LatestVideoFrameSink {
+            latest: Arc::clone(&self.latest_frame),
+        });
+        let session = host.start("vlc", input, sink)?;
+        self.vlc_session = Some(Mutex::new(session));
+        self.using_vlc = true;
+        Ok(())
+    }
+
+    fn stop_vlc_plugin(&mut self) {
+        if let Some(session) = self.vlc_session.take()
+            && let Ok(mut session) = session.into_inner()
+        {
+            session.stop();
+        }
     }
 
     fn ensure_gstreamer(&mut self) -> Result<(), PlaybackError> {
