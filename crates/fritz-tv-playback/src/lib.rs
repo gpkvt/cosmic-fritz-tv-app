@@ -686,14 +686,16 @@ impl Player {
                     .field("format", "RGBA")
                     .build(),
             )
-            // Frames are copied out of appsink and presented by the COSMIC
-            // UI, not rendered by a clocked GStreamer video sink. Do not let
-            // potentially discontinuous SAT>IP RTP/PCR timestamps hold decoded
-            // frames in appsink: audio remains clocked by its own audio sink,
-            // while the UI displays the newest decoded video frame.
+            // The UI presents the newest available frame, but appsink must
+            // still schedule buffer delivery against the pipeline clock. The
+            // audio sink uses that same clock; bypassing clock sync here lets
+            // video run independently and can leave A/V out of sync after a
+            // transport rebuffer or timestamp discontinuity. The one-frame
+            // downstream-leaky queue keeps this clock wait isolated from RTP
+            // reception and drops stale decoded frames rather than adding lag.
             .max_buffers(1)
             .drop(true)
-            .sync(false)
+            .sync(true)
             .build();
         let audio_queue = gst::ElementFactory::make("queue")
             .name("audio_queue")
