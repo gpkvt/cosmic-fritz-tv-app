@@ -81,6 +81,11 @@ impl HostedEngineSession {
             .ok_or_else(|| PlaybackError::Pipeline("engine session has stopped".into()))?
             .seek_ns(position_ns)
     }
+    pub fn restart_timeshift_source(&mut self, remain_paused: bool) -> Result<(), PlaybackError> {
+        self.session.as_mut()
+            .ok_or_else(|| PlaybackError::Pipeline("engine session has stopped".into()))?
+            .restart_timeshift_source(remain_paused)
+    }
 
     pub fn diagnostics(&self) -> Vec<String> {
         self.session
@@ -284,6 +289,9 @@ impl EnginePipelineSession {
     }
     pub fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError> {
         self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.seek_ns(position_ns)
+    }
+    pub fn restart_timeshift_source(&mut self, remain_paused: bool) -> Result<(), PlaybackError> {
+        self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.restart_timeshift_source(remain_paused)
     }
     pub fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
         self.primary_mut().ok_or_else(|| PlaybackError::Pipeline("pipeline has no source engine".into()))?.set_volume(volume)
