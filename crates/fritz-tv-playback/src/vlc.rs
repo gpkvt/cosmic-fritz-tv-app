@@ -198,6 +198,7 @@ struct Api {
     player_is_playing: unsafe extern "C" fn(*mut c_void) -> c_int,
     player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     player_audio_set_mute: unsafe extern "C" fn(*mut c_void, bool),
+    video_set_teletext: unsafe extern "C" fn(*mut c_void, c_int),
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
         Option<LockCallback>,
@@ -246,6 +247,7 @@ impl Api {
                 player_is_playing: symbol(&library, b"libvlc_media_player_is_playing\0")?,
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
+                video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
                 video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
                 _library: library,
@@ -464,6 +466,12 @@ impl VlcPlayer {
     pub fn duration_ms(&self) -> Option<u64> {
         let duration = unsafe { (self.api.player_get_length)(self.player) };
         (duration >= 0).then_some(duration as u64)
+    }
+
+    /// Select a DVB teletext page, or zero to disable the teletext overlay.
+    pub fn set_teletext_page(&self, page: u16) {
+        let page = if page < 1000 { i32::from(page) } else { 100 };
+        unsafe { (self.api.video_set_teletext)(self.player, page) };
     }
 
     /// Match the application's normalized 0.0–1.0 volume scale.
