@@ -3810,104 +3810,46 @@ impl cosmic::Application for TvApp {
                     })
                     .unwrap_or(false)
                     && self.recording_growing.load(Ordering::Acquire);
-                if self.playback_engine == "VLC" {
-                    if self.player.is_none() {
-                        self.player = Player::new().ok();
-                    }
-                    let Some(player) = self.player.as_mut() else {
-                        self.status = "Could not initialise the playback facade.".into();
-                        return Task::none();
-                    };
-                    let player_cursor = match cursor.try_clone() {
-                        Ok(cursor) => cursor,
-                        Err(error) => {
-                            self.status = format!("Could not clone recording cursor for VLC: {error}");
-                            return Task::none();
-                        }
-                    };
-                    let growing = if is_active_capture {
-                        self.recording_growing.clone()
-                    } else {
-                        Arc::new(AtomicBool::new(false))
-                    };
-                    let paused = Arc::new(AtomicBool::new(false));
-                    if let Err(error) = player.play_recording_vlc(
-                        player_cursor,
-                        growing.clone(),
-                        paused.clone(),
-                    ) {
-                        self.status = format!("Could not play recording with VLC: {error}");
-                        return Task::none();
-                    }
-                    player.set_volume(self.volume);
-                    let _ = self.graphic_eq.apply(player);
-                    player.set_muted(self.muted);
-                    self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
-                    self.recording_playback_input = None;
-                    self.recording_playback_growing = growing;
-                    self.recording_reader_paused = paused;
-                    self.recording_reader_stop = None;
-                    self.recording_reader_task = None;
-                    self.recording_playback_filename = Some(filename.clone());
-                    self.recording_playback_active = true;
-                    self.playback_active = true;
-                    self.playback_paused = false;
-                    self.selected_channel = None;
-                    self.selected_channel_page = None;
-                    self.video_frame = None;
-                    self.last_video_frame_at = None;
-                    self.last_video_decode_progress_at = None;
-                    self.last_video_decoded_frames = 0;
-                    self.teletext_frame = None;
-                    self.teletext_visible = false;
-                    self.page = Page::Recordings;
-                    self.status = format!("Playing recording with VLC: {filename}");
-                    return Task::none();
-                }
                 if self.player.is_none() {
                     self.player = Player::new().ok();
                 }
                 let Some(player) = self.player.as_mut() else {
-                    self.status = "GStreamer is unavailable. Install the GStreamer runtime packages to play recordings.".into();
+                    self.status = "Could not initialise the playback facade.".into();
                     return Task::none();
                 };
-                let input = match player.start_timeshift_ts() {
-                    Ok(input) => input,
+                let player_cursor = match cursor.try_clone() {
+                    Ok(cursor) => cursor,
                     Err(error) => {
-                        self.status = format!("Could not start recording playback: {error}");
+                        self.status = format!("Could not clone recording cursor: {error}");
                         return Task::none();
                     }
                 };
-                player.set_volume(self.volume);
-                player.set_muted(self.muted);
-                let cursor = Arc::new(Mutex::new(Some(cursor)));
-                let paused = Arc::new(AtomicBool::new(false));
-                let stop = Arc::new(AtomicBool::new(false));
                 let growing = if is_active_capture {
                     self.recording_growing.clone()
                 } else {
                     Arc::new(AtomicBool::new(false))
                 };
-                let reader = match fritz_tv_playback::recording::spawn_recording_reader(
-                    cursor.clone(),
-                    input.clone(),
-                    growing.clone(),
-                    paused.clone(),
-                    stop.clone(),
-                ) {
-                    Ok(reader) => reader,
-                    Err(error) => {
-                        let _ = player.stop();
-                        self.status = format!("Could not start recording reader: {error}");
-                        return Task::none();
-                    }
+                let paused = Arc::new(AtomicBool::new(false));
+                let start_result = if self.playback_engine == "VLC" {
+                    player.play_recording_vlc(player_cursor, growing.clone(), paused.clone())
+                } else {
+                    player.play_recording_gstreamer(player_cursor, growing.clone(), paused.clone())
                 };
-                self.recording_playback_cursor = cursor;
-                self.recording_playback_input = Some(input);
+                if let Err(error) = start_result {
+                    self.status = format!("Could not start recording playback: {error}");
+                    return Task::none();
+                }
+                player.set_volume(self.volume);
+                if self.playback_engine == "VLC" {
+                    let _ = self.graphic_eq.apply(player);
+                }
+                player.set_muted(self.muted);
+                self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
+                self.recording_playback_input = None;
                 self.recording_playback_growing = growing;
                 self.recording_reader_paused = paused;
-                self.recording_reader_stop = Some(stop);
-                self.recording_reader_task = Some(reader);
+                self.recording_reader_stop = None;
+                self.recording_reader_task = None;
                 self.recording_playback_filename = Some(filename.clone());
                 self.recording_playback_active = true;
                 self.playback_active = true;
@@ -3921,7 +3863,10 @@ impl cosmic::Application for TvApp {
                 self.teletext_frame = None;
                 self.teletext_visible = false;
                 self.page = Page::Recordings;
-                self.status = format!("Playing recording: {filename}");
+                self.status = format!(
+                    "Playing recording with {}: {filename}",
+                    if self.playback_engine == "VLC" { "VLC" } else { "GStreamer" }
+                );
             }
             Message::StopRecordingPlayback => {
                 let resume_channel = self.recording_return_channel.take();
