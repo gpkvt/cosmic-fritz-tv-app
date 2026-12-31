@@ -190,7 +190,16 @@ fn spawn_reader(
                             match cursor.read_next(READ_CHUNK_BYTES) {
                                 Ok(Some(bytes)) => Some(input.push_ts_owned(bytes)),
                                 Ok(None) => Some(Ok(())),
-                                Err(error) => Some(Err(PlaybackError::Stream(error.to_string()))),
+                                Err(error) => {
+                                    let recovery = cursor.window()
+                                        .and_then(|window| cursor.seek_to(window.oldest_offset));
+                                    match recovery {
+                                        Ok(_) => Some(Ok(())),
+                                        Err(recovery_error) => Some(Err(PlaybackError::Stream(
+                                            format!("timeshift read failed ({error}); recovery failed ({recovery_error})"),
+                                        ))),
+                                    }
+                                },
                             }
                         });
                         match next {
