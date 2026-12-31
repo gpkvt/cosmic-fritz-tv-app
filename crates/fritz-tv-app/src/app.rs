@@ -3356,8 +3356,12 @@ impl cosmic::Application for TvApp {
                                 });
                                 // DVB-C always uses the delayed MPEG-TS timeshift path.
                                 // Never silently fall back to direct RTP playback.
-                                let start_result = player.start_timeshift_ts();
-                                match start_result {
+                                if timeshift_store.is_none() || timeshift_writer.is_none() {
+                                    self.playback_active = false;
+                                    self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
+                                } else {
+                                    let start_result = player.start_timeshift_ts();
+                                    match start_result {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         player.set_muted(self.muted);
@@ -3445,6 +3449,7 @@ impl cosmic::Application for TvApp {
                                         self.playback_active = false;
                                         self.status =
                                             format!("Could not start DVB-C playback: {error}");
+                                    }
                                     }
                                 }
                             }
@@ -6629,7 +6634,7 @@ impl TvApp {
                 .push(widget::button::text("Wi-Fi · 1000 ms")
                     .on_press(Message::NetworkBufferChanged("1000".into())))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("DVB-C stream jitter tolerance. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Higher values tolerate more packet jitter but delay startup and live playback; changes apply on the next channel tune. Playback keeps the original stream quality and uses automatic decoder selection."))
+            .push(widget::text::caption("Picture-in-picture DVB-C stream jitter tolerance. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift"))
             .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
@@ -9380,10 +9385,9 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    // Disk playback runs on its own thread. It waits for capacity in the
-    // bounded appsrc queue before advancing the cursor, while SAT>IP capture
-    // and disk writing continue independently on this async receive task and
-    // the writer worker.
+    // Delayed playback runs on its own thread. It waits for a measured three-second
+    // capture window and maintains that delay while feeding the bounded appsrc
+    // queue. SAT>IP reception and timeshift writing remain independent.
     let reader_stop = Arc::new(AtomicBool::new(false));
     let cursor = TimeshiftCursor::at_oldest(store.clone())
         .map_err(|error| format!("Could not initialise timeshift cursor: {error}"))?;
