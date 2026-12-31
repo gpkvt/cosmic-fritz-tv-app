@@ -1,5 +1,7 @@
 pub mod vlc;
 mod engine_api;
+mod engine_registry;
+pub use engine_registry::EngineRegistry;
 pub use engine_api::{
     AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
     EngineOutputKind, EngineOutputSink, EnginePlugin, EngineSession, PublishResult, TextSegment,
