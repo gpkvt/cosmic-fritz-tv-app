@@ -6883,7 +6883,7 @@ impl TvApp {
                     Message::PlaybackEngineChanged,
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection; GStreamer also exposes subpage selection."))
+            .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and completed recordings. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection; GStreamer also exposes subpage selection. Growing-recording playback still uses GStreamer."))
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
