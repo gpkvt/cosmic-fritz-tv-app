@@ -11,6 +11,14 @@ These instructions apply throughout COSMIC FRITZ! TV.
 - Treat tuner capacity, RTSP sessions, UDP sockets, GStreamer pipelines and background EIT scans as explicitly owned resources.
 - Preserve channel data, favourites, ordering, settings, reminders and user recordings across changes.
 
+## Versioning
+
+- Follow Semantic Versioning using `MAJOR.MINOR.PATCH` and publish release tags as `vMAJOR.MINOR.PATCH`.
+- Before 1.0.0, use `0.MINOR.PATCH`: increment MINOR for a coherent user-visible feature set and PATCH for backward-compatible fixes.
+- At 1.0.0 and later, increment PATCH for backward-compatible bug fixes, MINOR for backward-compatible features, and MAJOR for incompatible user-facing, configuration, persistence, or API changes.
+- Bump the workspace version in the root `Cargo.toml` only when the corresponding feature set is implemented, regression-tested, and ready to be used; do not bump for every commit.
+- Keep the lockfile and any release metadata synchronized with the workspace version. Never publish a version bump as verified until the relevant CI checks pass.
+
 ## Repository workflow
 
 - Inspect the current `main` branch, relevant callers, tests, documentation and open pull requests before changing code.
