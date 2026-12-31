@@ -1,7 +1,7 @@
 use cosmic::iced::{Alignment, Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
+use fritz_tv_core::{DvbCParams, Playlist, Programme, RtpPacket, RtpReorderBuffer, SatIpError, SatIpRtcpStatus, TunerPool, XmltvGuide};
 use fritz_tv_playback::{PlaybackStats, Player, TimeshiftCursor, TimeshiftStore, TimeshiftWriter, TsInput, VideoFrame};
 use fritz_tv_store::{RecordingRule, Store};
 use std::{borrow::Cow, collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}, net::SocketAddr, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex}};
@@ -5696,7 +5696,9 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    // RTP packet ordering is handled by the playback pipeline jitterbuffer.
+    // The disk capture writer needs RTP sequence order; live playback passes
+    // packets directly to GStreamer's jitterbuffer without this reorder stage.
+    let mut rtp_reorder = RtpReorderBuffer::with_latency(8192, Duration::from_millis(network_buffer_ms.clamp(200, 15_000) as u64));
 
     // Disk playback runs on its own thread. It may block when the decoder is
     // paused or back-pressured, but SAT>IP capture and disk writing continue
