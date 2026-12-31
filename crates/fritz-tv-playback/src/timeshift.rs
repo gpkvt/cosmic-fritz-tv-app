@@ -136,6 +136,28 @@ impl TimeshiftStore {
         })
     }
 
+    /// Estimate a rolling disk-buffer capacity from available space,
+    /// keeping the requested reserve free for the rest of the system.
+    pub fn segments_for_available_space(
+        directory: impl AsRef<Path>,
+        segment_bytes: u64,
+        reserve_bytes: u64,
+    ) -> Result<usize, TimeshiftError> {
+        if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "segment size must be a positive multiple of 188-byte TS packets",
+            ));
+        }
+        let directory = directory.as_ref();
+        fs::create_dir_all(directory)?;
+        let available = available_bytes(directory)
+            .ok_or(TimeshiftError::InvalidConfig("could not determine available disk space"))?;
+        let usable = available.saturating_sub(reserve_bytes);
+        let segments = usable / segment_bytes;
+        usize::try_from(segments.max(2))
+            .map_err(|_| TimeshiftError::InvalidConfig("disk timeshift capacity is too large"))
+    }
+
     /// Reconfigure this shared store in place. Existing writer handles are
     /// invalidated by a generation change, preventing old and new channel
     /// sessions from interleaving even when the directory remains the same.
@@ -217,14 +239,7 @@ impl TimeshiftStore {
         if state.capture_stopped {
             return Err(TimeshiftError::CaptureStopped);
         }
-        if state.unlimited && state.last_space_check.elapsed() >= FREE_SPACE_CHECK_INTERVAL {
-            state.last_space_check = Instant::now();
-            let free_bytes = available_bytes(&state.directory);
-            enforce_free_space_reserve(&mut state, free_bytes)?;
-            if state.capture_stopped {
-                return Err(TimeshiftError::CaptureStopped);
-            }
-        }
+
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
             let needs_new_segment =
@@ -431,21 +446,6 @@ fn available_bytes(directory: &Path) -> Option<u64> {
     u64::try_from(bytes).ok()
 }
 
-fn enforce_free_space_reserve(
-    state: &mut State,
-    available: Option<u64>,
-) -> Result<(), TimeshiftError> {
-    if state.unlimited
-        && available.is_none_or(|bytes| bytes <= UNLIMITED_FREE_SPACE_RESERVE_BYTES)
-    {
-        // Disk timeshift is optional user history, not the decoder's live
-        // pre-roll. Stop capture without changing the retained history into
-        // a circular buffer. Playback may continue reading existing segments.
-        state.current.take();
-        state.capture_stopped = true;
-    }
-    Ok(())
-}
 
 #[derive(Clone)]
 pub struct TimeshiftCursor {
@@ -727,32 +727,6 @@ mod tests {
         store.clear().unwrap();
         for slot in 0..3 {
             assert!(!segment_path(&dir, slot).exists());
-        }
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn unlimited_retention_stops_at_free_space_reserve_without_overwriting_history() {
-        let dir = temp_dir();
-        let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 8, true).unwrap();
-        store.state.lock().unwrap().last_space_check = Instant::now();
-        store.append(&vec![1; 188 * 4]).unwrap();
-
-        {
-            let mut state = store.state.lock().unwrap();
-            enforce_free_space_reserve(&mut state, Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES)).unwrap();
-        }
-
-        let window = store.window().unwrap();
-        assert!(store.capture_stopped().unwrap());
-        assert!(store.unlimited().unwrap());
-        assert_eq!(window.oldest_offset, 0);
-        assert_eq!(window.live_offset, 188 * 4);
-        assert_eq!(window.capacity_bytes, u64::MAX);
-        assert!(matches!(store.append(&[2; 188]), Err(TimeshiftError::CaptureStopped)));
-        assert_eq!(store.window().unwrap().live_offset, 188 * 4);
-        for slot in 0..2 {
-            assert!(segment_path(&dir, slot).exists());
         }
         let _ = fs::remove_dir_all(dir);
     }
