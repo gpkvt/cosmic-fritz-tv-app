@@ -16,28 +16,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
-use thiserror::Error;
 
 mod frame;
 pub use frame::{VideoFrame, VideoFrameStorage};
 
-#[derive(Debug, Error)]
-pub enum PlaybackError {
-    #[error("GStreamer initialization failed: {0}")]
-    Init(#[from] gst::glib::Error),
-    #[error("GStreamer element creation failed: {0}")]
-    Element(#[from] gst::glib::BoolError),
-    #[error("GStreamer state change failed: {0}")]
-    State(#[from] gst::StateChangeError),
-    #[error("invalid stream URL: {0}")]
-    InvalidUri(String),
-    #[error("GStreamer transport-stream pipeline failed: {0}")]
-    Pipeline(String),
-    #[error("MPEG transport-stream input failed: {0}")]
-    Stream(String),
-    #[error("libVLC playback failed: {0}")]
-    Vlc(String),
-}
+mod error;
+pub use error::PlaybackError;
 
 /// Report available hardware decoders without overriding GStreamer's ranking.
 fn log_video_decoder_availability(diagnostics: &Arc<Mutex<Vec<String>>>) {
