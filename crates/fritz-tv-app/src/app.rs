@@ -359,7 +359,7 @@ pub struct TvApp {
     last_video_decode_progress_at: Option<Instant>,
     rebuffer_count: u64,
     rebuffering_active: bool,
-    last_video_appsink_input: u64,
+    last_video_decoded_frames: u64,
     last_recovery_attempt: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
@@ -596,7 +596,7 @@ impl cosmic::Application for TvApp {
             last_video_decode_progress_at: None,
             rebuffer_count: 0,
             rebuffering_active: false,
-            last_video_appsink_input: 0,
+            last_video_decoded_frames: 0,
             last_recovery_attempt: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
@@ -3237,7 +3237,7 @@ impl cosmic::Application for TvApp {
                         self.rebuffer_count = 0;
                     }
                     self.rebuffering_active = false;
-                    self.last_video_appsink_input = 0;
+                    self.last_video_decoded_frames = 0;
                     self.last_recovery_attempt = None;
                     if let Ok(mut quality) = self.satip_quality.lock() {
                         *quality = None;
@@ -3629,7 +3629,7 @@ impl cosmic::Application for TvApp {
                 self.video_frame = None;
                 self.last_video_frame_at = None;
                 self.last_video_decode_progress_at = None;
-                self.last_video_appsink_input = 0;
+                self.last_video_decoded_frames = 0;
                 self.teletext_frame = None;
                 self.teletext_visible = false;
                 self.page = Page::Recordings;
@@ -4037,14 +4037,13 @@ impl cosmic::Application for TvApp {
                 }
 
                 if self.playback_active && !self.playback_paused {
-                    // A frame may be intentionally discarded by appsink's
-                    // one-buffer live handoff or skipped by a busy UI tick.
-                    // Decoder-to-appsink progress is the health signal; frame
-                    // presentation timestamps are not.
+                    // Measure the decoder output pad itself. Appsink is downstream
+                    // of deinterlacing/conversion and can stall independently while
+                    // audio and video decoding continue.
                     if let Some(stats) = self.player.as_ref().and_then(Player::playback_stats)
-                        && stats.appsink_input > self.last_video_appsink_input
+                        && stats.decoded_video > self.last_video_decoded_frames
                     {
-                        self.last_video_appsink_input = stats.appsink_input;
+                        self.last_video_decoded_frames = stats.decoded_video;
                         self.last_video_decode_progress_at = Some(Instant::now());
                     }
                     let rebuffering = self
@@ -4365,7 +4364,7 @@ impl TvApp {
             self.video_frame = None;
             self.last_video_frame_at = None;
             self.last_video_decode_progress_at = None;
-            self.last_video_appsink_input = 0;
+            self.last_video_decoded_frames = 0;
         }
     }
 
