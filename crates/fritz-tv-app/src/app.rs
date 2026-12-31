@@ -1163,8 +1163,7 @@ impl cosmic::Application for TvApp {
                     self.status = "Choose between 1 and 500 log lines to copy.".into();
                     return Task::none();
                 };
-                let contents = self.log_entries.iter().rev().take(count).rev()
-                    .cloned().collect::<Vec<_>>().join("\n");
+                let contents = log_entries_last_lines(&self.log_entries, count);
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
@@ -1177,9 +1176,7 @@ impl cosmic::Application for TvApp {
                 };
                 let cutoff = (chrono::Local::now() - chrono::Duration::minutes(minutes))
                     .format("%Y-%m-%d %H:%M:%S").to_string();
-                let contents = self.log_entries.iter()
-                    .filter(|entry| entry.get(..19).is_some_and(|timestamp| timestamp >= cutoff.as_str()))
-                    .cloned().collect::<Vec<_>>().join("\n");
+                let contents = log_entries_since(&self.log_entries, &cutoff);
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
@@ -5483,6 +5480,16 @@ mod xmltv_encoding_tests {
     }
 }
 
+fn log_entries_last_lines(entries: &[String], count: usize) -> String {
+    entries.iter().rev().take(count).rev().cloned().collect::<Vec<_>>().join("\n")
+}
+
+fn log_entries_since(entries: &[String], cutoff: &str) -> String {
+    entries.iter()
+        .filter(|entry| entry.get(..19).is_some_and(|timestamp| timestamp >= cutoff))
+        .cloned().collect::<Vec<_>>().join("\n")
+}
+
 fn weekday_name(day: u8) -> &'static str {
     match day {
         0 => "Monday", 1 => "Tuesday", 2 => "Wednesday", 3 => "Thursday",
@@ -6642,5 +6649,27 @@ mod series_recording_regression_tests {
         }
         assert_eq!(weekday_from_label("Every day"), None);
         assert_eq!(weekday_name(7), "Every day");
+    }
+
+    #[test]
+    fn log_copy_selects_exact_last_line_count_in_original_order() {
+        let entries = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+        assert_eq!(log_entries_last_lines(&entries, 2), "c\nd");
+        assert_eq!(log_entries_last_lines(&entries, 10), "a\nb\nc\nd");
+        assert_eq!(log_entries_last_lines(&entries, 0), "");
+    }
+
+    #[test]
+    fn log_copy_by_time_includes_only_entries_at_or_after_cutoff() {
+        let entries = vec![
+            "2026-12-31 10:00:00  old".into(),
+            "2026-12-31 10:05:00  boundary".into(),
+            "2026-12-31 10:06:00  recent".into(),
+            "malformed entry".into(),
+        ];
+        assert_eq!(
+            log_entries_since(&entries, "2026-12-31 10:05:00"),
+            "2026-12-31 10:05:00  boundary\n2026-12-31 10:06:00  recent"
+        );
     }
 }
