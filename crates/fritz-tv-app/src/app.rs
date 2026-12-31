@@ -4233,15 +4233,7 @@ impl cosmic::Application for TvApp {
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
 
-                let vlc_satip_active = self
-                    .selected_channel
-                    .and_then(|index| self.tv_channels.get(index))
-                    .is_some_and(|channel| {
-                        Url::parse(&channel.url)
-                            .is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
-                    });
                 if self.playback_active
-                    && !vlc_satip_active
                     && self.player.as_ref().is_some_and(Player::is_plugin_active)
                     && let Some(error) = self.player.as_ref().and_then(Player::poll_vlc_error)
                 {
