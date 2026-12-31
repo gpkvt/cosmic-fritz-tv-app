@@ -70,8 +70,8 @@ struct State {
 }
 
 /// A cloneable handle to a segmented timeshift store.
-/// Bounded mode reuses segment files as a circular ring. Unlimited mode appends
-/// uniquely numbered segments and retains the complete current channel session.
+/// Bounded mode reuses segment files as a circular ring. Append-only mode is
+/// retained for specialized callers; the application uses bounded rings.
 #[derive(Clone)]
 pub struct TimeshiftStore {
     state: Arc<Mutex<State>>,
@@ -320,9 +320,7 @@ impl TimeshiftStore {
         Ok(original)
     }
 
-    /// Whether append-only retention is still active. The store automatically
-    /// switches to a bounded circular window when free space reaches the
-    /// 25 GB safety reserve.
+    /// Whether the store is configured for append-only retention.
     pub fn unlimited(&self) -> Result<bool, TimeshiftError> {
         self.state
             .lock()
@@ -631,7 +629,7 @@ impl TimeshiftWriter {
     }
 
     pub fn capture_stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn last_error(&self) -> Result<Option<String>, TimeshiftError> {
