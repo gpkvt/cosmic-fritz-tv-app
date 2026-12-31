@@ -1020,7 +1020,7 @@ impl cosmic::Application for TvApp {
                             radius: 14.0.into(),
                         })
                 };
-                let mut bottom = widget::column::with_capacity(2).spacing(6);
+                let mut controls = widget::column::with_capacity(2).spacing(6);
                 if self.status_bar_visible {
                     let buffer_state = if !self.playback_active {
                         "Stopped"
@@ -1056,11 +1056,11 @@ impl cosmic::Application for TvApp {
                     .style(glass_style);
                     bottom = bottom.push(status);
                 }
-                bottom = bottom.push(
-                    widget::container(playbar)
-                        .width(Length::Fill)
-                        .style(glass_style),
-                );
+                }
+                controls = controls.push(playbar);
+                let bottom = widget::container(controls)
+                    .width(Length::Fill)
+                    .style(glass_style);
                 let overlay: Element<'_, Message> = widget::container(bottom)
                     .width(Length::Fill)
                     .height(Length::Fill)
@@ -6092,41 +6092,26 @@ impl TvApp {
         // Keep playback controls and the optional diagnostics bar over the
         // moving picture. A translucent glass surface preserves video visibility
         // while keeping the controls legible.
-        let mut bottom_overlay = widget::column::with_capacity(2).spacing(6);
-        if let Some(playbar) = playbar {
-            bottom_overlay = bottom_overlay.push(
-                widget::container(playbar)
-                    .width(Length::Fill)
-                    .style(|_| {
-                        widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
-                            ))
-                            .border(cosmic::iced::Border {
-                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
-                                width: 1.0,
-                                radius: 14.0.into(),
-                            })
-                    }),
-            );
-        }
+        let mut controls = widget::column::with_capacity(2).spacing(6);
         if let Some(status) = status {
-            bottom_overlay = bottom_overlay.push(
-                widget::container(status)
-                    .width(Length::Fill)
-                    .style(|_| {
-                        widget::container::Style::default()
-                            .background(cosmic::iced::Background::Color(
-                                cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
-                            ))
-                            .border(cosmic::iced::Border {
-                                color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
-                                width: 1.0,
-                                radius: 12.0.into(),
-                            })
-                    }),
-            );
+            controls = controls.push(status);
         }
+        if let Some(playbar) = playbar {
+            controls = controls.push(playbar);
+        }
+        let bottom_overlay = widget::container(controls)
+            .width(Length::Fill)
+            .style(|_| {
+                widget::container::Style::default()
+                    .background(cosmic::iced::Background::Color(
+                        cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
+                    ))
+                    .border(cosmic::iced::Border {
+                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                        width: 1.0,
+                        radius: 14.0.into(),
+                    })
+            });
         if self.playback_active
             && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
         {
