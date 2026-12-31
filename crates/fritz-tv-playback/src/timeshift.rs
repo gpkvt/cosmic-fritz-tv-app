@@ -85,6 +85,7 @@ impl TimeshiftStore {
         Self::open_with_unlimited(directory, segment_bytes, max_segments, false)
     }
 
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn open_with_unlimited(
         directory: impl AsRef<Path>,
         segment_bytes: u64,
@@ -137,6 +138,7 @@ impl TimeshiftStore {
         self.reconfigure_with_unlimited(directory, segment_bytes, max_segments, false)
     }
 
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn reconfigure_with_unlimited(
         &self,
         directory: impl AsRef<Path>,
