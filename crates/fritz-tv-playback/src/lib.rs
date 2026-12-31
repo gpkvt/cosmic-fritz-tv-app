@@ -1816,6 +1816,9 @@ impl Player {
     }
 
     pub fn poll_error(&self) -> Option<String> {
+        if self.using_vlc {
+            return self.vlc_player.as_ref()?.poll_error();
+        }
         let bus = self
             .ts_pipeline
             .as_ref()
