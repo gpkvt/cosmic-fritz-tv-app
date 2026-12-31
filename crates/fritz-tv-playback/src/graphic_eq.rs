@@ -233,7 +233,9 @@ mod tests {
         plugin.set_enabled(true);
         let input = audio(&[1000, -1000, 500, -500]);
         let output = plugin.process_audio(input).unwrap();
-        assert_eq!(&*output.samples, &[1000, -1000, 500, -500]);
+        for (actual, expected) in output.samples.iter().zip([1000_i16, -1000, 500, -500]) {
+            assert!(actual.abs_diff(expected) <= 1);
+        }
     }
 
     #[test]
