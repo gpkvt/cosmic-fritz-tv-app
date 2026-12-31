@@ -102,8 +102,6 @@ struct PipelineCounters {
     input_pushed: Arc<AtomicU64>,
     appsrc_output: Arc<AtomicU64>,
     jitter_output: Arc<AtomicU64>,
-    /// RFC 3550 interarrival jitter measured at RTP ingress, in nanoseconds.
-    rtp_jitter_ns: Arc<AtomicU64>,
     rtp_jitter: Arc<RtpJitterEstimator>,
     depay_output: Arc<AtomicU64>,
     demux_video: Arc<AtomicU64>,
