@@ -121,8 +121,8 @@ impl Store {
                  raw_url TEXT NOT NULL,
                  starts_at INTEGER NOT NULL,
                  ends_at INTEGER NOT NULL,
-                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600, 900)),
-                 post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1200, 1800)),
+                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 300),
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds = 600),
                  status TEXT NOT NULL DEFAULT 'pending',
                  recording_path TEXT,
                  error TEXT,
@@ -184,16 +184,15 @@ impl Store {
                 .execute("ALTER TABLE reminders ADD COLUMN notified_at INTEGER", [])?;
         }
         // Programme recordings use a five-minute pre-roll and ten-minute
-        // post-roll. Retain the old values only for already-started historical
-        // rows; pending schedules are migrated to the current policy.
-        // Rebuild when upgrading databases created with the former 15/30-minute
-        // CHECK constraint because SQLite cannot alter it in place.
+        // post-roll. Rebuild older tables because SQLite cannot alter an
+        // existing CHECK constraint; preserve schedule state and paths while
+        // migrating every stored job to the current margins.
         let schedule_sql: String = self.connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='scheduled_recordings'",
             [],
             |row| row.get(0),
         )?;
-        if !schedule_sql.contains("pre_roll_seconds IN (300, 600, 900)") {
+        if !schedule_sql.contains("pre_roll_seconds = 300") {
             self.connection.execute_batch(
                 "BEGIN IMMEDIATE;
                  ALTER TABLE scheduled_recordings RENAME TO scheduled_recordings_old;
@@ -204,8 +203,8 @@ impl Store {
                      raw_url TEXT NOT NULL,
                      starts_at INTEGER NOT NULL,
                      ends_at INTEGER NOT NULL,
-                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600, 900)),
-                     post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1200, 1800)),
+                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 300),
+                     post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds = 600),
                      status TEXT NOT NULL DEFAULT 'pending',
                      recording_path TEXT,
                      error TEXT,
@@ -215,9 +214,7 @@ impl Store {
                      (programme_id, channel_id, title, raw_url, starts_at, ends_at,
                       pre_roll_seconds, post_roll_seconds, status, recording_path, error, created_at)
                  SELECT programme_id, channel_id, title, raw_url, starts_at, ends_at,
-                        CASE WHEN status='pending' THEN 300 ELSE pre_roll_seconds END,
-                        CASE WHEN status='pending' THEN 600 ELSE post_roll_seconds END,
-                        status, recording_path, error, created_at
+                        300, 600, status, recording_path, error, created_at
                  FROM scheduled_recordings_old;
                  DROP TABLE scheduled_recordings_old;
                  CREATE INDEX scheduled_recordings_due ON scheduled_recordings(status, starts_at);
@@ -1083,8 +1080,8 @@ mod tests {
         assert_eq!(pending.pre_roll_seconds, 300);
         assert_eq!(pending.post_roll_seconds, 600);
         let completed = jobs.iter().find(|job| job.programme_id == "completed").unwrap();
-        assert_eq!(completed.pre_roll_seconds, 900);
-        assert_eq!(completed.post_roll_seconds, 1800);
+        assert_eq!(completed.pre_roll_seconds, 300);
+        assert_eq!(completed.post_roll_seconds, 600);
     }
 
     #[test]
