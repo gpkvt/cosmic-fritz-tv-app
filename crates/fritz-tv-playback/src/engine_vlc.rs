@@ -121,13 +121,76 @@ impl EngineSession for VlcEngineSession {
         Ok(())
     }
 
+    fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .set_volume(volume).map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .set_muted(muted);
+        Ok(())
+    }
+
+    fn set_equalizer(&mut self, enabled: bool, preamp_db: f32, bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .set_equalizer(enabled, preamp_db, bands_db)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
+        self.player.try_lock().ok()?.timeshift_progress()
+    }
+
+    fn seek_timeshift_relative(&mut self, seconds: i64) -> Result<u64, PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_timeshift_relative(seconds).map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    fn seek_timeshift_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_timeshift_bytes(offset).map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    fn recording_progress(&self) -> Option<(u64, u64, u64)> {
+        self.player.try_lock().ok()?.recording_progress()
+    }
+
+    fn seek_recording_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_recording_bytes(offset).map_err(|error| PlaybackError::Vlc(error.to_string()))
+    }
+
+    fn media_position_ms(&self) -> Option<u64> {
+        self.player.try_lock().ok()?.position_ms()
+    }
+
+    fn media_duration_ms(&self) -> Option<u64> {
+        self.player.try_lock().ok()?.duration_ms()
+    }
+
+    fn video_age(&self) -> Option<Duration> {
+        self.player.try_lock().ok()?.video_age()
+    }
+
+    fn latest_frame(&self) -> Option<crate::VideoFrame> {
+        self.player.try_lock().ok()?.latest_frame()
+    }
+
+    fn set_teletext_page(&mut self, page: u16) {
+        if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
+    }
+
+    fn set_teletext_transparent(&mut self, transparent: bool) {
+        if let Ok(player) = self.player.lock() { player.set_teletext_transparent(transparent); }
+    }
+
+    fn poll_error(&self) -> Option<String> {
+        self.player.try_lock().ok()?.poll_error()
+    }
+
     fn diagnostics(&self) -> Vec<String> {
-        self.player
-            .try_lock()
-            .ok()
-            .and_then(|player| player.poll_error())
-            .into_iter()
-            .collect()
+        self.poll_error().into_iter().collect()
     }
 }
 
