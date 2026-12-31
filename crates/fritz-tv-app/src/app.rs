@@ -682,6 +682,7 @@ impl cosmic::Application for TvApp {
                 .height(Length::Fill);
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
+                && !self.is_rebuffering()
                 && (self
                     .last_video_decode_progress_at
                     .or(self.last_video_frame_at)
@@ -5857,6 +5858,7 @@ impl TvApp {
             .height(Length::Fill);
         if self.playback_active
             && self.selected_channel_page == Some(Page::Tv)
+            && !self.is_rebuffering()
             && (self
                 .last_video_decode_progress_at
                 .or(self.last_video_frame_at)
