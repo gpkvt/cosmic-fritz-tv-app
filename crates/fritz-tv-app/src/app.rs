@@ -285,7 +285,6 @@ pub struct TvApp {
     timeshift_capacity_gib: String,
     timeshift_ram: bool,
     timeshift_unlimited: bool,
-    timeshift_capture_stopped_reported: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -538,7 +537,6 @@ impl cosmic::Application for TvApp {
             timeshift_capacity_gib,
             timeshift_ram,
             timeshift_unlimited,
-            timeshift_capture_stopped_reported: false,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -4241,21 +4239,7 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if !self.timeshift_capture_stopped_reported
-                    && self.timeshift_store
-                        .as_ref()
-                        .is_some_and(|store| store.capture_stopped().unwrap_or(false))
-                {
-                    self.timeshift_capture_stopped_reported = true;
-                    self.status = "Disk timeshift retains a rolling window sized from available space minus the 25 GB reserve.".into();
-                    self.log_entries.push(format!(
-                        "{}  Disk timeshift capture stopped at the configured 25 GB free-space reserve; retained segments were preserved.",
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-                    ));
-                    if self.log_entries.len() > 500 {
-                        self.log_entries.drain(..self.log_entries.len() - 500);
-                    }
-                }
+
                 let vlc_satip_active = self
                     .selected_channel
                     .and_then(|index| self.tv_channels.get(index))
@@ -9332,7 +9316,7 @@ fn reconfigure_timeshift_store(
     if !path.is_absolute() {
         return Err("Timeshift directory must be an absolute path.".into());
     }
-    const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
+    const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
     const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
     let segment_count = if unlimited && !ram {
         TimeshiftStore::segments_for_available_space(
