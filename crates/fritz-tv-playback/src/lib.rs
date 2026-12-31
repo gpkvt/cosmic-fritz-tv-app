@@ -139,6 +139,7 @@ struct PipelineCounters {
     appsink_last_pts_ns: Arc<AtomicU64>,
     appsink_last_duration_ns: Arc<AtomicU64>,
     appsink_last_running_time_ns: Arc<AtomicU64>,
+    appsink_last_buffer_running_time_ns: Arc<AtomicU64>,
 }
 
 /// Lock-free RFC 3550 interarrival-jitter estimator for the single SAT>IP
@@ -253,11 +254,18 @@ fn count_appsink_buffers(
     last_pts_ns: Arc<AtomicU64>,
     last_duration_ns: Arc<AtomicU64>,
     last_running_time_ns: Arc<AtomicU64>,
+    last_buffer_running_time_ns: Arc<AtomicU64>,
     pipeline: gst::Pipeline,
 ) {
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
         counter.fetch_add(1, Ordering::Relaxed);
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
+        let buffer_running_time_ns = info.buffer().and_then(|buffer| {
+            let pts = buffer.pts()?;
+            let segment_event = pad.sticky_event::<gst::event::Segment>(0)?;
+            let segment = segment_event.segment().downcast_ref::<gst::ClockTime>()?;
+            segment.to_running_time(pts)
+        });
         if let Some(buffer) = info.buffer() {
             last_pts_ns.store(
                 buffer.pts().map_or(u64::MAX, |time| time.nseconds()),
@@ -268,13 +276,13 @@ fn count_appsink_buffers(
                 Ordering::Relaxed,
             );
         }
+        last_buffer_running_time_ns.store(
+            buffer_running_time_ns.map_or(u64::MAX, |time| time.nseconds()),
+            Ordering::Relaxed,
+        );
         let running_time_ns = pipeline
-            .clock()
-            .and_then(|clock| clock.time())
-            .zip(pipeline.base_time())
-            .map_or(u64::MAX, |(clock_time, base_time)| {
-                clock_time.nseconds().saturating_sub(base_time.nseconds())
-            });
+            .current_running_time()
+            .map_or(u64::MAX, |time| time.nseconds());
         last_running_time_ns.store(running_time_ns, Ordering::Relaxed);
         gst::PadProbeReturn::Ok
     });
@@ -1020,6 +1028,7 @@ impl Player {
                 pipeline_counters.appsink_last_pts_ns.clone(),
                 pipeline_counters.appsink_last_duration_ns.clone(),
                 pipeline_counters.appsink_last_running_time_ns.clone(),
+                pipeline_counters.appsink_last_buffer_running_time_ns.clone(),
                 pipeline.clone(),
             );
         }
@@ -1423,8 +1432,18 @@ impl Player {
                 let last_pts = format_time(c.appsink_last_pts_ns.load(Ordering::Relaxed));
                 let last_duration = format_time(c.appsink_last_duration_ns.load(Ordering::Relaxed));
                 let last_running_time = format_time(c.appsink_last_running_time_ns.load(Ordering::Relaxed));
+                let buffer_running_time = format_time(c.appsink_last_buffer_running_time_ns.load(Ordering::Relaxed));
+                let sink_delta = match (
+                    c.appsink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                    c.appsink_last_running_time_ns.load(Ordering::Relaxed),
+                ) {
+                    (buffer, clock) if buffer != u64::MAX && clock != u64::MAX => {
+                        format!("{:+.3}ms", (buffer as i128 - clock as i128) as f64 / 1_000_000.0)
+                    }
+                    _ => "none".to_owned(),
+                };
                 entries.push(format!(
-                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; last sink buffer PTS={}; duration={}; pipeline running-time={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; last sink PTS={}; duration={}; buffer running-time={}; pipeline running-time={}; sink delta={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     counts[0],
                     counts[1],
                     counts[2],
@@ -1442,7 +1461,9 @@ impl Player {
                     counts[14],
                     last_pts,
                     last_duration,
+                    buffer_running_time,
                     last_running_time,
+                    sink_delta,
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
