@@ -4106,15 +4106,9 @@ impl cosmic::Application for TvApp {
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
                     let recovery_reason = match cause {
-                        StreamRecoveryCause::RtpStopped => {
-                            "RTP transport stopped after media activity"
-                        }
-                        StreamRecoveryCause::NoRtpObserved => {
-                            "no valid RTP media packets received since tuning"
-                        }
-                        StreamRecoveryCause::VideoStopped => {
-                            "RTP is arriving but no decoded video frames are reaching appsink"
-                        }
+                        StreamRecoveryCause::RtpStopped => "RTP stopped",
+                        StreamRecoveryCause::NoRtpObserved => "no RTP",
+                        StreamRecoveryCause::VideoStopped => "video stalled",
                     };
                     self.status = match cause {
                         StreamRecoveryCause::RtpStopped | StreamRecoveryCause::NoRtpObserved => {
@@ -4125,11 +4119,11 @@ impl cosmic::Application for TvApp {
                         }
                     };
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: recovery triggered ({recovery_reason}); appsink age={:.1}s, RTP age={}; threshold={}s; reconnecting channel.",
+                        "{}  Recovery: {recovery_reason} (video {:.1}s, RTP {}, limit {}s).",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                         video_age.as_secs_f64(),
                         rtp_age.map_or_else(
-                            || "not observed".to_owned(),
+                            || "n/a".to_owned(),
                             |age| format!("{:.1}s", age.as_secs_f64()),
                         ),
                         threshold.as_secs()
