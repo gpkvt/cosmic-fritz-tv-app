@@ -32,6 +32,8 @@ pub enum TimeshiftError {
     WriterStopped,
     #[error("timeshift writer belongs to an obsolete channel session")]
     StaleSession,
+    #[error("unlimited timeshift segment index exhausted")]
+    SegmentIndexExhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,7 @@ struct State {
     directory: PathBuf,
     segment_bytes: u64,
     max_segments: usize,
+    unlimited: bool,
     segments: VecDeque<Segment>,
     current: Option<File>,
     current_slot: usize,
@@ -63,9 +66,9 @@ struct State {
     generation: u64,
 }
 
-/// A cloneable handle to a bounded, segmented timeshift ring.
-/// Segment files are reused in a circular fashion; disk usage never exceeds
-/// segment_bytes * max_segments (apart from filesystem allocation overhead).
+/// A cloneable handle to a segmented timeshift store.
+/// Bounded mode reuses segment files as a circular ring. Unlimited mode appends
+/// uniquely numbered segments and retains the complete current channel session.
 #[derive(Clone)]
 pub struct TimeshiftStore {
     state: Arc<Mutex<State>>,
@@ -79,6 +82,15 @@ impl TimeshiftStore {
         segment_bytes: u64,
         max_segments: usize,
     ) -> Result<Self, TimeshiftError> {
+        Self::open_with_unlimited(directory, segment_bytes, max_segments, false)
+    }
+
+    pub fn open_with_unlimited(
+        directory: impl AsRef<Path>,
+        segment_bytes: u64,
+        max_segments: usize,
+        unlimited: bool,
+    ) -> Result<Self, TimeshiftError> {
         if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "segment size must be a positive multiple of 188 bytes",
@@ -91,10 +103,14 @@ impl TimeshiftStore {
         }
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
+        if unlimited {
+            remove_segment_files(&directory)?;
+        }
         let state = State {
             directory,
             segment_bytes,
             max_segments,
+            unlimited,
             segments: VecDeque::new(),
             current: None,
             current_slot: 0,
@@ -118,6 +134,16 @@ impl TimeshiftStore {
         segment_bytes: u64,
         max_segments: usize,
     ) -> Result<(), TimeshiftError> {
+        self.reconfigure_with_unlimited(directory, segment_bytes, max_segments, false)
+    }
+
+    pub fn reconfigure_with_unlimited(
+        &self,
+        directory: impl AsRef<Path>,
+        segment_bytes: u64,
+        max_segments: usize,
+        unlimited: bool,
+    ) -> Result<(), TimeshiftError> {
         if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "segment size must be a positive multiple of 188 bytes",
@@ -136,6 +162,7 @@ impl TimeshiftStore {
         state.directory = directory;
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
+        state.unlimited = unlimited;
         state.current_slot = 0;
         reset_store_state(&mut state)?;
         Ok(())
@@ -177,6 +204,10 @@ impl TimeshiftStore {
             if needs_new_segment {
                 let slot = if state.current.is_none() {
                     state.current_slot
+                } else if state.unlimited {
+                    state.current_slot
+                        .checked_add(1)
+                        .ok_or(TimeshiftError::SegmentIndexExhausted)?
                 } else {
                     (state.current_slot + 1) % state.max_segments
                 };
@@ -190,10 +221,11 @@ impl TimeshiftStore {
                 state.current_slot = slot;
                 state.current_length = 0;
                 state.current = Some(file);
-                if let Some(pos) = state
-                    .segments
-                    .iter()
-                    .position(|segment| segment.slot == slot)
+                if !state.unlimited
+                    && let Some(pos) = state
+                        .segments
+                        .iter()
+                        .position(|segment| segment.slot == slot)
                 {
                     state.segments.remove(pos);
                 }
@@ -262,7 +294,11 @@ impl TimeshiftStore {
         Ok(TimeshiftWindow {
             oldest_offset,
             live_offset: state.next_offset,
-            capacity_bytes: state.segment_bytes * state.max_segments as u64,
+            capacity_bytes: if state.unlimited {
+                u64::MAX
+            } else {
+                state.segment_bytes * state.max_segments as u64
+            },
         })
     }
 
@@ -341,10 +377,34 @@ fn reset_store_state(state: &mut State) -> Result<(), TimeshiftError> {
     state.next_offset = 0;
     state.segments.clear();
     state.random_access_offsets.clear();
-    for slot in 0..state.max_segments {
-        let path = segment_path(&state.directory, slot);
-        if path.exists() {
-            fs::remove_file(path)?;
+    if state.unlimited {
+        for segment in &state.segments {
+            let path = segment_path(&state.directory, segment.slot);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+    } else {
+        for slot in 0..state.max_segments {
+            let path = segment_path(&state.directory, slot);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_segment_files(directory: &Path) -> Result<(), TimeshiftError> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(index) = name.strip_prefix("segment-").and_then(|name| name.strip_suffix(".ts")) else {
+            continue;
+        };
+        if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
+            fs::remove_file(entry.path())?;
         }
     }
     Ok(())
