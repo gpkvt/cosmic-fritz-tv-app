@@ -195,7 +195,6 @@ struct Api {
     instance_release: unsafe extern "C" fn(*mut c_void),
     free: unsafe extern "C" fn(*mut c_void),
     media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
-    media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     media_new_callbacks: unsafe extern "C" fn(*mut c_void, Option<StreamOpenCallback>, Option<StreamReadCallback>, Option<StreamSeekCallback>, Option<StreamCloseCallback>, *mut c_void) -> *mut c_void,
     media_release: unsafe extern "C" fn(*mut c_void),
     player_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -246,7 +245,6 @@ impl Api {
                 instance_release: symbol(&library, b"libvlc_release\0")?,
                 free: symbol(&library, b"libvlc_free\0")?,
                 media_new_location: symbol(&library, b"libvlc_media_new_location\0")?,
-                media_new_path: symbol(&library, b"libvlc_media_new_path\0")?,
                 media_new_callbacks: symbol(&library, b"libvlc_media_new_callbacks\0")?,
                 media_release: symbol(&library, b"libvlc_media_release\0")?,
                 player_new: symbol(&library, b"libvlc_media_player_new\0")?,
@@ -361,14 +359,6 @@ impl VlcPlayer {
             paused: AtomicBool::new(false),
             error_reported: AtomicBool::new(false),
         })
-    }
-
-    /// Start a local media file, including an MPEG-TS recording.
-    pub fn play_path(&mut self, path: &std::path::Path) -> Result<(), VlcError> {
-        use std::os::unix::ffi::OsStrExt;
-        let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| VlcError::InvalidUri)?;
-        let media = unsafe { (self.api.media_new_path)(self.instance, path.as_ptr()) };
-        self.play_media(media)
     }
 
     /// Start a network or local media URL. libVLC owns demux, decode and audio.
