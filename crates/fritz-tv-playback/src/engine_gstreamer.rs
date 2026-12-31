@@ -88,8 +88,38 @@ impl EngineSession for GStreamerEngineSession {
         Ok(())
     }
 
+    fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_volume(volume);
+        Ok(())
+    }
+
+    fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
+        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_muted(muted);
+        Ok(())
+    }
+
+    fn video_age(&self) -> Option<Duration> {
+        self.player.try_lock().ok()?.appsink_age()
+    }
+
+    fn latest_frame(&self) -> Option<crate::VideoFrame> {
+        self.player.try_lock().ok()?.latest_frame()
+    }
+
+    fn set_teletext_page(&mut self, page: u16) {
+        if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
+    }
+
+    fn set_teletext_transparent(&mut self, transparent: bool) {
+        if let Ok(player) = self.player.lock() { player.set_teletext_transparent(transparent); }
+    }
+
+    fn poll_error(&self) -> Option<String> {
+        self.player.try_lock().ok()?.poll_error()
+    }
+
     fn diagnostics(&self) -> Vec<String> {
-        self.player.try_lock().ok().and_then(|player| player.poll_error()).into_iter().collect()
+        self.poll_error().into_iter().collect()
     }
 }
 
