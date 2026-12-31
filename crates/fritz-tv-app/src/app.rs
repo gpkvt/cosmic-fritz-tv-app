@@ -1657,7 +1657,42 @@ impl cosmic::Application for TvApp {
         let previous_status = self.status.clone();
         match message {
             Message::CopyStatus => {
-                return cosmic::iced::clipboard::write(self.status.clone())
+                // Copy both visible status-bar rows in their displayed order.
+                let buffer_state = if !self.playback_active {
+                    "Stopped"
+                } else if self.playback_paused {
+                    "Paused"
+                } else if self.last_video_decode_progress_at
+                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                {
+                    "Buffering"
+                } else if self.video_frame.is_none() {
+                    "Starting"
+                } else {
+                    "Live"
+                };
+                let stats = self.player.as_ref().and_then(Player::playback_stats);
+                let buffer_detail = self
+                    .timeshift_status_text()
+                    .or_else(|| stats.as_ref().map(format_playback_buffer))
+                    .unwrap_or_else(|| "Buffer: n/a".to_owned());
+                let frame_detail = stats
+                    .as_ref()
+                    .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
+                    .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                let bitrate = self
+                    .playback_bitrate
+                    .as_deref()
+                    .unwrap_or("Unavailable");
+                let contents = format!(
+                    "{}  |  {}\\n{}  |  {}  |  {}",
+                    self.status,
+                    bitrate,
+                    buffer_state,
+                    buffer_detail,
+                    frame_detail
+                );
+                return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::CopyLatestPlaybackLog => {
