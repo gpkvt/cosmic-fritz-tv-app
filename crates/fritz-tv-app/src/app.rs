@@ -3241,7 +3241,7 @@ impl TvApp {
                 .map_err(|error| error.to_string()))
         });
         match result {
-            Some(Ok(behind)) => self.status = format!("Timeshift: moved to oldest retained point ({}) behind live.", duration_label(behind)),
+            Some(Ok(behind)) => self.status = format!("Timeshift: moved to oldest retained point ({}) behind live.", duration_label(behind.min(i64::MAX as u64) as i64)),
             Some(Err(error)) => self.status = format!("Timeshift start seek failed: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
