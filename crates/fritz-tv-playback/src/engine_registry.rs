@@ -274,8 +274,10 @@ impl EnginePipelinePlan {
         processors: &EngineProcessorRegistry,
     ) -> Result<(), String> {
         for id in &self.plugins {
-            if engines.get(id).is_none() && processors.get(id).is_none() {
-                return Err(format!("plugin not registered: {id}"));
+            match (engines.get(id), processors.get(id)) {
+                (None, None) => return Err(format!("plugin not registered: {id}")),
+                (Some(_), Some(_)) => return Err(format!("plugin ID is ambiguous across engine and processor registries: {id}")),
+                _ => {}
             }
         }
         let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -319,6 +321,13 @@ impl EnginePipelinePlan {
             visiting.pop();
             visited.push(node);
             Ok(())
+        }
+        for id in &self.plugins {
+            if processors.get(id).is_some()
+                && !self.connections.iter().any(|edge| edge.to == *id)
+            {
+                return Err(format!("processor plugin has no incoming media connection: {id}"));
+            }
         }
         let mut visiting = Vec::new();
         let mut visited = Vec::new();
