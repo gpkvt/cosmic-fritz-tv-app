@@ -1333,37 +1333,29 @@ impl Player {
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
-        if let Some(player) = self.vlc_player.as_mut() {
-            player.stop();
-        }
+        self.stop_vlc_plugin();
         self.using_vlc = false;
-        if let Some(pipeline) = self.ts_pipeline.take() {
-            pipeline.set_state(gst::State::Null)?;
-        }
+        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin {
-            playbin.set_state(gst::State::Null)?;
-        }
+        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
         Ok(())
     }
 
     pub fn set_volume(&self, volume: f64) {
         if self.using_vlc {
-            if let Some(player) = &self.vlc_player {
-                let _ = player.set_volume(volume);
-                return;
+            if let Some(session) = &self.vlc_session {
+                if let Ok(mut session) = session.lock() { let _ = session.set_volume(volume); }
             }
+            return;
         }
         let value = volume.clamp(0.0, 1.0);
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") {
-                element.set_property("volume", value);
-            }
+            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("volume", value); }
         } else if let Some(playbin) = &self.playbin {
             playbin.set_property("volume", value);
         }
@@ -1371,22 +1363,18 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         if self.using_vlc {
-            if let Some(player) = &self.vlc_player {
-                player.set_muted(muted);
-                return;
+            if let Some(session) = &self.vlc_session {
+                if let Ok(mut session) = session.lock() { let _ = session.set_muted(muted); }
             }
+            return;
         }
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") {
-                element.set_property("mute", muted);
-            }
+            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("mute", muted); }
         } else if let Some(playbin) = &self.playbin {
             playbin.set_property("mute", muted);
         }
     }
 
-    /// Apply a native backend equalizer. GStreamer currently reports the
-    /// feature unavailable rather than silently pretending the effect is active.
     pub fn set_audio_equalizer(
         &self,
         enabled: bool,
@@ -1394,39 +1382,27 @@ impl Player {
         bands_db: &[f32; 10],
     ) -> Result<(), PlaybackError> {
         if self.using_vlc {
-            return self.vlc_player.as_ref()
-                .ok_or_else(|| PlaybackError::Vlc("VLC player is unavailable".into()))?
-                .set_equalizer(enabled, preamp_db, bands_db)
-                .map_err(|error| PlaybackError::Vlc(error.to_string()));
+            return self.vlc_session.as_ref()
+                .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .set_equalizer(enabled, preamp_db, bands_db);
         }
         Err(PlaybackError::BackendUnavailable(
             "graphic equalizer is currently available with the VLC engine",
         ))
     }
 
-    /// Age of the latest decoded video frame at the active backend's output
-    /// callback. Both backends timestamp frames on their media thread.
     pub fn appsink_age(&self) -> Option<Duration> {
         if self.using_vlc {
-            return self.vlc_player.as_ref()?.video_age();
+            return self.vlc_session.as_ref()?.lock().ok()?.video_age();
         }
-        let last = self
-            .pipeline_counters
-            .appsink_last_buffer_ns
-            .load(Ordering::Relaxed);
-        (last != 0).then(|| {
-            Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last))
-        })
+        let last = self.pipeline_counters.appsink_last_buffer_ns.load(Ordering::Relaxed);
+        (last != 0).then(|| Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last)))
     }
 
-    /// Poll libVLC for terminal playback failures without coupling the UI to
-    /// GStreamer bus messages. Normal EOF and growing-file waits are filtered
-    /// by the backend before an error is returned.
     pub fn poll_vlc_error(&self) -> Option<String> {
-        if !self.using_vlc {
-            return None;
-        }
-        self.vlc_player.as_ref()?.poll_error()
+        if !self.using_vlc { return None; }
+        self.vlc_session.as_ref()?.lock().ok()?.poll_error()
     }
 
     /// Read live queue occupancy and transport/video sink counters.
