@@ -2546,18 +2546,22 @@ impl cosmic::Application for TvApp {
                 if active_capture {
                     self.status = "An active recording cannot be deleted.".into();
                 } else {
-                    if self.recording_playback_filename.as_deref() == Some(filename.as_str()) {
-                        let _ = self.update(Message::StopRecordingPlayback);
-                    }
+                    let was_playing = self.recording_playback_filename.as_deref() == Some(filename.as_str());
+                    let resume_channel = if was_playing { self.recording_return_channel.take() } else { None };
+                    if was_playing { self.stop_recording_playback(); }
                     match crate::recording::delete_recording(&filename) {
-                    Ok(()) => {
-                        if self.recording_editing.as_deref() == Some(filename.as_str()) {
-                            self.recording_editing = None;
-                            self.recording_edit_title.clear();
+                        Ok(()) => {
+                            if self.recording_editing.as_deref() == Some(filename.as_str()) {
+                                self.recording_editing = None;
+                                self.recording_edit_title.clear();
+                            }
+                            self.status = format!("Deleted recording {filename}.");
                         }
-                        self.status = format!("Deleted recording {filename}.");
+                        Err(error) => self.status = format!("Could not delete recording: {error}"),
                     }
-                    Err(error) => self.status = format!("Could not delete recording: {error}"),
+                    if let Some(index) = resume_channel.filter(|index| *index < self.tv_channels.len()) {
+                        self.page = Page::Tv;
+                        return self.update(Message::SelectChannel(index));
                     }
                 }
             }
