@@ -5841,6 +5841,9 @@ async fn run_satip_stream(
                 if source != expected_rtp {
                     continue;
                 }
+                // Sample network arrival before parsing, EPG inspection or
+                // timeshift queue work so this metric reflects packet timing.
+                input.observe_rtp_arrival(&buffer[..length]);
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
