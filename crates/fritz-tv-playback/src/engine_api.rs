@@ -363,14 +363,14 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
 impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
     pub fn shutdown(&self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Ok(mut sender) = self.sender.lock() { sender.take(); }
+        if let Ok(mut sender) = self.sender.lock() { let _ = sender.take(); }
     }
 }
 
 impl<P: EngineOutputProcessor + 'static> Drop for QueuedProcessorSink<P> {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Ok(sender) = self.sender.get_mut() { sender.take(); }
+        if let Ok(sender) = self.sender.get_mut() { let _ = sender.take(); }
     }
 }
 
