@@ -2158,9 +2158,12 @@ impl cosmic::Application for TvApp {
             }
             Message::ApplyTimeshiftSettings => {
                 let unlimited = self.timeshift_unlimited && !self.timeshift_ram;
-                let capacity = self.timeshift_capacity_gib.parse::<u32>();
-                let capacity_valid = matches!(capacity, Ok(gib) if (1..=16).contains(&gib));
-                if unlimited || capacity_valid {
+                let capacity = self
+                    .timeshift_capacity_gib
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|gib| (1..=16).contains(gib));
+                if unlimited || capacity.is_some() {
                     let saved = save_timeshift_ram(self.timeshift_ram)
                         .and_then(|_| save_timeshift_unlimited(unlimited))
                         .and_then(|_| {
@@ -6997,6 +7000,16 @@ impl TvApp {
                 .width(Length::Fixed(80.0))
                 .into()
         };
+        let timeshift_unlimited_control: Element<'_, Message> = if self.timeshift_ram {
+            widget::text::caption("Unlimited retention is available only for HDD storage.").into()
+        } else {
+            widget::row::with_capacity(2)
+                .push(widget::checkbox(self.timeshift_unlimited).on_toggle(Message::SetTimeshiftUnlimited))
+                .push(widget::text::body("Unlimited HDD timeshift (retain history until disk space runs out)"))
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+        };
 
         let playback = widget::column::with_capacity(3)
             .push(widget::row::with_capacity(2)
@@ -7014,15 +7027,7 @@ impl TvApp {
                 .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
                 .push(widget::text::body("Use RAM-backed timeshift (/dev/shm)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(if self.timeshift_ram {
-                widget::text::caption("Unlimited retention is available only for HDD storage.").into()
-            } else {
-                widget::row::with_capacity(2)
-                    .push(widget::checkbox(self.timeshift_unlimited).on_toggle(Message::SetTimeshiftUnlimited))
-                    .push(widget::text::body("Unlimited HDD timeshift (retain history until disk space runs out)"))
-                    .spacing(8).align_y(Alignment::Center)
-                    .into()
-            })
+            .push(timeshift_unlimited_control)
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
                 .push(timeshift_limit)
