@@ -122,7 +122,10 @@ struct PipelineCounters {
     depay_output: Arc<AtomicU64>,
     demux_video: Arc<AtomicU64>,
     encoded_video: Arc<AtomicU64>,
+    decoder_input: Arc<AtomicU64>,
     decoded_video: Arc<AtomicU64>,
+    decode_queue_overruns: Arc<AtomicU64>,
+    output_queue_overruns: Arc<AtomicU64>,
     deinterlace_output: Arc<AtomicU64>,
     appsink_input: Arc<AtomicU64>,
 }
@@ -262,7 +265,12 @@ pub struct PlaybackStats {
     pub depay_output: u64,
     pub demux_video: u64,
     pub encoded_video: u64,
+    /// Buffers reaching decodebin's input pad.
+    pub decoder_input: u64,
     pub decoded_video: u64,
+    /// Queue overrun events; these indicate pressure, not an exact dropped-frame count.
+    pub decode_queue_overruns: u64,
+    pub output_queue_overruns: u64,
     pub deinterlace_output: u64,
     pub appsink_input: u64,
 }
@@ -915,6 +923,21 @@ impl Player {
         if let Some(pad) = video_queue.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.encoded_video.clone());
         }
+        if let Some(pad) = video_decode.static_pad("sink") {
+            count_pad_buffers(&pad, pipeline_counters.decoder_input.clone());
+        }
+        // Queue overrun is emitted on the streaming thread. Keep the callback
+        // to one relaxed atomic increment; it must never log or block media flow.
+        let decode_overruns = pipeline_counters.decode_queue_overruns.clone();
+        video_decode_queue.connect_local("overrun", false, move |_| {
+            decode_overruns.fetch_add(1, Ordering::Relaxed);
+            None
+        }).expect("queue element exposes the overrun signal");
+        let output_overruns = pipeline_counters.output_queue_overruns.clone();
+        video_output_queue.connect_local("overrun", false, move |_| {
+            output_overruns.fetch_add(1, Ordering::Relaxed);
+            None
+        }).expect("queue element exposes the overrun signal");
         if let Some(pad) = deinterlace.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone());
         }
@@ -1149,7 +1172,10 @@ impl Player {
             depay_output: self.pipeline_counters.depay_output.load(Ordering::Relaxed),
             demux_video: self.pipeline_counters.demux_video.load(Ordering::Relaxed),
             encoded_video: self.pipeline_counters.encoded_video.load(Ordering::Relaxed),
+            decoder_input: self.pipeline_counters.decoder_input.load(Ordering::Relaxed),
             decoded_video: self.pipeline_counters.decoded_video.load(Ordering::Relaxed),
+            decode_queue_overruns: self.pipeline_counters.decode_queue_overruns.load(Ordering::Relaxed),
+            output_queue_overruns: self.pipeline_counters.output_queue_overruns.load(Ordering::Relaxed),
             deinterlace_output: self
                 .pipeline_counters
                 .deinterlace_output
@@ -1251,14 +1277,17 @@ impl Player {
                 let state = pipeline.current_state();
                 let stats = self.playback_stats();
                 entries.push(format!(
-                    "Pipeline diagnostic (5 s interval): state={state:?}; input accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded video={}; decoded video={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic (5 s interval): state={state:?}; input accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overruns={}; output-queue overruns={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     c.input_pushed.load(Ordering::Relaxed),
                     c.appsrc_output.load(Ordering::Relaxed),
                     c.jitter_output.load(Ordering::Relaxed),
                     c.depay_output.load(Ordering::Relaxed),
                     c.demux_video.load(Ordering::Relaxed),
                     c.encoded_video.load(Ordering::Relaxed),
+                    c.decoder_input.load(Ordering::Relaxed),
                     c.decoded_video.load(Ordering::Relaxed),
+                    c.decode_queue_overruns.load(Ordering::Relaxed),
+                    c.output_queue_overruns.load(Ordering::Relaxed),
                     c.deinterlace_output.load(Ordering::Relaxed),
                     c.appsink_input.load(Ordering::Relaxed),
                     stats.as_ref().map(|s| s.input_buffer_buffers),
