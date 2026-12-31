@@ -1476,8 +1476,8 @@ impl Player {
         }
     }
 
-    /// Age of the latest buffer reaching the appsink pad, timestamped directly
-    /// on the GStreamer streaming thread using a lock-free monotonic clock.
+    /// Age of the latest decoded video frame at the active backend's output
+    /// callback. Both backends timestamp frames on their media thread.
     pub fn appsink_age(&self) -> Option<Duration> {
         if self.using_vlc {
             return self.vlc_player.as_ref()?.video_age();
