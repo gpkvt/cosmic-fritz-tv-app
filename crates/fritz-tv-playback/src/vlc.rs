@@ -680,10 +680,7 @@ impl VlcPlayer {
             && let Ok(stream) = stream.lock()
         {
             let length = stream.cursor.recorded_bytes().unwrap_or(u64::MAX);
-            if stream.growing.load(Ordering::Acquire) && stream.cursor.offset() >= length {
-                return None;
-            }
-            if !stream.growing.load(Ordering::Acquire) && stream.cursor.offset() >= length {
+            if stream.cursor.offset() >= length {
                 return None;
             }
         }
