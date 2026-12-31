@@ -476,11 +476,11 @@ impl cosmic::Application for TvApp {
         let (player, status) = match Player::new() {
             Ok(player) => (
                 Some(player),
-                "GStreamer ready. Import an M3U playlist to get started.".to_owned(),
+                Playback ready. Import a channel playlist to get started..to_owned(),
             ),
             Err(error) => (
                 None,
-                format!("GStreamer unavailable: {error}. Playlist management remains available."),
+                format!(Playback initialization failed: {error}. Playlist management remains available.),
             ),
         };
         let timeshift_ram = load_timeshift_ram();
