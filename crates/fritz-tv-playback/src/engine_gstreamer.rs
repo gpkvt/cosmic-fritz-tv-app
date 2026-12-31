@@ -48,7 +48,7 @@ impl EnginePlugin for GStreamerEnginePlugin {
         let mut recording_cursor = None;
 
         match input {
-            EngineInput::Uri(uri) => player.play_uri(&uri)?,
+            EngineInput::Uri(uri) => player.play_uri_legacy(&uri)?,
             EngineInput::Timeshift { cursor, bitrate_bits_per_second } => {
                 let ts_input = player.start_timeshift_ts()?;
                 active_ts_input = Some(ts_input.clone());
