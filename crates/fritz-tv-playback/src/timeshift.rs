@@ -785,6 +785,7 @@ mod tests {
     fn unlimited_mode_appends_segments_without_overwriting_history() {
         let dir = temp_dir();
         let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
+        store.state.lock().unwrap().last_space_check = Instant::now();
         let input = vec![9; 188 * 6];
 
         store.append(&input).unwrap();
@@ -809,6 +810,7 @@ mod tests {
     fn unlimited_retention_switches_to_circular_before_free_space_reserve() {
         let dir = temp_dir();
         let store = TimeshiftStore::open_with_unlimited(&dir, 188 * 2, 2, true).unwrap();
+        store.state.lock().unwrap().last_space_check = Instant::now();
         store.append(&vec![1; 188 * 8]).unwrap();
         assert!(store.unlimited().unwrap());
         assert_eq!(store.window().unwrap().oldest_offset, 0);
