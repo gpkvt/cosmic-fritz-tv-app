@@ -4,7 +4,7 @@
 //! stable ID and selected by the host; each selected plugin creates its own
 //! session and publishes through the output sink.
 
-use crate::{EngineCapabilities, EnginePlugin};
+use crate::{EngineCapabilities, EngineOutputKind, EnginePlugin};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -124,6 +124,15 @@ impl EnginePipelinePlan {
                     edge.from, edge.to, edge.output, edge.input
                 ));
             }
+            let source = registry.capabilities(&edge.from).ok_or_else(|| {
+                format!("engine plugin not registered: {}", edge.from)
+            })?;
+            if !source.outputs.contains(&edge.output) {
+                return Err(format!(
+                    "plugin {} does not produce {:?}",
+                    edge.from, edge.output
+                ));
+            }
             adjacency.entry(&edge.from).or_default().push(&edge.to);
         }
 
@@ -156,5 +165,75 @@ impl EnginePipelinePlan {
             visit(id, &adjacency, &mut visiting, &mut visited)?;
         }
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EngineInput, EngineOutputSink, EngineSession, PlaybackError};
+    use std::sync::atomic::AtomicBool;
+
+    struct TestPlugin(&'static str, &'static [EngineOutputKind]);
+
+    impl EnginePlugin for TestPlugin {
+        fn id(&self) -> &'static str { self.0 }
+        fn display_name(&self) -> &'static str { self.0 }
+        fn capabilities(&self) -> EngineCapabilities {
+            EngineCapabilities {
+                outputs: self.1,
+                live_input: true,
+                pause: false,
+                seek: false,
+                audio_only: true,
+            }
+        }
+        fn start(
+            &self,
+            _input: EngineInput,
+            _output: Arc<dyn EngineOutputSink>,
+            _cancelled: Arc<AtomicBool>,
+        ) -> Result<Box<dyn EngineSession>, PlaybackError> {
+            Err(PlaybackError::BackendUnavailable("test plugin"))
+        }
+    }
+
+    fn registry() -> EngineRegistry {
+        let mut registry = EngineRegistry::new();
+        registry.register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio]))).unwrap();
+        registry.register(Arc::new(TestPlugin("consumer", &[]))).unwrap();
+        registry
+    }
+
+    #[test]
+    fn validates_a_supported_connection() {
+        let registry = registry();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("source");
+        plan.add_plugin("consumer");
+        plan.connect("source", EngineOutputKind::Audio, "consumer", EngineOutputKind::Audio);
+        assert!(plan.validate(&registry).is_ok());
+    }
+
+    #[test]
+    fn rejects_an_output_the_source_cannot_produce() {
+        let registry = registry();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("source");
+        plan.add_plugin("consumer");
+        plan.connect("source", EngineOutputKind::Video, "consumer", EngineOutputKind::Video);
+        assert!(plan.validate(&registry).unwrap_err().contains("does not produce"));
+    }
+
+    #[test]
+    fn rejects_cycles() {
+        let registry = registry();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("source");
+        plan.add_plugin("consumer");
+        plan.connect("source", EngineOutputKind::Audio, "consumer", EngineOutputKind::Audio);
+        plan.connect("consumer", EngineOutputKind::Audio, "source", EngineOutputKind::Audio);
+        assert!(plan.validate(&registry).unwrap_err().contains("cycle"));
     }
 }
