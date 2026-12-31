@@ -271,6 +271,14 @@ impl EngineSession for GStreamerEngineSession {
         self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_paused(paused)
     }
 
+    fn restart_timeshift_source(&mut self, remain_paused: bool) -> Result<(), PlaybackError> {
+        let input = self.active_ts_input.as_ref()
+            .ok_or(PlaybackError::BackendUnavailable("timeshift source restart"))?;
+        input.flush()?;
+        self.paused.store(remain_paused, Ordering::Release);
+        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_paused(remain_paused)
+    }
+
     fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError> {
         if let Some(cursor) = &self.timeshift_cursor {
             if let Some(input) = &self.active_ts_input { input.flush()?; }
