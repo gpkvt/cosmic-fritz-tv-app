@@ -5394,10 +5394,29 @@ impl TvApp {
     fn log_page(&self) -> Element<'_, Message> {
         const VISIBLE_LOG_ENTRIES: usize = 100;
         let filter = self.log_filter.trim().to_lowercase();
+        let filter_groups: Vec<Vec<&str>> = filter
+            .split('|')
+            .map(|group| {
+                group
+                    .split('+')
+                    .map(str::trim)
+                    .filter(|term| !term.is_empty())
+                    .collect()
+            })
+            .filter(|terms: &Vec<&str>| !terms.is_empty())
+            .collect();
         let matching_entries: Vec<&String> = self
             .log_entries
             .iter()
-            .filter(|entry| filter.is_empty() || entry.to_lowercase().contains(&filter))
+            .filter(|entry| {
+                filter_groups.is_empty()
+                    || {
+                        let entry = entry.to_lowercase();
+                        filter_groups.iter().any(|terms| {
+                            terms.iter().all(|term| entry.contains(term))
+                        })
+                    }
+            })
             .collect();
         let visible_entries = matching_entries
             .iter()
@@ -5426,7 +5445,7 @@ impl TvApp {
                     .align_y(Alignment::Center),
             )
             .push(
-                widget::text_input("Filter log", &self.log_filter)
+                widget::text_input("Filter log (OR: |, AND: +)", &self.log_filter)
                     .on_input(Message::LogFilterChanged)
                     .width(Length::Fill),
             )
