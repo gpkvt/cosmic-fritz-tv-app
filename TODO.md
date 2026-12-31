@@ -1,3 +1,4 @@
+- [x] Align non-TV tab outer padding with Live TV: remove the duplicate 10px inset so every workspace shares the common page margin.
 # Development TODO
 
 This is the durable continuation list for COSMIC FRITZ! TV. Update it in the same commit as related implementation changes. Keep unfinished work here across sessions; do not rely on chat history as the task tracker. Do not mark an item complete until its acceptance criteria are met.
