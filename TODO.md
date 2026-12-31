@@ -86,3 +86,27 @@ Release acceptance:
 - [ ] Fix all release-gate failures before tagging; record the exact commit and unique build ID that passed.
 - [ ] Bump the SemVer version only when the implemented feature set is coherent, regression-tested and release-ready.
 - [ ] Confirm the displayed version includes unique SemVer build metadata and that the release source revision is recorded.
+
+## Feature audit — 2026-12-31
+
+The following earlier user requests were compared against the current source. Keep these items here until their acceptance criteria are met; do not describe them as implemented merely because an earlier prototype or database field existed.
+
+### Corrected in this audit
+- [x] Restore scheduled recording margins to **5 minutes before / 10 minutes after**. Migrate pending schedules from the former 15/30-minute values while preserving terminal/in-progress records; regression coverage added.
+- [x] Correct timeshift writer documentation: a queue overflow drops the incoming chunk only and does not erase retained rewind history.
+
+### Requested features still missing or incomplete
+- [ ] **Radio mode:** restore the separate radio station catalogue and classic receiver-style now-playing view. Earlier code had ICY artist/title handling and station artwork; these were removed along with the radio page and radio channel persistence. Keep radio separate from TV channels and preserve station artwork across page changes.
+- [ ] **DAB+ hardware integration:** actual RF receiver discovery/decoding, service/ensemble metadata, DLS/DL+ and MOT slideshow decoding are not implemented. Do not label internet-radio metadata as real DAB+ reception. Requires a supported receiver and decoder backend.
+- [ ] **Multiview:** current PiP supports one additional DVB-C stream only. Implement resource-aware multi-channel views and tuner allocation without taking tuners from active primary playback.
+- [ ] **Saved layouts:** the SQLite `layouts` table exists but has no store API or UI integration. Add save/load/rename/delete for multiview layouts and restore a selected layout safely.
+- [ ] **FRITZ!Box logos:** current code tries conventional legacy AVM logo URLs and the public AVM archive. Verify actual coverage against the user's FRITZ!Box and make failed/missing artwork visible in diagnostics without substituting unrelated third-party logos.
+- [ ] **Timeshift runtime acceptance:** verify pause, rewind to oldest retained data, repeated seek while capture continues, forward seek, and Go Live. The mandatory three-second live delay must never cap the retained history.
+- [ ] **Recording runtime acceptance:** verify scheduled capture really starts at programme start minus five minutes and stops at programme end plus ten minutes, including restart/recovery and overlapping schedules.
+- [ ] **EPG runtime acceptance:** verify XMLTV import, background DVB EIT scanning, normalized service-name matching, persistent guide data and one-shot reminder notifications against the FRITZ!Box.
+- [ ] **Playback acceptance:** verify audio-priority behavior, uninterrupted audio under video decode/render load, A/V sync, packet interruption recovery and stable live playback on DVB-C.
+
+### Release gate
+- [ ] Run formatting, workspace checks, regression tests, Clippy and optimized build on the current main commit. The 2026-12-31 manual run at `fbed8b6` failed at `cargo fmt --check`; later changes have not yet been verified by CI.
+- [ ] Complete live FRITZ!Box runtime validation before claiming the audited features are complete.
+
