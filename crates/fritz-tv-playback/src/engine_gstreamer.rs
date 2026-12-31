@@ -227,7 +227,11 @@ fn spawn_reader(
                                     .and_then(|slot| slot.as_ref().and_then(|cursor| cursor.reached_end().ok()))
                                     .unwrap_or(false);
                                 if at_end && !growing.load(Ordering::Acquire) {
-                                    break input.end_of_stream();
+                                    // Keep the source session seekable after the
+                                    // current end; a later cursor jump can resume
+                                    // feeding without rebuilding the decoder graph.
+                                    thread::sleep(Duration::from_millis(25));
+                                    continue;
                                 }
                                 thread::sleep(Duration::from_millis(1));
                             }
