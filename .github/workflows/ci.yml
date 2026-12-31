@@ -22,5 +22,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libexpat1-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libsqlite3-dev libdbus-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - name: Test workspace
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run workspace regression tests
         run: cargo test --workspace --all-targets
+      - name: Run Clippy across all workspace targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
