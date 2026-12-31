@@ -711,9 +711,7 @@ impl cosmic::Application for TvApp {
                 .height(Length::Fill);
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
-                && self
-                    .last_video_decode_progress_at
-                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                && self.playback_buffering_for(Duration::from_secs(5))
             {
                 let channel = self
                     .selected_channel
@@ -1048,8 +1046,7 @@ impl cosmic::Application for TvApp {
                         "Stopped"
                     } else if self.playback_paused {
                         "Paused"
-                    } else if self.last_video_decode_progress_at
-                        .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                    } else if self.playback_buffering_for(Duration::from_secs(3))
                     {
                         "Buffering"
                     } else if self.video_frame.is_none() {
@@ -1465,9 +1462,7 @@ impl cosmic::Application for TvApp {
                 "Stopped"
             } else if self.playback_paused {
                 "Paused"
-            } else if self
-                .last_video_decode_progress_at
-                .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+            } else if self.playback_buffering_for(Duration::from_secs(3))
             {
                 "Buffering"
             } else if self.video_frame.is_none() {
@@ -1698,8 +1693,7 @@ impl cosmic::Application for TvApp {
                     "Stopped"
                 } else if self.playback_paused {
                     "Paused"
-                } else if self.last_video_decode_progress_at
-                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                } else if self.playback_buffering_for(Duration::from_secs(3))
                 {
                     "Buffering"
                 } else if self.video_frame.is_none() {
@@ -1738,8 +1732,7 @@ impl cosmic::Application for TvApp {
                     "Stopped"
                 } else if self.playback_paused {
                     "Paused"
-                } else if self.last_video_decode_progress_at
-                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
+                } else if self.playback_buffering_for(Duration::from_secs(3))
                 {
                     "Buffering"
                 } else if self.video_frame.is_none() {
@@ -4558,6 +4551,25 @@ impl cosmic::Application for TvApp {
 }
 
 impl TvApp {
+    /// Use the active engine's decoded-frame clock for rebuffer detection.
+    /// VLC has no GStreamer appsink counters, so relying only on
+    /// last_video_decode_progress_at leaves its initial buffering state
+    /// invisible to the UI.
+    fn playback_buffering_for(&self, threshold: Duration) -> bool {
+        if !self.playback_active || self.playback_paused {
+            return false;
+        }
+        if self.player.as_ref().is_some_and(Player::is_plugin_active) {
+            self.player
+                .as_ref()
+                .and_then(Player::appsink_age)
+                .is_none_or(|age| age >= threshold)
+        } else {
+            self.last_video_decode_progress_at
+                .is_some_and(|at| at.elapsed() >= threshold)
+        }
+    }
+
     fn current_timeshift_bitrate(&self) -> u64 {
         self.satip_bitrate
             .lock()
