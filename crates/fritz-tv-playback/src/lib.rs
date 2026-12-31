@@ -1311,7 +1311,7 @@ impl Player {
     pub fn current_running_time_ns(&self) -> Option<u64> {
         self.ts_pipeline
             .as_ref()
-            .and_then(gst::Pipeline::current_running_time)
+            .and_then(|pipeline| pipeline.current_running_time())
             .or_else(|| self.playbin.current_running_time())
             .map(|time| time.nseconds())
     }
