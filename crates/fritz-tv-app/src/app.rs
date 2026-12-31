@@ -693,8 +693,7 @@ impl cosmic::Application for TvApp {
                 .push(video)
                 .width(Length::Fill)
                 .height(Length::Fill);
-            if self.overlays_visible
-                && self.playback_active
+            if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
                 && self
                     .last_video_decode_progress_at
@@ -736,9 +735,9 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.overlays_visible
-                && self.volume_indicator_until
-                    .is_some_and(|deadline| Instant::now() < deadline)
+            if self
+                .volume_indicator_until
+                .is_some_and(|deadline| Instant::now() < deadline)
             {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
@@ -1826,7 +1825,6 @@ impl cosmic::Application for TvApp {
                 self.fullscreen_infobar_until = None;
                 self.programme_info_visible = self.overlays_visible;
                 self.programme_info_until = None;
-                self.volume_indicator_until = None;
             }
             Message::FullscreenActivity => {
                 if self.overlays_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
@@ -6406,7 +6404,7 @@ impl TvApp {
         const RAIL_WIDTH: f32 = 196.0;
         let list = self.channel_list(channels, Page::Tv);
 
-        let preview_content: Element<'_, Message> = if self.overlays_visible && self.teletext_visible {
+        let preview_content: Element<'_, Message> = if self.teletext_visible {
             // Keep the live video as the base layer. Teletext pixels with zero
             // alpha then reveal the moving picture underneath in transparent mode.
             let mut teletext_stack = cosmic::iced::widget::Stack::new()
@@ -6478,9 +6476,9 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if self.overlays_visible
-            && self.volume_indicator_until
-                .is_some_and(|deadline| Instant::now() < deadline)
+        if self
+            .volume_indicator_until
+            .is_some_and(|deadline| Instant::now() < deadline)
         {
             let percent = (self.volume * 100.0).round() as u32;
             let filled = ((percent as usize * 16) / 100).min(16);
