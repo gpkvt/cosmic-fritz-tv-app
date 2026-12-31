@@ -1133,19 +1133,34 @@ mod timeshift_seek_tests {
     #[test]
     fn libvlc_logical_seek_is_translated_from_stream_origin() {
         // 8 Mbps means a 3 MB mandatory delay. Stream begins at 5 MB.
-        assert_eq!(timeshift_seek_target(5_000_000, 1_000_000, 2_000_000, 12_000_000, 8_000_000), Some(6_000_000));
+        assert_eq!(
+            timeshift_seek_target(5_000_000, 1_000_000, 2_000_000, 12_000_000, 8_000_000),
+            Some(6_000_000)
+        );
     }
 
     #[test]
     fn libvlc_seek_is_clamped_to_retained_history_and_delayed_edge() {
-        assert_eq!(timeshift_seek_target(1_000_000, 0, 4_000_000, 12_000_000, 8_000_000), Some(4_000_000));
-        assert_eq!(timeshift_seek_target(1_000_000, u64::MAX, 4_000_000, 12_000_000, 8_000_000), Some(9_000_000));
+        assert_eq!(
+            timeshift_seek_target(1_000_000, 0, 4_000_000, 12_000_000, 8_000_000),
+            Some(4_000_000)
+        );
+        assert_eq!(
+            timeshift_seek_target(1_000_000, u64::MAX, 4_000_000, 12_000_000, 8_000_000),
+            Some(9_000_000)
+        );
     }
 
     #[test]
     fn initial_zero_seek_is_safe_while_mandatory_delay_accumulates() {
-        assert_eq!(timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000), Some(0));
-        assert_eq!(timeshift_seek_target(0, 188, 0, 2_000_000, 8_000_000), None);
+        assert_eq!(
+            timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000),
+            Some(0)
+        );
+        assert_eq!(
+            timeshift_seek_target(0, 188, 0, 2_000_000, 8_000_000),
+            None
+        );
     }
 }
 
