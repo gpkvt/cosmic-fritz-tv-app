@@ -1320,12 +1320,12 @@ unsafe extern "C" fn video_lock(
     // Keep the published-frame lock while choosing a spare buffer so a
     // concurrent UI snapshot cannot acquire the frame between the refcount
     // check and the write lock. Never overwrite the currently published frame.
-    let published = match shared.published.lock() {
+    let published = match shared.published.try_lock() {
         Ok(published) => published,
         Err(_) => return ptr::null_mut(),
     };
     let latest = published.latest.as_ref().map(|frame| &frame.pixels);
-    let buffers = match shared.buffers.lock() {
+    let buffers = match shared.buffers.try_lock() {
         Ok(buffers) => buffers,
         Err(_) => return ptr::null_mut(),
     };
@@ -1366,7 +1366,7 @@ unsafe extern "C" fn video_unlock(
     let shared = unsafe { &*(opaque as *const SharedVideo) };
     // SAFETY: picture is the Box allocated by the matching video_lock call.
     let frame = unsafe { Box::from_raw(picture as *mut CallbackFrame) };
-    if let Ok(mut published) = shared.published.lock() {
+    if let Ok(mut published) = shared.published.try_lock() {
         published.sequence = published.sequence.wrapping_add(1);
         published.last_frame_at = Some(Instant::now());
         published.latest = Some(VlcVideoFrame {
