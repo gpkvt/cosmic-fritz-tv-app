@@ -509,6 +509,15 @@ impl VlcPlayer {
     /// Reposition the live timeshift stream without restarting libVLC.
     /// The requested byte offset is clamped so it can never consume the
     /// mandatory three-second live delay.
+    /// (cursor offset, oldest retained offset, live offset, bitrate).
+    pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
+        let stream = self.timeshift_stream.as_ref()?;
+        let stream = stream.lock().ok()?;
+        let window = stream.cursor.window().ok()?;
+        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        Some((stream.cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
+    }
+
     pub fn seek_timeshift_bytes(&self, requested: u64) -> Result<u64, VlcError> {
         let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
             VlcError::Timeshift("no active timeshift input".into())
