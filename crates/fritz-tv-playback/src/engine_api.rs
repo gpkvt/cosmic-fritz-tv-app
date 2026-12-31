@@ -26,12 +26,11 @@ pub struct EngineCapabilities {
     pub audio_only: bool,
 }
 
-#[derive(Debug, Clone)]
 pub enum EngineInput {
     Uri(String),
-    /// A caller-owned live transport stream. The reader must be bounded and
-    /// cancellation-aware; engines must not retain stale input indefinitely.
-    TransportStream,
+    /// Live MPEG-TS supplied by the host. This reader is transferred to the
+    /// plugin; its producer must use a bounded queue and discard stale packets.
+    TransportStream(Box<dyn Read + Send>),
 }
 
 #[derive(Debug, Clone)]
@@ -69,8 +68,17 @@ pub enum EngineOutput {
 /// Output callback should publish quickly and never block the engine's live
 /// ingest path. Consumers may drop stale video, while audio/text can use their
 /// own bounded queues and policies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishResult {
+    Accepted,
+    Dropped,
+    Closed,
+}
+
 pub trait EngineOutputSink: Send + Sync {
-    fn publish(&self, output: EngineOutput);
+    /// Must be a nonblocking publication attempt. Implementations use bounded
+    /// per-output queues and return Dropped rather than blocking live ingest.
+    fn try_publish(&self, output: EngineOutput) -> PublishResult;
 }
 
 pub trait EngineSession: Send {
