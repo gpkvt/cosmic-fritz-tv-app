@@ -1507,9 +1507,6 @@ impl Player {
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
-        if self.using_vlc {
-            return self.vlc_player.as_ref()?.latest_frame();
-        }
         self.latest_frame.lock().ok()?.clone()
     }
 
@@ -1560,8 +1557,8 @@ impl Player {
             return;
         }
         if self.using_vlc {
-            if let Some(player) = &self.vlc_player {
-                player.set_teletext_page(page);
+            if let Some(session) = &self.vlc_session {
+                if let Ok(mut session) = session.lock() { session.set_teletext_page(page); }
             }
             return;
         }
@@ -1578,9 +1575,10 @@ impl Player {
 
     pub fn set_teletext_transparent(&self, transparent: bool) {
         if self.using_vlc
-            && let Some(player) = &self.vlc_player
+            && let Some(session) = &self.vlc_session
+            && let Ok(mut session) = session.lock()
         {
-            player.set_teletext_transparent(transparent);
+            session.set_teletext_transparent(transparent);
         }
     }
 
@@ -1727,7 +1725,7 @@ impl Player {
 
     pub fn poll_error(&self) -> Option<String> {
         if self.using_vlc {
-            return self.vlc_player.as_ref()?.poll_error();
+            return self.vlc_session.as_ref()?.lock().ok()?.poll_error();
         }
         let bus = self
             .ts_pipeline
