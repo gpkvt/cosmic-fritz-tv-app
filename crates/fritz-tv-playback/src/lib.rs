@@ -1311,6 +1311,10 @@ impl Player {
         self.using_vlc
     }
 
+    pub fn is_plugin_active(&self) -> bool {
+        self.using_vlc || self.gstreamer_session.is_some()
+    }
+
     pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
         if let Some(session) = &self.gstreamer_session {
             return session.lock().ok()?.timeshift_progress();
