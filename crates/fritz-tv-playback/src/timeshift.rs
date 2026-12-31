@@ -599,12 +599,18 @@ impl TimeshiftWriter {
                             }
                         }
                         Err(error) => {
-                            if matches!(error, TimeshiftError::StaleSession | TimeshiftError::CaptureStopped) {
-                                worker_stopped.store(true, Ordering::Release);
-                                break;
-                            }
+                            let terminal = matches!(
+                                error,
+                                TimeshiftError::StaleSession
+                                    | TimeshiftError::CaptureStopped
+                                    | TimeshiftError::Io(_)
+                            );
                             if let Ok(mut slot) = worker_error.lock() {
-                                *slot = Some(format!("timeshift disk write failed: {error}"));
+                                *slot = Some(format!("timeshift disk capture stopped: {error}"));
+                            }
+                            if terminal {
+                                worker_stopped.store(true, std::sync::atomic::Ordering::Release);
+                                break;
                             }
                         }
                     }
@@ -623,7 +629,7 @@ impl TimeshiftWriter {
         sequence: u64,
         transport_bytes: &[u8],
     ) -> Result<bool, TimeshiftError> {
-        if self.stopped.load(Ordering::Acquire) {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(false);
         }
         if transport_bytes.is_empty() || transport_bytes.len() as u64 % TS_PACKET_SIZE != 0 {
