@@ -7337,7 +7337,7 @@ fn video_image_handle(
         // Teletext's normal page background is opaque black. Key near-black
         // pixels to alpha zero so the live picture shows through behind text
         // and coloured teletext cells.
-        for pixel in packed.chunks_exact_mut(4) {
+        for pixel in packed.as_chunks_mut::<4>().0 {
             if pixel[0] <= 12 && pixel[1] <= 12 && pixel[2] <= 12 {
                 pixel[3] = 0;
             }
@@ -8442,7 +8442,7 @@ fn decode_xmltv_utf16(bytes: &[u8], little_endian: bool) -> Result<(String, Stri
         return Err("XMLTV UTF-16 data has an incomplete code unit".into());
     }
     let units = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             if little_endian {
                 u16::from_le_bytes([pair[0], pair[1]])
@@ -9264,7 +9264,7 @@ async fn run_background_epg_scan(
                         if let Ok(packet) = RtpPacket::parse(&buffer[..length])
                             && let Ok(ts) = packet.mpeg_ts()
                         {
-                            for ts_packet in ts.chunks_exact(188) {
+                            for ts_packet in ts.as_chunks::<188>().0.iter() {
                                 if let Ok(sections) = sdt_assembler.push_ts_packet(ts_packet) {
                                     for section in sections {
                                         if let Ok(services) =
@@ -9858,7 +9858,7 @@ async fn run_satip_stream(
                         }
                     }
                 }
-                for ts_packet in transport_stream.chunks_exact(188) {
+                for ts_packet in transport_stream.as_chunks::<188>().0.iter() {
                     // DVB SDT and EIT are carried on dedicated PIDs. Avoid
                     // invoking either section assembler for every video/audio
                     // packet in a high-bitrate HD multiplex.
