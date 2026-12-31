@@ -698,13 +698,7 @@ impl cosmic::Application for TvApp {
                         BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()],
                     ))
                     .push(widget::text::title3("Buffering…"));
-                if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
-                    indicator = indicator.push(
-                        widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
-                            .width(Length::Fixed(180.0))
-                            .height(Length::Fixed(102.0)),
-                    );
-                } else if let Some(channel) = channel {
+                if let Some(channel) = channel {
                     indicator = indicator.push(widget::text::title2(&channel.name));
                 }
                 let logo_panel = widget::container(indicator)
