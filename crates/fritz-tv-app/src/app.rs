@@ -2850,31 +2850,14 @@ impl cosmic::Application for TvApp {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return None; }
-                    // Do not tear down a stream for a brief decoder or UI stall.
-                    // Give the larger transport and decoder queues time to absorb
-                    // transient load before deciding that the video path is stuck.
                     let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
-                    // RTP may remain active while demux or a decoder is stuck.
-                    // Recover after a short sustained video outage instead of
-                    // leaving the user in a 30-second rebuffer. Brief stalls
-                    // still pass without retuning the RTSP session.
-                    let stale = video_age >= Duration::from_secs(8);
-                    // RTP silence identifies a transport failure; recent RTP
-                    // instead identifies a decoder/demux stall. Both can leave the
-                    // user without a picture, so the latter gets delayed recovery
-                    // rather than being mistaken for a healthy stream.
                     let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
-                    let rtp_stalled = last_rtp_age
-                        .is_none_or(|age| age >= Duration::from_secs(5));
-                    // Prevent rapid repeated retunes if a broadcaster or codec
-                    // remains unhealthy, while allowing recovery to retry sooner.
-                    let cooled_down = self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
-                    // Recover both transport loss and decoder stalls. RTP activity
-                    // proves packets arrive, not that a picture is being decoded.
-                    if stale && cooled_down { Some((index, rtp_stalled)) } else { None }
+                    let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
+                    stream_recovery_decision(video_age, last_rtp_age, cooldown_age)
+                        .map(|(rtp_stalled, threshold)| (index, rtp_stalled, threshold))
                 });
-                if let Some((index, rtp_stalled)) = recovery_channel {
+                if let Some((index, rtp_stalled, threshold)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
@@ -2889,8 +2872,9 @@ impl cosmic::Application for TvApp {
                         "Video decoder stalled; restarting the channel…".into()
                     };
                     self.log_entries.push(format!(
-                        "{}  Watching tuner: no decoded video for 8 seconds; {recovery_reason}; reconnecting channel.",
-                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        "{}  Watching tuner: no decoded video for {} seconds; {recovery_reason}; reconnecting channel.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        threshold.as_secs()
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
                     // SelectChannel resets channel-local state. Set the cooldown
@@ -5899,6 +5883,61 @@ mod xmltv_encoding_tests {
 
 /// Keep the remaining-time label readable instead of compressing it into
 /// the filled portion of the programme progress bar near the end.
+/// Recover sooner when RTP itself has gone silent; keep a longer grace
+/// period when packets still arrive and only the decoder/demux path is stalled.
+fn stream_recovery_decision(
+    video_age: Duration,
+    rtp_age: Option<Duration>,
+    cooldown_age: Option<Duration>,
+) -> Option<(bool, Duration)> {
+    let rtp_stalled = rtp_age.is_none_or(|age| age >= Duration::from_secs(5));
+    let threshold = if rtp_stalled {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(8)
+    };
+    let cooled_down = cooldown_age.is_none_or(|age| age >= Duration::from_secs(30));
+    (video_age >= threshold && cooled_down).then_some((rtp_stalled, threshold))
+}
+
+#[cfg(test)]
+mod stream_recovery_decision_tests {
+    use super::stream_recovery_decision;
+    use std::time::Duration;
+
+    #[test]
+    fn transport_silence_recovers_after_five_seconds() {
+        assert!(stream_recovery_decision(Duration::from_secs(4), Some(Duration::from_secs(5)), None).is_none());
+        assert_eq!(
+            stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), None),
+            Some((true, Duration::from_secs(5)))
+        );
+    }
+
+    #[test]
+    fn decoder_stall_with_rtp_activity_keeps_eight_second_grace_period() {
+        assert!(stream_recovery_decision(Duration::from_secs(7), Some(Duration::from_secs(1)), None).is_none());
+        assert_eq!(
+            stream_recovery_decision(Duration::from_secs(8), Some(Duration::from_secs(1)), None),
+            Some((false, Duration::from_secs(8)))
+        );
+    }
+
+    #[test]
+    fn recovery_cooldown_prevents_repeated_retunes() {
+        assert!(stream_recovery_decision(
+            Duration::from_secs(20),
+            None,
+            Some(Duration::from_secs(29)),
+        ).is_none());
+        assert!(stream_recovery_decision(
+            Duration::from_secs(20),
+            None,
+            Some(Duration::from_secs(30)),
+        ).is_some());
+    }
+}
+
 fn remaining_time_label_visible(progress: f32) -> bool {
     progress.is_finite() && progress < 0.88
 }
