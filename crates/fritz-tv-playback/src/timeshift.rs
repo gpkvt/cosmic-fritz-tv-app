@@ -571,7 +571,7 @@ mod tests {
         store.clear().unwrap();
         assert!(cursor.read_next(188).unwrap().is_none());
         assert_eq!(cursor.offset(), 0);
-        store.append(&vec![2; 188]).unwrap();
+        store.append(&[2; 188]).unwrap();
         assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
         let _ = fs::remove_dir_all(dir);
     }
@@ -633,14 +633,14 @@ mod tests {
         let second_dir = temp_dir();
         let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
         let first_generation = store.generation().unwrap();
-        store.append_for_generation(first_generation, &vec![1; 188]).unwrap();
+        store.append_for_generation(first_generation, &[1; 188]).unwrap();
         store.reconfigure(&second_dir, 188 * 4, 3).unwrap();
         assert!(matches!(
-            store.append_for_generation(first_generation, &vec![2; 188]),
+            store.append_for_generation(first_generation, &[2; 188]),
             Err(TimeshiftError::StaleSession)
         ));
         assert_eq!(store.window().unwrap().capacity_bytes, 188 * 12);
-        store.append(&vec![3; 188]).unwrap();
+        store.append(&[3; 188]).unwrap();
         let mut output = vec![0; 188];
         store.read_at(0, &mut output).unwrap();
         assert_eq!(output, vec![3; 188]);
@@ -653,14 +653,14 @@ mod tests {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
         let first = store.begin_session().unwrap();
-        store.append_for_generation(first, &vec![1; 188]).unwrap();
+        store.append_for_generation(first, &[1; 188]).unwrap();
         let second = store.begin_session().unwrap();
         assert_ne!(first, second);
         assert!(matches!(
-            store.append_for_generation(first, &vec![2; 188]),
+            store.append_for_generation(first, &[2; 188]),
             Err(TimeshiftError::StaleSession)
         ));
-        store.append_for_generation(second, &vec![3; 188]).unwrap();
+        store.append_for_generation(second, &[3; 188]).unwrap();
         let window = store.window().unwrap();
         assert_eq!(window.live_offset, 188);
         let mut output = vec![0; 188];
@@ -686,7 +686,7 @@ mod tests {
         assert_eq!(cursor.offset(), 188 * 2);
         assert!(cursor.read_next(188).unwrap().is_none());
 
-        store.append(&vec![2; 188]).unwrap();
+        store.append(&[2; 188]).unwrap();
         assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
         assert_eq!(cursor.offset(), 188 * 3);
         let _ = fs::remove_dir_all(dir);
