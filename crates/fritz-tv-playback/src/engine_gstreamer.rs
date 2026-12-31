@@ -13,7 +13,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const LIVE_DELAY_SECONDS: u64 = 3;
@@ -153,6 +153,7 @@ fn spawn_reader(
             let result = match reader {
                 ReaderKind::Timeshift { input, cursor, bitrate_bits_per_second } => {
                     let mut started = false;
+                    let mut first_data_at: Option<Instant> = None;
                     while !cancellation_requested(&cancelled) {
                         if paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
@@ -168,9 +169,14 @@ fn spawn_reader(
                             thread::sleep(Duration::from_millis(10));
                             continue;
                         };
+                        if buffered_bytes > 0 && first_data_at.is_none() {
+                            first_data_at = Some(Instant::now());
+                        }
                         let delay_bytes = bitrate.saturating_mul(LIVE_DELAY_SECONDS) / 8;
                         if !started {
-                            if buffered_bytes < delay_bytes {
+                            let delay_elapsed = first_data_at
+                                .is_some_and(|started_at| started_at.elapsed() >= Duration::from_secs(LIVE_DELAY_SECONDS));
+                            if !delay_elapsed || buffered_bytes < delay_bytes {
                                 thread::sleep(Duration::from_millis(10));
                                 continue;
                             }
