@@ -207,7 +207,6 @@ pub enum Message {
     ClearChannelsOnImportChanged(bool),
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
-    NetworkBufferChanged(String),
     PlaybackEngineChanged(String),
     VideoBrightnessChanged(f32),
     VideoContrastChanged(f32),
@@ -290,7 +289,6 @@ pub struct TvApp {
     teletext_upload_generation: u64,
     teletext_visible: bool,
     teletext_enabled: bool,
-    network_buffer_ms: String,
     playback_engine: String,
     video_brightness: f32,
     video_contrast: f32,
@@ -523,7 +521,6 @@ impl cosmic::Application for TvApp {
             teletext_upload_generation: 0,
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
-            network_buffer_ms: load_network_buffer_ms(),
             playback_engine: load_playback_engine(),
             video_brightness: load_f32_preference("video-brightness", 0.0, -0.5, 0.5),
             video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
@@ -2088,22 +2085,6 @@ impl cosmic::Application for TvApp {
                     {
                         self.status =
                             format!("Could not save recordings-list retention period: {error}");
-                    }
-                }
-            }
-            Message::NetworkBufferChanged(value) => {
-                if value.is_empty() || value.chars().all(|character| character.is_ascii_digit()) {
-                    self.network_buffer_ms = value.clone();
-                    if let Ok(milliseconds) = value.parse::<u32>()
-                        && (200..=15_000).contains(&milliseconds)
-                    {
-                        if let Err(error) = save_network_buffer_ms(milliseconds) {
-                            self.status = format!("Could not save network buffer: {error}");
-                        } else {
-                            self.status = format!(
-                                "RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune."
-                            );
-                        }
                     }
                 }
             }
@@ -6954,16 +6935,6 @@ impl TvApp {
                 ).width(Length::Fixed(180.0)))
                 .spacing(8).align_y(Alignment::Center))
             .push(widget::text::caption("VLC uses embedded libVLC for playlist streams, DVB-C timeshift playback, PiP and recordings, including growing files. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C. Both engines support teletext page selection; GStreamer also exposes subpage selection."))
-            .push(widget::row::with_capacity(3)
-                .push(widget::text_input("500", &self.network_buffer_ms)
-                    .on_input(Message::NetworkBufferChanged)
-                    .width(Length::Fixed(110.0)))
-                .push(widget::button::text("Wired · 500 ms")
-                    .on_press(Message::NetworkBufferChanged("500".into())))
-                .push(widget::button::text("Wi-Fi · 1000 ms")
-                    .on_press(Message::NetworkBufferChanged("1000".into())))
-                .spacing(8).align_y(Alignment::Center))
-            .push(widget::text::caption("Picture-in-picture DVB-C stream jitter tolerance. Suggested starting points: 500 ms on wired Ethernet or 1000 ms on Wi-Fi. Playback keeps the original stream quality and uses automatic decoder selection."))
             .push(widget::text::title3("Timeshift"))
             .push(widget::text::body("Mandatory 3-second delayed timeshift playback"))
             .push(widget::row::with_capacity(2)
@@ -9237,26 +9208,6 @@ fn save_playback_engine(engine: &str) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join("playback-engine"), engine).map_err(|error| error.to_string())
-}
-
-fn load_network_buffer_ms() -> String {
-    app_data_dir()
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("network-buffer-ms")).ok())
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|milliseconds| (200..=15_000).contains(milliseconds))
-        .unwrap_or(500)
-        .to_string()
-}
-
-fn save_network_buffer_ms(milliseconds: u32) -> Result<(), String> {
-    if !(200..=15_000).contains(&milliseconds) {
-        return Err("RTP jitter delay must be between 200 and 15000 milliseconds.".into());
-    }
-    let dir = app_data_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join("network-buffer-ms"), milliseconds.to_string())
-        .map_err(|error| error.to_string())
 }
 
 fn load_recording_bitrate_mbps() -> String {
