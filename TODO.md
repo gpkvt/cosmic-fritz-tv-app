@@ -46,6 +46,8 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ### Implemented; awaiting local build and runtime verification
 
+- [ ] Decoded-video hand-off queues now retain at most one frame each and drop older raw frames downstream when deinterlacing/output falls behind; encoded reference frames and audio are not dropped. Verify build and live playback under decoder/render load.
+
 - [ ] Teletext preview now composites the decoded teletext image over the live video. Zoom crops the teletext image from 1× to 2×; transparent mode keys near-black page-background pixels to alpha zero without modifying the live video frame.
 - [ ] Common teletext pages (index, news, sport, weather and subtitles) use one dropdown; direct page entry and previous/next remain available.
 - [ ] Automatic DVB-C recovery retains teletext visibility, selected page and subpage, and reapplies the selection to the replacement decoder.
