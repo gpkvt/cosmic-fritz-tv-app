@@ -551,8 +551,18 @@ impl VlcPlayer {
         })?;
         let position = stream.cursor.seek_to(offset)
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        let position_ms = stream.cursor.position_ms();
         stream.pending.clear();
         stream.pending_offset = 0;
+        drop(stream);
+        // Notify libVLC's demuxer as well as repositioning the custom stream
+        // cursor, so already buffered packets from the previous position drain.
+        unsafe {
+            (self.api.player_set_time)(
+                self.player,
+                position_ms.min(i64::MAX as u64) as i64,
+            )
+        };
         Ok(position)
     }
 
