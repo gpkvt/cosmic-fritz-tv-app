@@ -212,9 +212,7 @@ impl TimeshiftStore {
         if state.unlimited && state.last_space_check.elapsed() >= FREE_SPACE_CHECK_INTERVAL {
             state.last_space_check = Instant::now();
             let free_bytes = available_bytes(&state.directory);
-            if free_bytes.is_none_or(|available| available <= UNLIMITED_FREE_SPACE_RESERVE_BYTES) {
-                switch_to_bounded(&mut state)?;
-            }
+            enforce_free_space_reserve(&mut state, free_bytes)?;
         }
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
@@ -410,6 +408,18 @@ fn available_bytes(directory: &Path) -> Option<u64> {
     // SAFETY: statvfs initialized stats when it returned success.
     let stats = unsafe { stats.assume_init() };
     (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64)
+}
+
+fn enforce_free_space_reserve(
+    state: &mut State,
+    available: Option<u64>,
+) -> Result<(), TimeshiftError> {
+    if state.unlimited
+        && available.is_none_or(|bytes| bytes <= UNLIMITED_FREE_SPACE_RESERVE_BYTES)
+    {
+        switch_to_bounded(state)?;
+    }
+    Ok(())
 }
 
 fn switch_to_bounded(state: &mut State) -> Result<(), TimeshiftError> {
@@ -817,7 +827,11 @@ mod tests {
 
         {
             let mut state = store.state.lock().unwrap();
-            switch_to_bounded(&mut state).unwrap();
+            enforce_free_space_reserve(
+                &mut state,
+                Some(UNLIMITED_FREE_SPACE_RESERVE_BYTES),
+            )
+            .unwrap();
         }
 
         let window = store.window().unwrap();
