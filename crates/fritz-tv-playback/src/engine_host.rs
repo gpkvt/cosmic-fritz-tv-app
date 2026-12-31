@@ -157,13 +157,21 @@ impl EnginePipelineHost {
     ) -> Result<EnginePipelineSession, PlaybackError> {
         plan.validate_with_processors(engines, processors)
             .map_err(PlaybackError::Pipeline)?;
+        for id in plan.plugins() {
+            if engines.get(id).is_some() && !inputs.contains_key(id) {
+                return Err(PlaybackError::Pipeline(format!("missing input for source engine: {id}")));
+            }
+            if processors.get(id).is_some() && inputs.contains_key(id) {
+                return Err(PlaybackError::Pipeline(format!("processor plugin cannot consume an external engine input: {id}")));
+            }
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         let routers: HashMap<String, Arc<EngineOutputRouter>> = plan.plugins()
             .iter()
             .map(|id| (id.clone(), Arc::new(EngineOutputRouter::new())))
             .collect();
         let mut processor_inputs: HashMap<String, Arc<dyn EngineOutputSink>> = HashMap::new();
-        let mut processor_sessions: Vec<Box<dyn EngineProcessorSession>> = Vec::new();
+        let mut processor_sessions: Vec<HostedProcessorSession> = Vec::new();
         let mut engine_sessions: Vec<HostedEngineSession> = Vec::new();
 
         // The plan's topological order is downstream-first. Create each
@@ -174,7 +182,7 @@ impl EnginePipelineHost {
                 connect_node_outputs(plan, &id, plugin.outputs(), router, &processor_inputs, &terminal)?;
                 let (input, session) = plugin.start(router.clone(), Arc::clone(&cancelled))?;
                 processor_inputs.insert(id, input);
-                processor_sessions.push(session);
+                processor_sessions.push(HostedProcessorSession(Some(session)));
             }
         }
 
@@ -233,9 +241,21 @@ fn connect_node_outputs(
     Ok(())
 }
 
+struct HostedProcessorSession(Option<Box<dyn EngineProcessorSession>>);
+
+impl HostedProcessorSession {
+    fn stop(&mut self) {
+        if let Some(mut session) = self.0.take() { session.stop(); }
+    }
+}
+
+impl Drop for HostedProcessorSession {
+    fn drop(&mut self) { self.stop(); }
+}
+
 pub struct EnginePipelineSession {
     engine_sessions: Vec<HostedEngineSession>,
-    processor_sessions: Vec<Box<dyn EngineProcessorSession>>,
+    processor_sessions: Vec<HostedProcessorSession>,
     cancelled: Arc<AtomicBool>,
 }
 
