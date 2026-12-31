@@ -2149,7 +2149,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer preamp: {error}");
                 }
-                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2159,7 +2159,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference(&format!("graphic-eq-band-{index}"), value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer band: {error}");
                 }
-                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
