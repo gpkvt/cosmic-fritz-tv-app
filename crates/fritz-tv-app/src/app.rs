@@ -586,7 +586,7 @@ impl cosmic::Application for TvApp {
                 let mut indicator = widget::column::with_capacity(3).spacing(8)
                     .align_x(Alignment::Center)
                     .push(widget::text::title1(BUFFER_SPINNER[self.buffering_animation_frame % BUFFER_SPINNER.len()]))
-                    .push(widget::text::title3(if self.video_frame.is_some() { "Buffering…" } else { "Buffering…" }));
+                    .push(widget::text::title3("Buffering…"));
                 if let Some(path) = channel.and_then(|channel| channel.logo.as_ref()) {
                     indicator = indicator.push(widget::image(cosmic::iced::widget::image::Handle::from_path(path.clone()))
                         .width(Length::Fixed(180.0)).height(Length::Fixed(102.0)));
@@ -1057,8 +1057,6 @@ impl cosmic::Application for TvApp {
             let status_text = self.status.clone();
             let bitrate = self.playback_bitrate.clone().unwrap_or_else(|| "Unavailable".to_owned());
             let buffer_state = buffer_state.to_owned();
-            let buffer_detail = buffer_detail;
-            let frame_detail = frame_detail;
             let frame = self.buffering_animation_frame;
             Some(widget::container(widget::responsive(move |size| {
                 status_row(
@@ -2082,9 +2080,7 @@ impl cosmic::Application for TvApp {
             Message::ChannelLogoProgressTick => {
                 if let Ok(progress) = self.logo_download_progress.lock() {
                     let (done, total) = *progress;
-                    if total > 0 {
-                        self.status = format!("Downloading channel logos… {done}/{total} channels checked ({}%).", done.saturating_mul(100) / total);
-                    }
+                    self.status = format!("Downloading channel logos… {done}/{total} channels checked ({}%).", done.saturating_mul(100).checked_div(total).unwrap_or(0));
                 }
             }
             Message::ChannelLogosDownloaded(result) => {
@@ -2938,7 +2934,7 @@ impl cosmic::Application for TvApp {
                 let active_channel = self.selected_channel;
                 let recovery_channel = active_channel.and_then(|index| {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
-                    let Some(channel) = self.tv_channels.get(index) else { return None; };
+                    let channel = self.tv_channels.get(index)?;
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return None; }
                     let video_progress_at = self.last_video_decode_progress_at.or(self.last_video_frame_at);
                     let video_age = video_progress_at.map(|at| at.elapsed()).unwrap_or_default();
@@ -3869,7 +3865,7 @@ impl TvApp {
 
     fn log_page(&self) -> Element<'_, Message> {
         const VISIBLE_LOG_ENTRIES: usize = 100;
-        let mut entries = widget::column::with_capacity(self.log_entries.len().min(VISIBLE_LOG_ENTRIES).max(1)).spacing(8);
+        let mut entries = widget::column::with_capacity(self.log_entries.len().clamp(1, VISIBLE_LOG_ENTRIES)).spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
         } else {
@@ -4667,7 +4663,7 @@ impl TvApp {
                 .on_press(Message::DownloadAllChannelLogos))
             .push(widget::text::caption(if self.logo_download_active {
                 let (done, total) = self.logo_download_progress.lock().map(|progress| *progress).unwrap_or((0, 0));
-                format!("Downloading and caching logos: {done} of {total} channels checked ({}%).", if total > 0 { done.saturating_mul(100) / total } else { 0 })
+                format!("Downloading and caching logos: {done} of {total} channels checked ({}%).", done.saturating_mul(100).checked_div(total).unwrap_or(0))
             } else { "Downloads and caches available logos for all imported TV channels.".into() }))
             .push(widget::text::caption("Logos are reused in the channel list, guide and on-screen programme information."))
             .spacing(8);
@@ -5248,30 +5244,26 @@ fn format_playback_buffer(stats: &PlaybackStats) -> String {
     // the reliable occupancy percentage while queue time is supplementary.
     let queue_ns = stats.prebuffer_queue_ns.min(stats.prebuffer_queue_capacity_ns);
     let queue_seconds = queue_ns as f64 / 1_000_000_000.0;
-    let queue_percent = if stats.prebuffer_queue_capacity_bytes > 0 {
-        (stats.prebuffer_queue_bytes.saturating_mul(100) / stats.prebuffer_queue_capacity_bytes).min(100)
-    } else { 0 };
+    let queue_percent = stats.prebuffer_queue_bytes.saturating_mul(100)
+        .checked_div(stats.prebuffer_queue_capacity_bytes).unwrap_or(0).min(100);
     let filled = ((queue_percent * 12) / 100) as usize;
     let meter = format!("{}{}", "▰".repeat(filled), "▱".repeat(12 - filled));
     let queue_mb = stats.prebuffer_queue_bytes as f64 / (1024.0 * 1024.0);
     let queue_capacity_mb = stats.prebuffer_queue_capacity_bytes as f64 / (1024.0 * 1024.0);
     let queue_capacity_ms = stats.prebuffer_queue_capacity_ns / 1_000_000;
 
-    let input_percent = if stats.input_buffer_capacity_bytes > 0 {
-        (stats.input_buffer_bytes.saturating_mul(100) / stats.input_buffer_capacity_bytes).min(100)
-    } else { 0 };
+    let input_percent = stats.input_buffer_bytes.saturating_mul(100)
+        .checked_div(stats.input_buffer_capacity_bytes).unwrap_or(0).min(100);
     let input_kb = stats.input_buffer_bytes / 1024;
     let input_capacity_kb = stats.input_buffer_capacity_bytes / 1024;
     let video_ms = stats.video_queue_ns / 1_000_000;
     let video_capacity_ms = stats.video_queue_capacity_ns / 1_000_000;
-    let video_percent = if stats.video_queue_capacity_ns > 0 {
-        (stats.video_queue_ns.saturating_mul(100) / stats.video_queue_capacity_ns).min(100)
-    } else { 0 };
+    let video_percent = stats.video_queue_ns.saturating_mul(100)
+        .checked_div(stats.video_queue_capacity_ns).unwrap_or(0).min(100);
     let audio_ms = stats.audio_queue_ns / 1_000_000;
     let audio_capacity_ms = stats.audio_queue_capacity_ns / 1_000_000;
-    let audio_percent = if stats.audio_queue_capacity_ns > 0 {
-        (stats.audio_queue_ns.saturating_mul(100) / stats.audio_queue_capacity_ns).min(100)
-    } else { 0 };
+    let audio_percent = stats.audio_queue_ns.saturating_mul(100)
+        .checked_div(stats.audio_queue_capacity_ns).unwrap_or(0).min(100);
     format!(
         "Rolling TS {meter} {queue_percent}% {queue_mb:.1}/{queue_capacity_mb:.0}MiB · {queue_seconds:.2}/{queue_capacity_ms}ms · RTP {}ms · Input {input_percent}% {input_kb}/{input_capacity_kb}KiB · Video {video_percent}% {video_ms}/{video_capacity_ms}ms · Audio {audio_percent}% {audio_ms}/{audio_capacity_ms}ms",
         stats.jitter_latency_ms
@@ -5310,7 +5302,7 @@ fn status_row(
     let compact_buffer = truncate_status(buffer_detail, detail_chars);
     let compact_frames = truncate_status(frame_detail, detail_chars);
     let mut primary = widget::row::with_capacity(4);
-    if buffer_state == "Buffering" || buffer_state == "Buffering" {
+    if buffer_state == "Buffering" {
         primary = primary.push(widget::text::body(SPINNER[frame % SPINNER.len()]));
     }
     primary = primary
@@ -6487,7 +6479,7 @@ fn save_channel_order(urls: &[String]) -> Result<(), String> {
     std::fs::write(dir.join("tv-channel-order"), urls.join("\n")).map_err(|error| error.to_string())
 }
 
-fn apply_channel_order(channels: &mut Vec<ChannelEntry>) {
+fn apply_channel_order(channels: &mut [ChannelEntry]) {
     let Some(contents) = app_data_dir().ok().and_then(|dir| std::fs::read_to_string(dir.join("tv-channel-order")).ok()) else { return; };
     let positions: HashMap<String, usize> = contents.lines().enumerate().map(|(index, url)| (url.to_owned(), index)).collect();
     channels.sort_by_key(|channel| positions.get(&channel.url).copied().unwrap_or(usize::MAX));
@@ -6662,6 +6654,9 @@ async fn run_background_epg_scan(
     }
 }
 
+// Keep the SAT>IP stream's independently shared state explicit at its call boundary;
+// bundling it solely to satisfy the lint would obscure ownership in this real-time path.
+#[allow(clippy::too_many_arguments)]
 async fn run_satip_stream(
     host: String,
     port: u16,
@@ -7124,6 +7119,9 @@ fn negotiated_server_ports(transport: &str) -> Option<(u16, u16)> {
     Some((rtp, rtcp))
 }
 
+// These counters are collected independently in the receive loop; keep the
+// diagnostic snapshot parameters explicit and outside the packet hot path.
+#[allow(clippy::too_many_arguments)]
 fn log_satip_packet_diagnostics(
     satip_log: &Arc<Mutex<Vec<String>>>,
     received_packets: u64,
@@ -7155,7 +7153,7 @@ mod channel_variant_tests {
     fn identifies_hd_and_sd_suffixes_without_changing_channel_identity() {
         assert_eq!(variant_identity("BBC One HD"), Some(("bbc one".into(), true)));
         assert_eq!(variant_identity("BBC One SD"), Some(("bbc one".into(), false)));
-        assert_eq!(channel_variant_suffix("NPO 1-HD").map(|(name, hd)| (name, hd)), Some(("NPO 1", true)));
+        assert_eq!(channel_variant_suffix("NPO 1-HD"), Some(("NPO 1", true)));
     }
 
     #[test]
