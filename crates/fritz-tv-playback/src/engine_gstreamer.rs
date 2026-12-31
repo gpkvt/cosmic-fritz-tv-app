@@ -43,6 +43,7 @@ impl EnginePlugin for GStreamerEnginePlugin {
         let mut player = Player::new()?;
         let mut reader = None;
         let mut timeshift_cursor = None;
+        let mut timeshift_bitrate = None;
         let mut recording_cursor = None;
 
         match input {
@@ -50,6 +51,7 @@ impl EnginePlugin for GStreamerEnginePlugin {
             EngineInput::Timeshift { cursor, bitrate_bits_per_second } => {
                 let ts_input = player.start_timeshift_ts()?;
                 timeshift_cursor = Some(Arc::new(Mutex::new(Some(cursor))));
+                timeshift_bitrate = Some(bitrate_bits_per_second.clone());
                 reader = Some(ReaderKind::Timeshift {
                     input: ts_input,
                     cursor: timeshift_cursor.as_ref().expect("cursor was just set").clone(),
@@ -114,6 +116,7 @@ impl EnginePlugin for GStreamerEnginePlugin {
             cancelled,
             paused,
             timeshift_cursor,
+            timeshift_bitrate,
             recording_cursor,
             reader_worker,
             video_worker: Some(video_worker),
@@ -243,6 +246,7 @@ pub struct GStreamerEngineSession {
     cancelled: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     timeshift_cursor: Option<Arc<Mutex<Option<TimeshiftCursor>>>>,
+    timeshift_bitrate: Option<Arc<std::sync::atomic::AtomicU64>>,
     recording_cursor: Option<Arc<Mutex<Option<RecordingCursor>>>>,
     reader_worker: Option<JoinHandle<()>>,
     video_worker: Option<JoinHandle<()>>,
@@ -266,14 +270,19 @@ impl EngineSession for GStreamerEngineSession {
         if let Some(cursor) = &self.timeshift_cursor {
             let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
             let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-            let bitrate = 8_000_000_u64;
-            cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)?;
+            let bitrate = self.timeshift_bitrate.as_ref()
+                .map(|value| value.load(Ordering::Relaxed).max(1))
+                .unwrap_or(1);
+            cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
+                .map_err(|error| PlaybackError::Stream(error.to_string()))?;
             return Ok(());
         }
         if let Some(cursor) = &self.recording_cursor {
             let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("recording cursor lock poisoned".into()))?;
             let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("recording cursor unavailable".into()))?;
-            cursor.seek_to(position_ns.saturating_mul(1_000_000) / 8)?;
+            let bitrate = cursor.bitrate_bits_per_second();
+            cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
+                .map_err(|error| PlaybackError::Stream(error.to_string()))?;
             return Ok(());
         }
         self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.seek_media_ms(position_ns / 1_000_000)
@@ -318,21 +327,22 @@ impl EngineSession for GStreamerEngineSession {
         let cursor = self.timeshift_cursor.as_ref()?.try_lock().ok()?;
         let cursor = cursor.as_ref()?;
         let window = cursor.window().ok()?;
-        Some((cursor.offset(), window.oldest_offset, window.live_offset, 0))
+        let bitrate = self.timeshift_bitrate.as_ref()?.load(Ordering::Relaxed).max(1);
+        Some((cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
     }
 
     fn seek_timeshift_relative(&mut self, seconds: i64) -> Result<u64, PlaybackError> {
         let cursor = self.timeshift_cursor.as_ref().ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
         let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
         let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-        let bitrate = 8_000_000;
+        let bitrate = self.timeshift_bitrate.as_ref().map(|value| value.load(Ordering::Relaxed).max(1)).unwrap_or(1);
         cursor.seek_seconds(seconds, bitrate).map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
     fn seek_timeshift_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
         let cursor = self.timeshift_cursor.as_ref().ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
         let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
-        cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
+        let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
         cursor.seek_to(offset).map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
