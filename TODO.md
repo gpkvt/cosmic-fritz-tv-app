@@ -92,13 +92,13 @@ Release acceptance:
 The following earlier user requests were compared against the current source. Keep these items here until their acceptance criteria are met; do not describe them as implemented merely because an earlier prototype or database field existed.
 
 ### Corrected in this audit
-- [x] Restore scheduled recording margins to **5 minutes before / 10 minutes after**. Migrate pending schedules from the former 15/30-minute values while preserving terminal/in-progress records; regression coverage added.
+- [x] Restore scheduled recording margins to **5 minutes before / 10 minutes after**. Migrate stored schedules from the former 15/30-minute values while preserving their state and paths; regression coverage added.
 - [x] Correct timeshift writer documentation: a queue overflow drops the incoming chunk only and does not erase retained rewind history.
 
 ### Requested features still missing or incomplete
 - [x] **Radio mode intentionally removed:** the user later explicitly requested removal of all radio functions on 2026-12-29. Do not restore radio UI, radio channels, ICY metadata or DAB+ support unless the user asks again.
-- [ ] **Multiview:** current PiP supports one additional DVB-C stream only. Implement resource-aware multi-channel views and tuner allocation without taking tuners from active primary playback.
-- [ ] **Saved layouts:** the SQLite `layouts` table exists but has no store API or UI integration. Add save/load/rename/delete for multiview layouts and restore a selected layout safely.
+- [ ] **Multiview:** current PiP supports one additional DVB-C stream only. The requested behavior is selectable 1-, 2-, 3- and 4-channel views plus floating PiP. Implement resource-aware multi-channel views and tuner allocation without taking tuners from active primary playback.
+- [ ] **Saved layouts:** the SQLite `layouts` table exists but has no store API or UI integration. Add save/load/rename/delete for 1–4-channel layouts and restore a selected layout safely.
 - [ ] **FRITZ!Box logos:** current code tries conventional legacy AVM logo URLs and the public AVM archive. Verify actual coverage against the user's FRITZ!Box and make failed/missing artwork visible in diagnostics without substituting unrelated third-party logos.
 - [ ] **Timeshift runtime acceptance:** verify pause, rewind to oldest retained data, repeated seek while capture continues, forward seek, and Go Live. The mandatory three-second live delay must never cap the retained history.
 - [ ] **Recording runtime acceptance:** verify scheduled capture really starts at programme start minus five minutes and stops at programme end plus ten minutes, including restart/recovery and overlapping schedules.
