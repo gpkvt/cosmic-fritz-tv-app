@@ -9804,10 +9804,10 @@ async fn run_satip_stream(
                         continue;
                     }
                 };
-                // Persist the validated MPEG-TS payload on a dedicated bounded
+                // Persist validated MPEG-TS payloads on a dedicated bounded
                 // worker. A slow disk or full queue never blocks RTP reception;
-                // queue overflow invalidates the old timeshift window on the
-                // next accepted sequence rather than corrupting playback.
+                // missing chunks remain local discontinuities and do not erase
+                // previously captured rewind history.
                 if let Some(writer) = &timeshift_writer {
                     // Store the MPEG-TS payloads in RTP sequence order rather
                     // than UDP arrival order. A bounded gap forces the writer
@@ -9816,7 +9816,7 @@ async fn run_satip_stream(
                     if reordered.discontinuity {
                         timeshift_sequence = timeshift_sequence.wrapping_add(1);
                         if let Ok(mut entries) = satip_log.lock() {
-                            entries.push("Timeshift capture detected an RTP sequence gap; the old rewind window will be reset.".into());
+                            entries.push("Timeshift capture detected an RTP sequence gap; retained rewind history is preserved.".into());
                         }
                     }
                     for payload in reordered.payloads {
@@ -9830,7 +9830,7 @@ async fn run_satip_stream(
                                     || timeshift_queue_drops.is_multiple_of(100))
                                     && let Ok(mut entries) = satip_log.lock()
                                 {
-                                    entries.push(format!("Timeshift writer queue full; {timeshift_queue_drops} capture chunks dropped. The rewind window resets at the next accepted chunk."));
+                                    entries.push(format!("Timeshift writer queue full; {timeshift_queue_drops} capture chunks dropped. Previously retained rewind history is preserved."));
                                 }
                             }
                             Err(error) => {
