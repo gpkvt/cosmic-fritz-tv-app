@@ -843,6 +843,7 @@ impl cosmic::Application for TvApp {
             .align_y(Alignment::Center);
         toolbar = toolbar
             .push(widget::container(page_tabs).width(Length::Fill))
+            .width(Length::Fill)
             .spacing(10)
             .align_y(Alignment::Center);
         let toolbar: Element<'_, Message> = widget::container(
