@@ -4227,9 +4227,9 @@ impl cosmic::Application for TvApp {
                 {
                     self.timeshift_unlimited = false;
                     let _ = save_timeshift_unlimited(false);
-                    self.status = "Unlimited timeshift stopped at 25 GB free; continuing with the configured circular buffer.".into();
+                    self.status = "Unlimited retention ended; continuing with a bounded circular buffer and the live delay intact.".into();
                     self.log_entries.push(format!(
-                        "{}  Unlimited timeshift reached the 25 GB free-space reserve; switched to bounded circular storage.",
+                        "{}  Unlimited timeshift reached or could not verify the 25 GB free-space reserve; switched to bounded circular storage.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     if self.log_entries.len() > 500 {
@@ -7080,7 +7080,7 @@ impl TvApp {
             .push(widget::text::caption(if self.timeshift_ram {
                 "Every DVB-C channel starts after a 3-second capture delay. RAM timeshift uses a bounded temporary cache in /dev/shm; it is lost when the app or system stops. Ensure /dev/shm has enough free space."
             } else if self.timeshift_unlimited {
-                "Every DVB-C channel starts after a 3-second capture delay. Unlimited HDD mode retains history until only 25 GB remain free, then automatically switches to the configured bounded circular buffer. RAM mode remains bounded."
+                "Every DVB-C channel starts after a 3-second capture delay. Unlimited HDD mode retains history until only 25 GB remain free, then switches to a bounded circular window no larger than the history already retained or the configured capacity. It does not keep growing after the reserve is reached. RAM mode remains bounded."
             } else {
                 "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a bounded circular cache; old transport data is overwritten as the ring fills. Changes apply on the next channel tune."
             }))
