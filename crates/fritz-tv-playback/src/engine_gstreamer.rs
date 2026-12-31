@@ -161,7 +161,8 @@ fn spawn_reader(
                 ReaderKind::Timeshift { input, cursor, bitrate_bits_per_second } => {
                     let mut started = false;
                     let mut first_data_at: Option<Instant> = None;
-                    while !cancellation_requested(&cancelled) {
+                    loop {
+                        if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
                             continue;
@@ -224,7 +225,8 @@ fn spawn_reader(
                     Ok(())
                 }
                 ReaderKind::Recording { input, cursor, externally_paused } => {
-                    while !cancellation_requested(&cancelled) {
+                    loop {
+                        if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) || externally_paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
                             continue;
