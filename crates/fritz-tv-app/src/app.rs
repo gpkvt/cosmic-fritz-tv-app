@@ -3270,7 +3270,10 @@ impl cosmic::Application for TvApp {
                         None => Err(fritz_tv_playback::PlaybackError::Stream("Could not initialise the PiP timeshift cursor.".into())),
                     }
                 } else {
-                    pip_player.start_timeshift_ts().map(Some)
+                    match pip_store.as_ref().and_then(|store| TimeshiftCursor::at_live_edge(store.clone()).ok()) {
+                        Some(cursor) => pip_player.play_timeshift_gstreamer(cursor, pip_bitrate_bps.clone()).map(|_| None),
+                        None => Err(fritz_tv_playback::PlaybackError::Stream("Could not initialise the PiP timeshift cursor.".into())),
+                    }
                 };
                 let input = match input {
                     Ok(input) => input,
