@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
-const RV32: &[u8; 5] = b"RV32\0";
+// Request an explicit RGBA byte layout; RV32 is native-endian XRGB
+// and does not match the COSMIC texture's RGBA upload format.
+const RGBA: &[u8; 5] = b"RGBA\0";
 
 #[derive(Debug, Clone)]
 pub struct VlcVideoFrame {
