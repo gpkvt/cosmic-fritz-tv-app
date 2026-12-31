@@ -221,6 +221,9 @@ impl TimeshiftStore {
             state.last_space_check = Instant::now();
             let free_bytes = available_bytes(&state.directory);
             enforce_free_space_reserve(&mut state, free_bytes)?;
+            if state.capture_stopped {
+                return Err(TimeshiftError::CaptureStopped);
+            }
         }
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
