@@ -388,7 +388,7 @@ impl TsInput {
         if transport_bytes.is_empty()
             || !transport_bytes.len().is_multiple_of(188)
             || transport_bytes
-                .chunks_exact(188)
+                .as_chunks::<188>().0.iter()
                 .any(|packet| packet[0] != 0x47)
         {
             return Err(PlaybackError::Stream(
