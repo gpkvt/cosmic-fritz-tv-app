@@ -75,7 +75,7 @@ struct Api {
     player_get_length: unsafe extern "C" fn(*mut c_void) -> i64,
     player_is_playing: unsafe extern "C" fn(*mut c_void) -> c_int,
     player_audio_set_volume: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
-    player_audio_set_mute: unsafe extern "C" fn(*mut c_void, c_int),
+    player_audio_set_mute: unsafe extern "C" fn(*mut c_void, bool),
     video_set_callbacks: unsafe extern "C" fn(
         *mut c_void,
         Option<LockCallback>,
@@ -245,7 +245,7 @@ impl VlcPlayer {
     }
 
     pub fn set_muted(&self, muted: bool) {
-        unsafe { (self.api.player_audio_set_mute)(self.player, i32::from(muted)) };
+        unsafe { (self.api.player_audio_set_mute)(self.player, muted) };
     }
 
     /// Seek to a media timestamp in milliseconds.
