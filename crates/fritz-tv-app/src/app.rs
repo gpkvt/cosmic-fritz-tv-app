@@ -3441,7 +3441,16 @@ impl cosmic::Application for TvApp {
                                     self.playback_active = false;
                                     self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
                                 } else {
-                                    let start_result = player.start_timeshift_ts();
+                                    let start_result = if self.playback_engine == "VLC" {
+                                        match timeshift_store.as_ref() {
+                                            Some(store) => TimeshiftCursor::at_oldest(store.clone())
+                                                .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
+                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, self.current_timeshift_bitrate()).map(|_| None)),
+                                            None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
+                                        }
+                                    } else {
+                                        player.start_timeshift_ts().map(Some)
+                                    };
                                     match start_result {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
