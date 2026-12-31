@@ -6,7 +6,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 - [ ] Recording playback is ported: completed and actively-growing .part recordings stream through the MPEG-TS pipeline; pause/resume is independent of capture; seeking aligns to MPEG-TS random-access packets; Go Live jumps to the latest recorded data; stopping playback leaves capture running.
 - [ ] Recording library supports playback, rename of completed recordings, and deletion of completed/preserved partial files. Active capture files are protected. Stopping playback retunes the previously selected live channel when one existed.
-- [ ] Guide, Recordings, Settings and Log show the live video preview below the tab bar and above the page content, using the existing playback session.
+- [ ] Guide, Recordings, Settings and Log render the live video fullscreen as the background, with navigation and workspace content on translucent COSMIC glass; playback uses the existing session without resizing or restarting the video pipeline.
 - [ ] Windowed playbar uses compact icon controls in one row by default.
 - [ ] Picture controls are available in Settings: brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect modes. Adjustments are applied by the GPU shader and persisted without restarting the stream.
 - [ ] Fixed WGSL shader validation: brightness/contrast/gamma now update a complete `vec4<f32>` instead of assigning to unsupported RGB swizzles; awaiting local build and runtime verification.
