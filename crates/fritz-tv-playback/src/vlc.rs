@@ -58,6 +58,37 @@ struct CallbackFrame {
     _guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
 }
 
+/// The pool owns one reference; the published frame may own another.
+/// Extra references mean the UI still holds a snapshot of this buffer.
+fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
+    Arc::strong_count(buffer) <= 2
+}
+
+#[cfg(test)]
+mod callback_pool_tests {
+    use super::callback_buffer_reusable;
+    use std::sync::{Arc, RwLock};
+
+    #[test]
+    fn published_frame_can_be_recycled_when_ui_has_released_it() {
+        let buffer = Arc::new(RwLock::new(Vec::new()));
+        let published = buffer.clone();
+        assert!(callback_buffer_reusable(&buffer));
+        drop(published);
+        assert!(callback_buffer_reusable(&buffer));
+    }
+
+    #[test]
+    fn ui_retained_frame_is_not_overwritten() {
+        let buffer = Arc::new(RwLock::new(Vec::new()));
+        let published = buffer.clone();
+        let ui_snapshot = published.clone();
+        assert!(!callback_buffer_reusable(&buffer));
+        drop(ui_snapshot);
+        assert!(callback_buffer_reusable(&buffer));
+    }
+}
+
 type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
 type UnlockCallback =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
@@ -297,6 +328,14 @@ impl VlcPlayer {
         Ok(())
     }
 
+    pub fn stop(&mut self) {
+        if let Some(stop) = self.timeshift_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        unsafe { (self.api.player_stop)(self.player) };
+        self.timeshift_stream = None;
+    }
+
     pub fn set_paused(&self, paused: bool) {
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
     }
@@ -475,7 +514,7 @@ unsafe extern "C" fn video_lock(
     for buffer in &shared.buffers {
         // One reference belongs to the pool and one may belong to the currently
         // published frame. Additional references mean the UI still retains it.
-        if Arc::strong_count(buffer) > 2 {
+        if !callback_buffer_reusable(buffer) {
             continue;
         }
         let guard = match buffer.try_write() {
