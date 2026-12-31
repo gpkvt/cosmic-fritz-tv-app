@@ -142,6 +142,11 @@ impl RecordingCursor {
     pub fn recorded_bytes(&self) -> io::Result<u64> {
         Ok(self.file.metadata()?.len())
     }
+
+    pub fn reached_end(&self) -> io::Result<bool> {
+        let complete_length = self.file.metadata()?.len() / TS_PACKET_SIZE * TS_PACKET_SIZE;
+        Ok(self.offset >= complete_length)
+    }
 }
 
 fn has_random_access_indicator(packet: &[u8; TS_PACKET_SIZE as usize]) -> bool {
