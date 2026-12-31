@@ -4958,9 +4958,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = textureSample(video_texture, video_sampler, uv);
     let level = 0.5 + video_uniforms.brightness;
     let inverse_gamma = 1.0 / max(video_uniforms.gamma, 0.01);
-    color.rgb = max((color.rgb - vec3<f32>(0.5, 0.5, 0.5)) * video_uniforms.contrast
+    let adjusted_rgb = max((color.rgb - vec3<f32>(0.5, 0.5, 0.5)) * video_uniforms.contrast
         + vec3<f32>(level, level, level), vec3<f32>(0.0, 0.0, 0.0));
-    color.rgb = pow(color.rgb, vec3<f32>(inverse_gamma, inverse_gamma, inverse_gamma));
+    let gamma_rgb = pow(adjusted_rgb, vec3<f32>(inverse_gamma, inverse_gamma, inverse_gamma));
+    color = vec4<f32>(gamma_rgb, color.a);
     return color;
 }
 "#;
