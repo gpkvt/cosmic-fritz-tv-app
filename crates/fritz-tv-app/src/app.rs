@@ -3217,7 +3217,7 @@ impl cosmic::Application for TvApp {
                 };
                 let pip_store = app_data_dir().ok().and_then(|directory| {
                     let path = directory.join("pip-timeshift");
-                    open_timeshift_store(&path.to_string_lossy(), "1", false, false).ok()
+                    open_timeshift_store(&path.to_string_lossy(), "1", false, false, false).ok()
                 });
                 let pip_writer = pip_store.as_ref().and_then(|store| {
                     TimeshiftWriter::spawn(store.clone(), 256).ok()
@@ -7086,15 +7086,19 @@ impl TvApp {
                 .push(widget::text::body("Use RAM-backed timeshift (/dev/shm, up to 8 GiB)"))
                 .spacing(8).align_y(Alignment::Center))
             .push(timeshift_unlimited_control)
-            .push(if self.timeshift_unlimited && !self.timeshift_ram {
-                widget::row::with_capacity(2)
-                    .push(widget::checkbox(self.timeshift_reserve_enabled).on_toggle(Message::SetTimeshiftReserve))
-                    .push(widget::text::body("Keep 25 GB free for the system and other applications"))
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .into()
-            } else {
-                widget::text::caption("The 25 GB free-space reserve applies to available-space disk mode.").into()
+            .push({
+                let reserve_control: Element<'_, Message> =
+                    if self.timeshift_unlimited && !self.timeshift_ram {
+                        widget::row::with_capacity(2)
+                            .push(widget::checkbox(self.timeshift_reserve_enabled).on_toggle(Message::SetTimeshiftReserve))
+                            .push(widget::text::body("Keep 25 GB free for the system and other applications"))
+                            .spacing(8)
+                            .align_y(Alignment::Center)
+                            .into()
+                    } else {
+                        widget::text::caption("The 25 GB free-space reserve applies to available-space disk mode.").into()
+                    };
+                reserve_control
             })
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
