@@ -472,11 +472,11 @@ impl cosmic::Application for TvApp {
         let (player, status) = match Player::new() {
             Ok(player) => (
                 Some(player),
-                Playback ready. Import a channel playlist to get started..to_owned(),
+                "Playback ready. Import a channel playlist to get started.".to_owned(),
             ),
             Err(error) => (
                 None,
-                format!(Playback initialization failed: {error}. Playlist management remains available.),
+                format!("Playback initialization failed: {error}. Playlist management remains available."),
             ),
         };
         let timeshift_ram = load_timeshift_ram();
@@ -2132,7 +2132,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
                     self.status = format!("Could not save equalizer state: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2142,7 +2142,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer preamp: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2152,7 +2152,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference(&format!("graphic-eq-band-{index}"), value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer band: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -3565,7 +3565,7 @@ impl cosmic::Application for TvApp {
                                     Ok(()) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         if player.is_plugin_active() {
-                                            let _ = self.graphic_eq.apply(player);
+                                            let _ = self.graphic_eq.apply_to_player(player);
                                         }
                                         player.set_muted(self.muted);
                                         if self.teletext_visible {
@@ -3673,7 +3673,7 @@ impl cosmic::Application for TvApp {
                                     Ok(()) => {
                                         player.set_volume(self.volume);
                                         if use_vlc {
-                                            let _ = self.graphic_eq.apply(player);
+                                            let _ = self.graphic_eq.apply_to_player(player);
                                         }
                                         player.set_muted(self.muted);
                                         self.playback_active = true;
@@ -3836,7 +3836,7 @@ impl cosmic::Application for TvApp {
                 }
                 player.set_volume(self.volume);
                 if player.is_plugin_active() {
-                    let _ = self.graphic_eq.apply(player);
+                    let _ = self.graphic_eq.apply_to_player(player);
                 }
                 player.set_muted(self.muted);
                 self.recording_playback_cursor = Arc::new(Mutex::new(Some(cursor)));
@@ -10048,9 +10048,6 @@ async fn run_satip_stream(
                 }
                 // Sample network arrival before parsing, EPG inspection or
                 // timeshift queue work so this metric reflects packet timing.
-                if let Some(input) = &input {
-                    input.observe_rtp_arrival(&buffer[..length]);
-                }
                 received_packets += 1;
                 window_packets += 1;
                 window_bytes += length as u64;
@@ -10225,24 +10222,6 @@ async fn run_satip_stream(
                                     entries.push(format!("Timeshift capture unavailable: {error}"));
                                 }
                             }
-                        }
-                    }
-                }
-                if timeshift_store.is_none()
-                    && let Some(input) = &input
-                    && let Err(error) = input.push_rtp(&buffer[..length])
-                {
-                    // Channel changes stop the receiver and replace the shared
-                    // GStreamer pipeline immediately. The old appsrc can therefore
-                    // return "Pad is flushing" before the stop branch wins the
-                    // select above. That is an expected teardown race.
-                    match stop.try_recv() {
-                        Ok(()) | Err(oneshot::error::TryRecvError::Closed) => {
-                            requested_stop = true;
-                            break Ok(());
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => {
-                            break Err(error.to_string());
                         }
                     }
                 }
