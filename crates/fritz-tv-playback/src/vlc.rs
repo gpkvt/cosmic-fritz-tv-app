@@ -1106,6 +1106,42 @@ unsafe extern "C" fn timeshift_read(
     copied as isize
 }
 
+fn timeshift_seek_target(
+    stream_start_offset: u64,
+    logical_offset: u64,
+    oldest_offset: u64,
+    live_offset: u64,
+    bitrate_bits_per_second: u64,
+) -> Option<u64> {
+    let mandatory_delay = bitrate_bits_per_second.max(1).saturating_mul(3) / 8;
+    let delayed_live_edge = live_offset.checked_sub(mandatory_delay)?;
+    let requested = stream_start_offset.saturating_add(logical_offset);
+    let target = requested.max(oldest_offset).min(delayed_live_edge);
+    (live_offset.saturating_sub(target) >= mandatory_delay).then_some(target)
+}
+
+#[cfg(test)]
+mod timeshift_seek_tests {
+    use super::timeshift_seek_target;
+
+    #[test]
+    fn libvlc_logical_seek_is_translated_from_stream_origin() {
+        // 8 Mbps means a 3 MB mandatory delay. Stream begins at 5 MB.
+        assert_eq!(timeshift_seek_target(5_000_000, 1_000_000, 2_000_000, 12_000_000, 8_000_000), Some(6_000_000));
+    }
+
+    #[test]
+    fn libvlc_seek_is_clamped_to_retained_history_and_delayed_edge() {
+        assert_eq!(timeshift_seek_target(1_000_000, 0, 4_000_000, 12_000_000, 8_000_000), Some(4_000_000));
+        assert_eq!(timeshift_seek_target(1_000_000, u64::MAX, 4_000_000, 12_000_000, 8_000_000), Some(9_000_000));
+    }
+
+    #[test]
+    fn timeshift_seek_fails_until_mandatory_delay_is_available() {
+        assert_eq!(timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000), None);
+    }
+}
+
 unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
     if data.is_null() {
         return -1;
@@ -1124,10 +1160,15 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
     // libVLC's callback offset is relative to the beginning of this media,
     // not to the underlying ring file. Clamp it to retained history and the
     // mandatory delayed live edge before translating it back to ring space.
-    let requested = stream.stream_start_offset.saturating_add(offset);
-    let bounded_target = requested
-        .max(window.oldest_offset)
-        .min(delayed_live_edge);
+    let Some(bounded_target) = timeshift_seek_target(
+        stream.stream_start_offset,
+        offset,
+        window.oldest_offset,
+        window.live_offset,
+        bitrate,
+    ) else {
+        return -1;
+    };
     match stream.cursor.seek_to(bounded_target) {
         Ok(position) if window.live_offset.saturating_sub(position) >= mandatory_delay => {
             stream.pending.clear();
