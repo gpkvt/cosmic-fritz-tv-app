@@ -166,7 +166,7 @@ impl EnginePipelineHost {
             }
         }
         if let Some(unknown) = inputs.keys().find(|id| {
-            !plan.plugins().contains(id) || engines.get(id).is_none()
+            !plan.plugins().iter().any(|plugin_id| plugin_id == *id) || engines.get(id.as_str()).is_none()
         }) {
             return Err(PlaybackError::Pipeline(format!("input supplied for unknown or non-source plugin: {unknown}")));
         }
@@ -230,7 +230,7 @@ fn connect_node_outputs(
     terminal: &Arc<dyn EngineOutputSink>,
 ) -> Result<(), PlaybackError> {
     for kind in outputs {
-        let edges = plan.connections().iter().filter(|edge| edge.from == id && edge.output == *kind);
+        let edges = plan.connections().iter().filter(|edge| edge.from.as_str() == id && edge.output == *kind);
         let mut connected = false;
         for edge in edges {
             let input = processor_inputs.get(&edge.to).ok_or_else(|| {
