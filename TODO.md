@@ -107,7 +107,7 @@ The following earlier user requests were compared against the current source. Ke
 ### Corrected in this audit
 - [x] Restore scheduled recording margins to **5 minutes before / 10 minutes after**. Migrate stored schedules from the former 15/30-minute values while preserving their state and paths; regression coverage added.
 - [x] Correct timeshift writer documentation: a queue overflow drops the incoming chunk only and does not erase retained rewind history.
-- [x] Add optional unlimited HDD timeshift with a 25 GiB free-space reserve: append-only retention automatically trims to the configured circular capacity before the target filesystem runs out of space; RAM and default HDD modes remain bounded.
+- [x] Add optional unlimited HDD timeshift with a 25 GB free-space reserve: append-only retention automatically trims to the configured circular capacity before the target filesystem runs out of space; RAM and default HDD modes remain bounded.
 
 ### Requested features still missing or incomplete
 - [x] **Radio mode intentionally removed:** the user later explicitly requested removal of all radio functions on 2026-12-29. Do not restore radio UI, radio channels, ICY metadata or DAB+ support unless the user asks again.
@@ -115,7 +115,7 @@ The following earlier user requests were compared against the current source. Ke
 - [ ] **Saved layouts:** the SQLite `layouts` table exists but has no store API or UI integration. Add save/load/rename/delete for 1–4-channel layouts and restore a selected layout safely.
 - [ ] **FRITZ!Box logos:** current code tries conventional legacy AVM logo URLs and the public AVM archive. Verify actual coverage against the user's FRITZ!Box and make failed/missing artwork visible in diagnostics without substituting unrelated third-party logos.
 - [ ] **Timeshift runtime acceptance:** verify pause, rewind to oldest retained data, repeated seek while capture continues, forward seek, and Go Live. The mandatory three-second live delay must never cap the retained history.
-- [ ] **Unlimited HDD timeshift acceptance:** verify append-only segment rollover, automatic transition to the configured circular buffer at 25 GiB free, retention of the mandatory 3-second live delay, bounded disk usage after fallback, cleanup on channel-session reset, and graceful reporting when disk writes fail. RAM mode must remain bounded.
+- [ ] **Unlimited HDD timeshift acceptance:** verify append-only segment rollover, automatic transition to the configured circular buffer at 25 GB free, retention of the mandatory 3-second live delay, bounded disk usage after fallback, cleanup on channel-session reset, and graceful reporting when disk writes fail. RAM mode must remain bounded.
 - [ ] **Recording runtime acceptance:** verify scheduled capture really starts at programme start minus five minutes and stops at programme end plus ten minutes, including restart/recovery and overlapping schedules.
 - [ ] **EPG runtime acceptance:** verify XMLTV import, background DVB EIT scanning, normalized service-name matching, persistent guide data and one-shot reminder notifications against the FRITZ!Box.
 - [ ] **Playback acceptance:** verify audio-priority behavior, uninterrupted audio under video decode/render load, A/V sync, packet interruption recovery and stable live playback on DVB-C.
