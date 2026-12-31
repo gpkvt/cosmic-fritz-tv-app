@@ -1021,6 +1021,7 @@ impl cosmic::Application for TvApp {
                         })
                 };
                 let mut controls = widget::column::with_capacity(2).spacing(6);
+                controls = controls.push(playbar);
                 if self.status_bar_visible {
                     let buffer_state = if !self.playback_active {
                         "Stopped"
@@ -6091,11 +6092,11 @@ impl TvApp {
         // moving picture. A translucent glass surface preserves video visibility
         // while keeping the controls legible.
         let mut controls = widget::column::with_capacity(2).spacing(6);
-        if let Some(status) = status {
-            controls = controls.push(status);
-        }
         if let Some(playbar) = playbar {
             controls = controls.push(playbar);
+        }
+        if let Some(status) = status {
+            controls = controls.push(status);
         }
         let bottom_overlay = widget::container(controls)
             .width(Length::Fill)
