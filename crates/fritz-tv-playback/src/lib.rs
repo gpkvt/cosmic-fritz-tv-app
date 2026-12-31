@@ -320,6 +320,22 @@ impl TsInput {
             .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
+    /// Return whether appsrc has room for a timeshift chunk without blocking.
+    /// The timeshift reader checks this before advancing its cursor; this keeps
+    /// a paused pipeline from blocking the reader while it holds the cursor lock.
+    pub fn can_accept_ts_bytes(&self, bytes: usize) -> bool {
+        if self.mode != TsInputMode::MpegTs { return false; }
+        let queued_bytes = self.appsrc.property::<u64>("current-level-bytes");
+        let byte_limit = self.appsrc.property::<u64>("max-bytes");
+        let queued_buffers = self.appsrc.property::<u64>("current-level-buffers");
+        let buffer_limit = self.appsrc.property::<u64>("max-buffers");
+        let bytes_fit = byte_limit == 0
+            || (bytes as u64 <= byte_limit
+                && queued_bytes <= byte_limit.saturating_sub(bytes as u64));
+        let buffer_fits = buffer_limit == 0 || queued_buffers < buffer_limit;
+        bytes_fit && buffer_fits
+    }
+
     /// Transfer an owned timeshift read buffer to GStreamer without copying it.
     #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_ts_owned(&self, transport_bytes: Vec<u8>) -> Result<(), PlaybackError> {
