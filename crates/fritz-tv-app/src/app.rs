@@ -608,7 +608,7 @@ impl cosmic::Application for TvApp {
                             .width(elapsed_width)
                             .align_x(Alignment::End)
                             .padding([0, 6]));
-                    if progress < 1.0 {
+                    if remaining_time_label_visible(progress) {
                         let remaining_label = widget::text::caption(format!("−{}", duration_label(remaining)))
                             .class(cosmic::theme::Text::from(contrasting_text_color(
                                 cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
@@ -831,7 +831,7 @@ impl cosmic::Application for TvApp {
                         .width(elapsed_width)
                         .align_x(Alignment::End)
                         .padding([0, 6]));
-                if progress < 1.0 {
+                if remaining_time_label_visible(progress) {
                     let remaining_label = widget::text::caption(format!("−{}", duration_label(remaining)))
                         .class(cosmic::theme::Text::from(contrasting_text_color(
                             cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
@@ -5480,6 +5480,11 @@ mod xmltv_encoding_tests {
     }
 }
 
+/// Keep the remaining-time label readable instead of compressing it into
+/// the filled portion of the programme progress bar near the end.
+fn remaining_time_label_visible(progress: f32) -> bool {
+    progress.is_finite() && progress < 0.88
+}
 fn log_entries_last_lines(entries: &[String], count: usize) -> String {
     entries.iter().rev().take(count).rev().cloned().collect::<Vec<_>>().join("\n")
 }
@@ -6624,6 +6629,26 @@ mod playback_status_regression_tests {
     }
 }
 
+
+#[cfg(test)]
+mod remaining_time_label_tests {
+    use super::remaining_time_label_visible;
+
+    #[test]
+    fn hides_remaining_time_before_the_progress_fill_reaches_the_label() {
+        assert!(remaining_time_label_visible(0.0));
+        assert!(remaining_time_label_visible(0.87));
+        assert!(!remaining_time_label_visible(0.88));
+        assert!(!remaining_time_label_visible(0.99));
+        assert!(!remaining_time_label_visible(1.0));
+    }
+
+    #[test]
+    fn hides_remaining_time_for_invalid_progress_values() {
+        assert!(!remaining_time_label_visible(f32::NAN));
+        assert!(!remaining_time_label_visible(f32::INFINITY));
+    }
+}
 
 #[cfg(test)]
 mod series_recording_regression_tests {
