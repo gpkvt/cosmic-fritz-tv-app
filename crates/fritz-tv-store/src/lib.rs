@@ -121,8 +121,8 @@ impl Store {
                  raw_url TEXT NOT NULL,
                  starts_at INTEGER NOT NULL,
                  ends_at INTEGER NOT NULL,
-                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 900)),
-                 post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1800)),
+                 pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600, 900)),
+                 post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1200, 1800)),
                  status TEXT NOT NULL DEFAULT 'pending',
                  recording_path TEXT,
                  error TEXT,
@@ -193,7 +193,7 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        if !schedule_sql.contains("pre_roll_seconds IN (300, 900)") {
+        if !schedule_sql.contains("pre_roll_seconds IN (300, 600, 900)") {
             self.connection.execute_batch(
                 "BEGIN IMMEDIATE;
                  ALTER TABLE scheduled_recordings RENAME TO scheduled_recordings_old;
@@ -204,8 +204,8 @@ impl Store {
                      raw_url TEXT NOT NULL,
                      starts_at INTEGER NOT NULL,
                      ends_at INTEGER NOT NULL,
-                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 900)),
-                     post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1800)),
+                     pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds IN (300, 600, 900)),
+                     post_roll_seconds INTEGER NOT NULL DEFAULT 600 CHECK(post_roll_seconds IN (600, 1200, 1800)),
                      status TEXT NOT NULL DEFAULT 'pending',
                      recording_path TEXT,
                      error TEXT,
