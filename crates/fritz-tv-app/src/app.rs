@@ -2139,7 +2139,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
                     self.status = format!("Could not save equalizer state: {error}");
                 }
-                let result = self.player.as_ref().map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
