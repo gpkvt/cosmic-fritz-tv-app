@@ -286,6 +286,8 @@ pub struct TvApp {
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
+    last_video_decode_progress_at: Option<Instant>,
+    last_video_appsink_input: u64,
     last_recovery_attempt: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
@@ -484,6 +486,8 @@ impl cosmic::Application for TvApp {
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
+            last_video_decode_progress_at: None,
+            last_video_appsink_input: 0,
             last_recovery_attempt: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
@@ -556,7 +560,7 @@ impl cosmic::Application for TvApp {
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
                 && (self.video_frame.is_none()
-                    || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+                    || self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
             {
                 let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
@@ -772,7 +776,7 @@ impl cosmic::Application for TvApp {
             if self.fullscreen_infobar_visible
                 && self.programme_info_visible
                 && self.video_frame.is_some()
-                && self.last_video_frame_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+                && self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
             {
                 // Hide programme overlays while buffering/reconnecting, but keep
                 // the selected channel's EPG information in the header.
@@ -1013,7 +1017,7 @@ impl cosmic::Application for TvApp {
         let status: Option<Element<'_, Message>> = if self.status_bar_visible {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
-                else if self.last_video_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Buffering" }
+                else if self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Buffering" }
                 else if self.video_frame.is_none() { "Buffering" }
                 else { "Live" };
             let active_player = self.player.as_ref();
@@ -2258,6 +2262,8 @@ impl cosmic::Application for TvApp {
                     self.signal_bad_since = None;
                     self.signal_good_since = None;
                     self.last_video_frame_at = Some(Instant::now());
+                    self.last_video_decode_progress_at = Some(Instant::now());
+                    self.last_video_appsink_input = 0;
                     self.last_recovery_attempt = None;
                     if let Ok(mut quality) = self.satip_quality.lock() { *quality = None; }
                     self.programme_info_visible = true;
@@ -2519,6 +2525,8 @@ impl cosmic::Application for TvApp {
                 self.selected_channel_page = None;
                 self.video_frame = None;
                 self.last_video_frame_at = None;
+                self.last_video_decode_progress_at = None;
+                self.last_video_appsink_input = 0;
                 self.teletext_frame = None;
                 self.teletext_visible = false;
                 self.page = Page::Recordings;
@@ -2790,8 +2798,19 @@ impl cosmic::Application for TvApp {
                 }
 
                 if self.playback_active && !self.playback_paused {
+                    // A frame may be intentionally discarded by appsink's
+                    // one-buffer live handoff or skipped by a busy UI tick.
+                    // Decoder-to-appsink progress is the health signal; frame
+                    // presentation timestamps are not.
+                    if let Some(stats) = self.player.as_ref().and_then(Player::playback_stats) {
+                        if stats.appsink_input > self.last_video_appsink_input {
+                            self.last_video_appsink_input = stats.appsink_input;
+                            self.last_video_decode_progress_at = Some(Instant::now());
+                        }
+                    }
+                    let video_progress_at = self.last_video_decode_progress_at.or(self.last_video_frame_at);
                     let rebuffering = self.video_frame.is_none()
-                        || self.last_video_frame_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                        || video_progress_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
@@ -2849,6 +2868,7 @@ impl cosmic::Application for TvApp {
                             // no longer trustworthy. Make the watchdog eligible to
                             // reconnect as soon as transport activity is also gone.
                             self.last_video_frame_at = Some(Instant::now() - Duration::from_secs(3));
+                self.last_video_decode_progress_at = Some(Instant::now() - Duration::from_secs(3));
                             self.log_entries.push(format!("{}  DVB-C stream interrupted; automatic reconnect is pending.", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
                         }
                     }
@@ -2860,7 +2880,8 @@ impl cosmic::Application for TvApp {
                     if self.selected_channel_page != Some(Page::Tv) || !self.playback_active { return None; }
                     let Some(channel) = self.tv_channels.get(index) else { return None; };
                     if !Url::parse(&channel.url).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("rtsp")) { return None; }
-                    let video_age = self.last_video_frame_at.map(|at| at.elapsed()).unwrap_or_default();
+                    let video_progress_at = self.last_video_decode_progress_at.or(self.last_video_frame_at);
+                    let video_age = video_progress_at.map(|at| at.elapsed()).unwrap_or_default();
                     let last_rtp_activity = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
