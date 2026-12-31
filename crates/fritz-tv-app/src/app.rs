@@ -4631,7 +4631,6 @@ fn settings_section<'a>(
 /// The shader preserves the source raster and applies DVB pixel-aspect correction
 /// without a per-frame CPU resample or Iced image allocation.
 
-#[derive(Debug, Clone)]
 #[derive(Debug, Clone, Copy)]
 struct VideoAdjustments {
     brightness: f32,
@@ -4641,6 +4640,7 @@ struct VideoAdjustments {
     aspect_mode: u32,
 }
 
+#[derive(Debug, Clone)]
 struct VideoProgram {
     frame: VideoFrame,
     top_aligned: bool,
@@ -4887,9 +4887,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var color = textureSample(video_texture, video_sampler, uv);
+    let level = 0.5 + video_uniforms.brightness;
+    let inverse_gamma = 1.0 / max(video_uniforms.gamma, 0.01);
     color.rgb = max((color.rgb - vec3<f32>(0.5, 0.5, 0.5)) * video_uniforms.contrast
-        + vec3<f32>(0.5 + video_uniforms.brightness), vec3<f32>(0.0, 0.0, 0.0));
-    color.rgb = pow(color.rgb, vec3<f32>(1.0 / max(video_uniforms.gamma, 0.01)));
+        + vec3<f32>(level, level, level), vec3<f32>(0.0, 0.0, 0.0));
+    color.rgb = pow(color.rgb, vec3<f32>(inverse_gamma, inverse_gamma, inverse_gamma));
     return color;
 }
 "#;
@@ -5982,6 +5984,40 @@ fn save_bool_preference(name: &str, value: bool) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(dir.join(name), if value { "true" } else { "false" })
         .map_err(|error| error.to_string())
+}
+
+fn load_f32_preference(name: &str, default: f32, min: f32, max: f32) -> f32 {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join(name)).ok())
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && (min..=max).contains(value))
+        .unwrap_or(default)
+}
+
+fn save_f32_preference(name: &str, value: f32) -> Result<(), String> {
+    if !value.is_finite() {
+        return Err("Video adjustment must be a finite number.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(name), value.to_string()).map_err(|error| error.to_string())
+}
+
+fn load_video_aspect_ratio() -> String {
+    app_data_dir().ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("video-aspect-ratio")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| matches!(value.as_str(), "Auto" | "4:3" | "16:9" | "Stretch"))
+        .unwrap_or_else(|| "Auto".into())
+}
+
+fn save_video_aspect_ratio(value: &str) -> Result<(), String> {
+    if !matches!(value, "Auto" | "4:3" | "16:9" | "Stretch") {
+        return Err("Unsupported aspect-ratio mode.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("video-aspect-ratio"), value).map_err(|error| error.to_string())
 }
 
 fn load_recording_retention_days() -> String {
