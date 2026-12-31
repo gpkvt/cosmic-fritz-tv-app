@@ -27,7 +27,7 @@ impl EnginePlugin for VlcEnginePlugin {
 
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities {
-            outputs: &[EngineOutputKind::Audio, EngineOutputKind::Video],
+            outputs: &[EngineOutputKind::Video],
             live_input: true,
             pause: true,
             seek: true,
