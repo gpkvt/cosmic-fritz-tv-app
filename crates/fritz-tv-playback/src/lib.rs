@@ -945,15 +945,13 @@ impl Player {
             .connect_local("overrun", false, move |_| {
                 decode_overruns.fetch_add(1, Ordering::Relaxed);
                 None
-            })
-            .expect("queue element exposes the overrun signal");
+            });
         let output_overruns = pipeline_counters.output_queue_overruns.clone();
         video_output_queue
             .connect_local("overrun", false, move |_| {
                 output_overruns.fetch_add(1, Ordering::Relaxed);
                 None
-            })
-            .expect("queue element exposes the overrun signal");
+            });
         if let Some(pad) = deinterlace.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone());
         }
