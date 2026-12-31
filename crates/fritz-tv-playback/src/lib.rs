@@ -2066,3 +2066,22 @@ mod rtp_jitter_tests {
         assert_eq!(estimator.value_ns(), 0);
     }
 }
+
+#[cfg(test)]
+mod lazy_engine_tests {
+    use super::Player;
+
+    #[test]
+    fn player_creation_does_not_initialize_the_gstreamer_engine() {
+        let player = Player::new().expect("player facade should initialize");
+        assert!(player.playbin.is_none());
+    }
+
+    #[test]
+    fn idle_audio_controls_do_not_require_a_gstreamer_playbin() {
+        let player = Player::new().expect("player facade should initialize");
+        player.set_volume(0.5);
+        player.set_muted(true);
+        assert!(player.playbin.is_none());
+    }
+}
