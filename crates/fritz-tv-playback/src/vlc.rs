@@ -193,6 +193,7 @@ struct Api {
     _library: Library,
     instance_new: unsafe extern "C" fn(c_int, *const *const c_char) -> *mut c_void,
     instance_release: unsafe extern "C" fn(*mut c_void),
+    free: unsafe extern "C" fn(*mut c_void),
     media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     media_new_callbacks: unsafe extern "C" fn(*mut c_void, Option<StreamOpenCallback>, Option<StreamReadCallback>, Option<StreamSeekCallback>, Option<StreamCloseCallback>, *mut c_void) -> *mut c_void,
@@ -243,6 +244,7 @@ impl Api {
             Ok(Self {
                 instance_new: symbol(&library, b"libvlc_new\0")?,
                 instance_release: symbol(&library, b"libvlc_release\0")?,
+                free: symbol(&library, b"libvlc_free\0")?,
                 media_new_location: symbol(&library, b"libvlc_media_new_location\0")?,
                 media_new_path: symbol(&library, b"libvlc_media_new_path\0")?,
                 media_new_callbacks: symbol(&library, b"libvlc_media_new_callbacks\0")?,
