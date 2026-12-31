@@ -565,8 +565,7 @@ impl cosmic::Application for TvApp {
                 .height(Length::Fill);
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
-                && (self.video_frame.is_none()
-                    || self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+                && (self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
             {
                 let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
                 const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
@@ -1024,7 +1023,7 @@ impl cosmic::Application for TvApp {
             let buffer_state = if !self.playback_active { "Stopped" }
                 else if self.playback_paused { "Paused" }
                 else if self.last_video_decode_progress_at.or(self.last_video_frame_at).is_some_and(|at| at.elapsed() >= Duration::from_secs(3)) { "Buffering" }
-                else if self.video_frame.is_none() { "Buffering" }
+                else if self.video_frame.is_none() { "Starting" }
                 else { "Live" };
             let active_player = self.player.as_ref();
             let stats = active_player.and_then(Player::playback_stats);
@@ -2834,8 +2833,7 @@ impl cosmic::Application for TvApp {
                         }
                     }
                     let video_progress_at = self.last_video_decode_progress_at.or(self.last_video_frame_at);
-                    let rebuffering = self.video_frame.is_none()
-                        || video_progress_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    let rebuffering = video_progress_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
@@ -4150,8 +4148,7 @@ impl TvApp {
             .height(Length::Fill);
         if self.playback_active
             && self.selected_channel_page == Some(Page::Tv)
-            && (self.video_frame.is_none()
-                || self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
+            && (self.last_video_decode_progress_at.or(self.last_video_frame_at).is_none_or(|at| at.elapsed() >= Duration::from_secs(3)))
         {
             let channel = self.selected_channel.and_then(|index| self.tv_channels.get(index));
             const BUFFER_SPINNER: [&str; 8] = ["◐", "◓", "◑", "◒", "◐", "◓", "◑", "◒"];
