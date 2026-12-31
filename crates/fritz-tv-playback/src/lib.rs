@@ -9,6 +9,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -266,6 +267,15 @@ pub struct PlaybackStats {
     pub appsink_input: u64,
 }
 
+const TELEtext_CACHE_CAPACITY: usize = 32;
+
+#[derive(Default)]
+struct TeletextPageCache {
+    current_page: u16,
+    current_subpage: i32,
+    entries: VecDeque<((u16, i32), VideoFrame)>,
+}
+
 pub struct Player {
     playbin: gst::Element,
     ts_pipeline: Option<gst::Pipeline>,
@@ -277,6 +287,7 @@ pub struct Player {
     ts_video_sink: Option<gst_app::AppSink>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     latest_teletext_frame: Arc<Mutex<Option<VideoFrame>>>,
+    teletext_page_cache: Mutex<TeletextPageCache>,
     diagnostics: Arc<Mutex<Vec<String>>>,
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
@@ -435,6 +446,11 @@ impl Player {
             ts_video_sink: None,
             latest_frame,
             latest_teletext_frame,
+            teletext_page_cache: Mutex::new(TeletextPageCache {
+                current_page: 100,
+                current_subpage: -1,
+                entries: VecDeque::new(),
+            }),
             diagnostics,
             pipeline_counters,
             last_pipeline_report: Mutex::new(None),
@@ -500,6 +516,11 @@ impl Player {
         }
         if let Ok(mut frame) = self.latest_teletext_frame.lock() {
             *frame = None;
+        }
+        if let Ok(mut cache) = self.teletext_page_cache.lock() {
+            cache.entries.clear();
+            cache.current_page = 100;
+            cache.current_subpage = -1;
         }
         if let Ok(mut entries) = self.diagnostics.lock() {
             entries.clear();
@@ -1142,7 +1163,36 @@ impl Player {
         self.latest_teletext_frame.lock().ok()?.clone()
     }
 
+    fn switch_teletext_target(&self, page: u16, subpage: i32) {
+        let Ok(mut cache) = self.teletext_page_cache.lock() else {
+            return;
+        };
+        if (cache.current_page, cache.current_subpage) == (page, subpage) {
+            return;
+        }
+
+        // Keep the last complete page snapshot before changing the decoder
+        // target. This work is limited to page navigation, never the media path.
+        if let Some(frame) = self.latest_teletext_frame.lock().ok().and_then(|frame| frame.clone()) {
+            let key = (cache.current_page, cache.current_subpage);
+            cache.entries.retain(|(entry_key, _)| *entry_key != key);
+            cache.entries.push_back((key, frame));
+            while cache.entries.len() > TELEtext_CACHE_CAPACITY {
+                cache.entries.pop_front();
+            }
+        }
+
+        cache.current_page = page;
+        cache.current_subpage = subpage;
+        let cached = cache.entries.iter().find(|(key, _)| *key == (page, subpage)).map(|(_, frame)| frame.clone());
+        if let Ok(mut latest) = self.latest_teletext_frame.lock() {
+            *latest = cached;
+        }
+    }
+
     pub fn set_teletext_page(&self, page: u16) {
+        let subpage = self.teletext_page_cache.lock().map(|cache| cache.current_subpage).unwrap_or(-1);
+        self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
             .ts_pipeline
             .as_ref()
@@ -1153,6 +1203,8 @@ impl Player {
     }
 
     pub fn set_teletext_subpage(&self, subpage: i32) {
+        let page = self.teletext_page_cache.lock().map(|cache| cache.current_page).unwrap_or(100);
+        self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
             .ts_pipeline
             .as_ref()
