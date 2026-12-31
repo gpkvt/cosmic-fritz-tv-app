@@ -407,7 +407,8 @@ fn available_bytes(directory: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs initialized stats when it returned success.
     let stats = unsafe { stats.assume_init() };
-    (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64)
+    let bytes = u128::from(stats.f_bavail).checked_mul(u128::from(stats.f_frsize))?;
+    u64::try_from(bytes).ok()
 }
 
 fn enforce_free_space_reserve(
