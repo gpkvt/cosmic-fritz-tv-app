@@ -17,10 +17,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=COSMIC_TV_BUILD_ID");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=GITHUB_RUN_ID");
+    println!("cargo:rerun-if-env-changed=GITHUB_RUN_ATTEMPT");
     println!("cargo:rerun-if-changed=.git/HEAD");
+    println!("cargo:rerun-if-changed=.git/refs/heads");
+    println!("cargo:rerun-if-changed=.git/packed-refs");
 
     let serial = env::var("GITHUB_RUN_ID").ok().filter(|value| !value.is_empty())
-        .map(|run_id| format!("b{run_id}"))
+        .map(|run_id| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".into());
+            format!("b{run_id}a{attempt}")
+        })
         .unwrap_or_else(|| {
             let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
                 .unwrap_or_default().as_nanos();
