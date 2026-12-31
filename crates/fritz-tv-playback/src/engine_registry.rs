@@ -4,7 +4,7 @@
 //! stable ID and selected by the host; each selected plugin creates its own
 //! session and publishes through the output sink.
 
-use crate::{EngineCapabilities, EngineOutputKind, EnginePlugin};
+use crate::{EngineCapabilities, EngineOutputKind, EnginePlugin, EngineProcessorPlugin};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -235,5 +235,109 @@ mod tests {
         plan.connect("source", EngineOutputKind::Audio, "consumer", EngineOutputKind::Audio);
         plan.connect("consumer", EngineOutputKind::Audio, "source", EngineOutputKind::Audio);
         assert!(plan.validate(&registry).unwrap_err().contains("cycle"));
+    }
+}
+
+
+#[derive(Default)]
+pub struct EngineProcessorRegistry {
+    plugins: BTreeMap<&'static str, Arc<dyn EngineProcessorPlugin>>,
+}
+
+impl EngineProcessorRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(&mut self, plugin: Arc<dyn EngineProcessorPlugin>) -> Result<(), &'static str> {
+        let id = plugin.id();
+        if self.plugins.contains_key(id) {
+            return Err("processor plugin ID already registered");
+        }
+        self.plugins.insert(id, plugin);
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<dyn EngineProcessorPlugin>> {
+        self.plugins.get(id).cloned()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.plugins.keys().copied()
+    }
+}
+
+impl EnginePipelinePlan {
+    /// Validate a graph containing source engines and downstream processors.
+    /// Engine nodes may only be sources; processor nodes accept routed media.
+    pub fn validate_with_processors(
+        &self,
+        engines: &EngineRegistry,
+        processors: &EngineProcessorRegistry,
+    ) -> Result<(), String> {
+        for id in &self.plugins {
+            if engines.get(id).is_none() && processors.get(id).is_none() {
+                return Err(format!("plugin not registered: {id}"));
+            }
+        }
+        let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for edge in &self.connections {
+            if !self.plugins.contains(&edge.from) || !self.plugins.contains(&edge.to) {
+                return Err(format!("connection references plugin outside pipeline: {} -> {}", edge.from, edge.to));
+            }
+            if edge.output != edge.input {
+                return Err(format!("media type mismatch on {} -> {}: {:?} cannot feed {:?}", edge.from, edge.to, edge.output, edge.input));
+            }
+            let source_outputs = if let Some(engine) = engines.get(&edge.from) {
+                engine.capabilities().outputs.to_vec()
+            } else {
+                processors.get(&edge.from).ok_or_else(|| format!("plugin not registered: {}", edge.from))?.outputs().to_vec()
+            };
+            if !source_outputs.contains(&edge.output) {
+                return Err(format!("plugin {} does not produce {:?}", edge.from, edge.output));
+            }
+            let target = processors.get(&edge.to).ok_or_else(|| {
+                format!("plugin {} is an engine source and cannot consume graph input", edge.to)
+            })?;
+            if !target.accepts().contains(&edge.input) {
+                return Err(format!("processor {} does not accept {:?}", edge.to, edge.input));
+            }
+            adjacency.entry(&edge.from).or_default().push(&edge.to);
+        }
+        fn visit<'a>(
+            node: &'a str,
+            adjacency: &BTreeMap<&'a str, Vec<&'a str>>,
+            visiting: &mut Vec<&'a str>,
+            visited: &mut Vec<&'a str>,
+        ) -> Result<(), String> {
+            if visiting.contains(&node) {
+                return Err(format!("plugin pipeline contains a cycle at {node}"));
+            }
+            if visited.contains(&node) { return Ok(()); }
+            visiting.push(node);
+            if let Some(next) = adjacency.get(node) {
+                for target in next { visit(target, adjacency, visiting, visited)?; }
+            }
+            visiting.pop();
+            visited.push(node);
+            Ok(())
+        }
+        let mut visiting = Vec::new();
+        let mut visited = Vec::new();
+        for id in &self.plugins { visit(id, &adjacency, &mut visiting, &mut visited)?; }
+        Ok(())
+    }
+
+    pub fn topological_order(&self) -> Vec<String> {
+        let mut visited = Vec::<String>::new();
+        let mut order = Vec::<String>::new();
+        fn visit(node: &str, edges: &[EngineConnection], visited: &mut Vec<String>, order: &mut Vec<String>) {
+            if visited.iter().any(|id| id == node) { return; }
+            visited.push(node.to_owned());
+            for edge in edges.iter().filter(|edge| edge.from == node) {
+                visit(&edge.to, edges, visited, order);
+            }
+            order.push(node.to_owned());
+        }
+        for id in &self.plugins { visit(id, &self.connections, &mut visited, &mut order); }
+        order
     }
 }
