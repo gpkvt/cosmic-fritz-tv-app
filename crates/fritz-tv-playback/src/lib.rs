@@ -739,6 +739,7 @@ impl Player {
         network_buffer_ms: u32,
         rtp_source: bool,
     ) -> Result<TsInput, PlaybackError> {
+        self.stop_gstreamer_plugin();
         self.ensure_gstreamer()?;
         self.stop_vlc_plugin();
         self.using_vlc = false;
@@ -1414,6 +1415,9 @@ impl Player {
     /// a timeshift cursor jump. The capture writer is independent and is not
     /// affected by this playback-only state transition.
     pub fn restart_timeshift_source(&self, remain_paused: bool) -> Result<(), PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.restart_timeshift_source(remain_paused);
+        }
         if self.using_vlc {
             return Ok(());
         }
