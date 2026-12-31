@@ -3558,19 +3558,19 @@ impl cosmic::Application for TvApp {
                                         match timeshift_store.as_ref() {
                                             Some(store) => TimeshiftCursor::at_oldest(store.clone())
                                                 .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate_bps.clone()).map(|_| None)),
+                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate_bps.clone())),
                                             None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
                                         }
                                     } else {
                                         match timeshift_store.as_ref() {
                                             Some(store) => TimeshiftCursor::at_live_edge(store.clone())
                                                 .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_gstreamer(cursor, timeshift_bitrate_bps.clone()).map(|_| None)),
+                                                .and_then(|cursor| player.play_timeshift_gstreamer(cursor, timeshift_bitrate_bps.clone())),
                                             None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
                                         }
                                     };
                                     match start_result {
-                                    Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
+                                    Ok(()) if timeshift_store.is_some() && timeshift_writer.is_some() => {
                                         player.set_volume(self.volume);
                                         if player.is_vlc_active() {
                                             let _ = self.graphic_eq.apply(player);
@@ -3623,7 +3623,6 @@ impl cosmic::Application for TvApp {
                                                 host,
                                                 port,
                                                 params,
-                                                input,
                                                 stop_receiver,
                                                 channel_names,
                                                 eit_queue,
