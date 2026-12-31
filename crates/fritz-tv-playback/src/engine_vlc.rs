@@ -5,7 +5,7 @@
 
 use crate::{
     EngineCapabilities, EngineInput, EngineOutput, EngineOutputKind, EngineOutputSink,
-    EnginePlugin, EngineSession, PlaybackError, VlcPlayer, cancellation_requested,
+    EnginePlugin, EngineSession, PlaybackError, PublishResult, VlcPlayer, cancellation_requested,
 };
 use std::sync::{
     Arc, Mutex,
@@ -54,11 +54,20 @@ impl EnginePlugin for VlcEnginePlugin {
         let worker = thread::Builder::new()
             .name("cosmic-tv-vlc-publish".into())
             .spawn(move || {
+                // VLC's callback owns frame production. This lightweight worker
+                // only observes the latest-frame slot and never queues history.
+                // Publish each decoded frame at most once; when the sink drops
+                // it, move on to the next frame instead of retrying stale video.
+                let mut last_sequence = 0;
                 while !cancellation_requested(&worker_cancelled) {
                     if let Ok(player) = worker_player.try_lock()
                         && let Some(frame) = player.latest_frame()
+                        && frame.sequence != last_sequence
                     {
-                        let _ = output.try_publish(EngineOutput::Video(frame));
+                        last_sequence = frame.sequence;
+                        if output.try_publish(EngineOutput::Video(frame)) == PublishResult::Closed {
+                            break;
+                        }
                     }
                     thread::sleep(Duration::from_millis(20));
                 }
