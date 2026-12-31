@@ -359,6 +359,7 @@ pub struct TvApp {
     satip_quality: Arc<Mutex<Option<u8>>>,
     satip_rtp_activity: Arc<Mutex<Option<Instant>>>,
     satip_started_at: Option<Instant>,
+    satip_engine_failed: bool,
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
@@ -614,6 +615,7 @@ impl cosmic::Application for TvApp {
             satip_quality: Arc::new(Mutex::new(None)),
             satip_rtp_activity: Arc::new(Mutex::new(None)),
             satip_started_at: None,
+            satip_engine_failed: false,
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
@@ -3472,6 +3474,7 @@ impl cosmic::Application for TvApp {
                         *slot = None;
                     }
                     let parsed_url = Url::parse(&channel.url).ok();
+                    self.satip_engine_failed = false;
                     self.satip_started_at = parsed_url
                         .as_ref()
                         .filter(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
@@ -4237,6 +4240,7 @@ impl cosmic::Application for TvApp {
                     // SAT>IP. Otherwise an engine error disables the very tick
                     // that must schedule reconnection.
                     self.playback_active = satip_selected;
+                    self.satip_engine_failed = satip_selected;
                     self.recording_playback_active = false;
                     if satip_selected {
                         self.last_video_decode_progress_at =
@@ -4421,16 +4425,21 @@ impl cosmic::Application for TvApp {
                     }
                     // Prefer the appsink pad's own monotonic timestamp. This is
                     // updated on the streaming thread and cannot be delayed by UI ticks.
-                    let video_age = self
-                        .player
-                        .as_ref()
-                        .and_then(Player::appsink_age)
-                        .or_else(|| {
-                            self.last_video_decode_progress_at
-                                .or(self.last_video_frame_at)
-                                .map(|at| at.elapsed())
-                        })
-                        .unwrap_or_default();
+                    let video_age = if self.satip_engine_failed {
+                        // A terminal playback-engine error is stronger evidence
+                        // than a stale/zero VLC callback clock.
+                        Duration::from_secs(8)
+                    } else {
+                        self.player
+                            .as_ref()
+                            .and_then(Player::appsink_age)
+                            .or_else(|| {
+                                self.last_video_decode_progress_at
+                                    .or(self.last_video_frame_at)
+                                    .map(|at| at.elapsed())
+                            })
+                            .unwrap_or_default()
+                    };
                     let last_rtp_activity = self
                         .satip_rtp_activity
                         .lock()
