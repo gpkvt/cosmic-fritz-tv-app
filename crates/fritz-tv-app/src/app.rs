@@ -746,7 +746,7 @@ impl cosmic::Application for TvApp {
         }
         // Main application navigation uses the native COSMIC tab bar.
         let mut toolbar = widget::row::with_capacity(4)
-            .push(widget::text::title3("FRITZ! TV"));
+            .push(widget::text::title3(format!("FRITZ! TV · v{}+{}", env!("CARGO_PKG_VERSION"), env!("COSMIC_TV_BUILD_ID"))));
         let channel_filter_toggle = widget::button::text(
             if self.favorites_only { "★ Favourites" } else { "☆ Favourites" }
         )
