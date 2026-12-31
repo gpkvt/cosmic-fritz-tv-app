@@ -4303,9 +4303,8 @@ impl cosmic::Application for TvApp {
                 }
 
                 if self.playback_active && !self.playback_paused {
-                    // Measure the active backend's decoded-frame output. GStreamer's
-                    // decoder counters are unavailable for libVLC, so use the VLC
-                    // video callback's monotonic frame timestamp instead.
+                    // Prefer decoder counters when the engine exposes them;
+                    // otherwise use the plugin's monotonic decoded-frame age.
                     let plugin_active = self.player.as_ref().is_some_and(Player::is_plugin_active);
                     let plugin_video_age = if plugin_active {
                         self.player.as_ref().and_then(Player::appsink_age)
