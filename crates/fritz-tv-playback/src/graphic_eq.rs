@@ -202,3 +202,56 @@ impl EngineProcessorPlugin for GraphicEqPlugin {
         adapter.start(output, cancelled)
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AudioFormat;
+
+    fn audio(samples: &[i16]) -> AudioChunk {
+        AudioChunk {
+            format: AudioFormat { sample_rate: 48_000, channels: 1, bits_per_sample: 16 },
+            timestamp_ns: 123,
+            samples: Arc::from(samples.to_vec()),
+        }
+    }
+
+    #[test]
+    fn disabled_equalizer_preserves_the_original_pcm_buffer() {
+        let plugin = GraphicEqPlugin::default();
+        let input = audio(&[1000, -1000, 500, -500]);
+        let original = Arc::clone(&input.samples);
+        let output = plugin.process_audio(input).unwrap();
+        assert!(Arc::ptr_eq(&original, &output.samples));
+        assert_eq!(output.timestamp_ns, 123);
+    }
+
+    #[test]
+    fn enabled_flat_profile_preserves_pcm_levels() {
+        let plugin = GraphicEqPlugin::default();
+        plugin.set_enabled(true);
+        let input = audio(&[1000, -1000, 500, -500]);
+        let output = plugin.process_audio(input).unwrap();
+        assert_eq!(&*output.samples, &[1000, -1000, 500, -500]);
+    }
+
+    #[test]
+    fn preamp_increases_signal_with_saturation_protection() {
+        let plugin = GraphicEqPlugin::default();
+        plugin.set_enabled(true);
+        plugin.set_preamp(6.0);
+        let output = plugin.process_audio(audio(&[4000, -4000])).unwrap();
+        assert!(output.samples[0] > 4000);
+        assert!(output.samples[1] < -4000);
+    }
+
+    #[test]
+    fn rejects_invalid_audio_formats() {
+        let plugin = GraphicEqPlugin::default();
+        plugin.set_enabled(true);
+        let mut input = audio(&[100, 200]);
+        input.format.channels = 0;
+        assert!(plugin.process_audio(input).is_none());
+    }
+}
