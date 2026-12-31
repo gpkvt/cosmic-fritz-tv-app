@@ -209,7 +209,9 @@ impl TimeshiftStore {
             let take = (bytes.len() as u64).min(remaining) as usize;
             let base_offset = state.next_offset;
             for (index, packet) in bytes[..take]
-                .as_chunks::<{ TS_PACKET_SIZE as usize }>().0.iter()
+                .as_chunks::<{ TS_PACKET_SIZE as usize }>()
+                .0
+                .iter()
                 .enumerate()
             {
                 if has_random_access_indicator(packet) {
