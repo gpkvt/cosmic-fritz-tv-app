@@ -159,6 +159,7 @@ pub enum Message {
     TeletextImageAllocated(u64, Option<VideoImageAllocation>),
     EpgTick,
     ToggleProgrammeInfo,
+    ToggleOverlays,
     TogglePlaybackPause,
     TimeshiftSeekBackward,
     TimeshiftSeekForward,
@@ -318,6 +319,7 @@ pub struct TvApp {
     playback_paused: bool,
     prefer_hd: bool,
     fullscreen_video: bool,
+    overlays_visible: bool,
     fullscreen_infobar_visible: bool,
     fullscreen_infobar_until: Option<Instant>,
     programme_info_visible: bool,
@@ -398,6 +400,7 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
 
     if let Key::Named(named) = key {
         return match named {
+            Named::Space => Some(Message::ToggleOverlays),
             Named::Escape => Some(Message::ExitFullscreen),
             Named::F11 => Some(if shift {
                 Message::ExitFullscreen
@@ -556,6 +559,7 @@ impl cosmic::Application for TvApp {
             playback_paused: false,
             prefer_hd: true,
             fullscreen_video: false,
+            overlays_visible: true,
             fullscreen_infobar_visible: true,
             fullscreen_infobar_until: None,
             programme_info_visible: true,
@@ -731,9 +735,9 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self
-                .volume_indicator_until
-                .is_some_and(|deadline| Instant::now() < deadline)
+            if self.overlays_visible
+                && self.volume_indicator_until
+                    .is_some_and(|deadline| Instant::now() < deadline)
             {
                 let percent = (self.volume * 100.0).round() as u32;
                 let filled = ((percent as usize * 16) / 100).min(16);
@@ -754,7 +758,8 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.fullscreen_infobar_visible
+            if self.overlays_visible
+                && self.fullscreen_infobar_visible
                 && self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
             {
@@ -1071,7 +1076,8 @@ impl cosmic::Application for TvApp {
                     .into();
                 fullscreen = fullscreen.push(overlay);
             }
-            if self.fullscreen_infobar_visible
+            if self.overlays_visible
+                && self.fullscreen_infobar_visible
                 && self.programme_info_visible
                 && self.video_frame.is_some()
                 && self
@@ -1130,7 +1136,8 @@ impl cosmic::Application for TvApp {
         .height(Length::Fixed(40.0))
         .align_y(Alignment::Start)
         .into();
-        let playbar: Option<Element<'_, Message>> = if self.playback_active
+        let playbar: Option<Element<'_, Message>> = if self.overlays_visible
+            && self.playback_active
             && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
         {
             let has_quality = self
@@ -1437,7 +1444,7 @@ impl cosmic::Application for TvApp {
         } else {
             None
         };
-        let status: Option<Element<'_, Message>> = if self.status_bar_visible {
+        let status: Option<Element<'_, Message>> = if self.overlays_visible && self.status_bar_visible {
             let buffer_state = if !self.playback_active {
                 "Stopped"
             } else if self.playback_paused {
@@ -1804,8 +1811,16 @@ impl cosmic::Application for TvApp {
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
             Message::Noop => {}
+            Message::ToggleOverlays => {
+                self.overlays_visible = !self.overlays_visible;
+                self.fullscreen_infobar_visible = self.overlays_visible;
+                self.fullscreen_infobar_until = None;
+                self.programme_info_visible = self.overlays_visible;
+                self.programme_info_until = None;
+                self.volume_indicator_until = None;
+            }
             Message::FullscreenActivity => {
-                if self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                if self.overlays_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
                     self.fullscreen_infobar_visible = true;
                     self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
                 }
@@ -6365,7 +6380,7 @@ impl TvApp {
         const RAIL_WIDTH: f32 = 196.0;
         let list = self.channel_list(channels, Page::Tv);
 
-        let preview_content: Element<'_, Message> = if self.teletext_visible {
+        let preview_content: Element<'_, Message> = if self.overlays_visible && self.teletext_visible {
             // Keep the live video as the base layer. Teletext pixels with zero
             // alpha then reveal the moving picture underneath in transparent mode.
             let mut teletext_stack = cosmic::iced::widget::Stack::new()
@@ -6437,9 +6452,9 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if self
-            .volume_indicator_until
-            .is_some_and(|deadline| Instant::now() < deadline)
+        if self.overlays_visible
+            && self.volume_indicator_until
+                .is_some_and(|deadline| Instant::now() < deadline)
         {
             let percent = (self.volume * 100.0).round() as u32;
             let filled = ((percent as usize * 16) / 100).min(16);
@@ -6459,7 +6474,8 @@ impl TvApp {
                 .into();
             preview_stack = preview_stack.push(overlay);
         }
-        if self.programme_info_visible
+        if self.overlays_visible
+            && self.programme_info_visible
             && self.selected_channel_page == Some(Page::Tv)
             && self.video_frame.is_some()
             && self
