@@ -2138,7 +2138,7 @@ impl cosmic::Application for TvApp {
                         host, port, params, input, stop_receiver, channel_names, eit_queue,
                         progress, bitrate, satip_log, tuner_pools, signal_quality,
                         rtp_activity, watch_ready, generation_counter, 1, None, None,
-                        cursor, network_buffer_ms,
+                        cursor,
                     ).await;
                     if let Err(error) = result {
                         if let Ok(mut slot) = task_error.lock() { *slot = Some(error); }
