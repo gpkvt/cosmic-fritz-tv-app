@@ -3938,12 +3938,25 @@ impl TvApp {
                     let progress = if is_current {
                         (now.saturating_sub(programme.start) as f64 / programme.duration_seconds().max(1) as f64).clamp(0.0, 1.0) as f32
                     } else { 0.0 };
+                    let scheduled = self.scheduled_recordings.iter().any(|job|
+                        job.programme_id == programme.id
+                            && matches!(job.status.as_str(), "pending" | "starting" | "recording" | "completed")
+                    );
+                    let actions: Element<'_, Message> = if scheduled {
+                        widget::text::caption("Scheduled / recorded").into()
+                    } else {
+                        widget::row::with_capacity(2)
+                            .push(widget::button::text("Remind")
+                                .on_press(Message::SetReminder(programme_index)))
+                            .push(widget::button::text("● Rec")
+                                .on_press(Message::ScheduleRecording(programme_index, 900)))
+                            .spacing(4).into()
+                    };
                     let mut card = widget::column::with_capacity(4)
                         .push(widget::button::text(&programme.title)
                             .on_press(Message::GuideSelectChannel(channel_index)))
                         .push(widget::text::caption(format!("{start_label}–{end_label}")))
-                        .push(widget::button::text("Remind me")
-                            .on_press(Message::SetReminder(programme_index)));
+                        .push(actions);
                     if is_current {
                         card = card.push(cosmic::iced::widget::progress_bar(0.0..=1.0, progress));
                     }
