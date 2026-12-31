@@ -395,6 +395,9 @@ impl VlcPlayer {
     }
 
     fn play_media(&mut self, media: *mut c_void) -> Result<(), VlcError> {
+        if let Ok(mut cache) = self.aspect_ratio_cache.lock() {
+            *cache = None;
+        }
         if media.is_null() {
             return Err(VlcError::InvalidUri);
         }
@@ -528,7 +531,9 @@ impl VlcPlayer {
 
         let aspect_ptr = unsafe { (self.api.video_get_aspect_ratio)(self.player) };
         let mut par = (1, 1);
+        let mut cache_result = false;
         if !aspect_ptr.is_null() {
+            cache_result = true;
             let aspect = unsafe { CStr::from_ptr(aspect_ptr) }.to_string_lossy();
             if let Some((numerator, denominator)) = aspect.split_once(':')
                 && let (Ok(numerator), Ok(denominator)) =
@@ -546,7 +551,9 @@ impl VlcPlayer {
             }
             unsafe { (self.api.free)(aspect_ptr.cast()) };
         }
-        if let Ok(mut cache) = self.aspect_ratio_cache.lock() {
+        if cache_result
+            && let Ok(mut cache) = self.aspect_ratio_cache.lock()
+        {
             *cache = Some((width, height, par.0, par.1));
         }
         par
