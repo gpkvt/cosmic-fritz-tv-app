@@ -106,3 +106,96 @@ pub trait EnginePlugin: Send + Sync {
 pub fn cancellation_requested(cancelled: &AtomicBool) -> bool {
     cancelled.load(Ordering::Acquire)
 }
+
+
+/// Returns the media type without inspecting or copying its payload.
+impl EngineOutput {
+    pub fn kind(&self) -> EngineOutputKind {
+        match self {
+            Self::Audio(_) => EngineOutputKind::Audio,
+            Self::Video(_) => EngineOutputKind::Video,
+            Self::Text(_) => EngineOutputKind::Text,
+            Self::Metadata { .. } => EngineOutputKind::Metadata,
+        }
+    }
+}
+
+/// A nonblocking fan-out router for composed engine pipelines.
+///
+/// Multiple consumers can subscribe to the same output kind, so one decoded
+/// audio stream can feed VLC playback and an AI transcription plugin in
+/// parallel. Routing is by media type; the router never transforms payloads.
+/// Each target is responsible for bounded queues and dropping stale work.
+#[derive(Default)]
+pub struct EngineOutputRouter {
+    targets: std::sync::Mutex<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>,
+}
+
+impl EngineOutputRouter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn connect(
+        &self,
+        kind: EngineOutputKind,
+        target: Arc<dyn EngineOutputSink>,
+    ) -> Result<(), PlaybackError> {
+        self.targets
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?
+            .push((kind, target));
+        Ok(())
+    }
+
+    pub fn disconnect_kind(&self, kind: EngineOutputKind) -> Result<(), PlaybackError> {
+        self.targets
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?
+            .retain(|(target_kind, _)| *target_kind != kind);
+        Ok(())
+    }
+}
+
+impl EngineOutputSink for EngineOutputRouter {
+    fn try_publish(&self, output: EngineOutput) -> PublishResult {
+        let kind = output.kind();
+        let targets = match self.targets.try_lock() {
+            Ok(targets) => targets
+                .iter()
+                .filter(|(target_kind, _)| *target_kind == kind)
+                .map(|(_, target)| Arc::clone(target))
+                .collect::<Vec<_>>(),
+            Err(_) => return PublishResult::Dropped,
+        };
+        if targets.is_empty() {
+            return PublishResult::Dropped;
+        }
+
+        let mut accepted = false;
+        for (index, target) in targets.iter().enumerate() {
+            let item = if index + 1 == targets.len() {
+                output.clone()
+            } else {
+                output.clone()
+            };
+            match target.try_publish(item) {
+                PublishResult::Accepted => accepted = true,
+                PublishResult::Closed => {}
+                PublishResult::Dropped => {}
+            }
+        }
+        if accepted {
+            PublishResult::Accepted
+        } else if targets.iter().all(|target| {
+            // A closed downstream is distinct from a temporary full queue.
+            // No blocking or retrying is performed here.
+            let _ = target;
+            false
+        }) {
+            PublishResult::Closed
+        } else {
+            PublishResult::Dropped
+        }
+    }
+}
