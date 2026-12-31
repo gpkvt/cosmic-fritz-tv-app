@@ -336,6 +336,13 @@ impl EngineSession for GStreamerEngineSession {
         Ok(())
     }
 
+    fn set_equalizer(&mut self, enabled: bool, preamp_db: f32, bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .set_gstreamer_equalizer(enabled, preamp_db, bands_db)
+    }
+
     fn video_age(&self) -> Option<Duration> {
         self.player.try_lock().ok()?.appsink_age()
     }
