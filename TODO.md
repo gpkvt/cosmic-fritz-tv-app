@@ -1,3 +1,4 @@
+- [x] Make the favourites filter icon-only with a hover tooltip, and distribute all visible navigation tab icons evenly across the available toolbar width (including optional Log).
 - [x] Align non-TV tab outer padding with Live TV: remove the duplicate 10px inset so every workspace shares the common page margin.
 # Development TODO
 
