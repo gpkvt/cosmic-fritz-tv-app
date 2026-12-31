@@ -1,4 +1,9 @@
 pub mod vlc;
+mod engine_api;
+pub use engine_api::{
+    AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
+    EngineOutputKind, EngineOutputSink, EnginePlugin, EngineSession, TextSegment,
+};
 pub mod recording;
 pub use recording::RecordingCursor;
 pub mod timeshift;
