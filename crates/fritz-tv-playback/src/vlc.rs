@@ -181,7 +181,12 @@ type UnlockCallback =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
 type DisplayCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type VideoFormatCallback = unsafe extern "C" fn(
-    *mut *mut c_void, *mut c_char, *mut u32, *mut u32, *mut u32, *mut u32,
+    *mut *mut c_void,
+    *mut c_char,
+    *mut u32,
+    *mut u32,
+    *mut u32,
+    *mut u32,
 ) -> u32;
 type VideoCleanupCallback = unsafe extern "C" fn(*mut c_void);
 type StreamOpenCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut u64) -> c_int;
@@ -195,7 +200,14 @@ struct Api {
     instance_release: unsafe extern "C" fn(*mut c_void),
     free: unsafe extern "C" fn(*mut c_void),
     media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
-    media_new_callbacks: unsafe extern "C" fn(*mut c_void, Option<StreamOpenCallback>, Option<StreamReadCallback>, Option<StreamSeekCallback>, Option<StreamCloseCallback>, *mut c_void) -> *mut c_void,
+    media_new_callbacks: unsafe extern "C" fn(
+        *mut c_void,
+        Option<StreamOpenCallback>,
+        Option<StreamReadCallback>,
+        Option<StreamSeekCallback>,
+        Option<StreamCloseCallback>,
+        *mut c_void,
+    ) -> *mut c_void,
     media_release: unsafe extern "C" fn(*mut c_void),
     player_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -414,7 +426,11 @@ impl VlcPlayer {
 
     /// Feed libVLC from the bounded timeshift ring, preserving the minimum
     /// three-second live delay while capture continues independently.
-    pub fn play_timeshift(&mut self, mut cursor: TimeshiftCursor, bitrate_bits_per_second: Arc<AtomicU64>) -> Result<(), VlcError> {
+    pub fn play_timeshift(
+        &mut self,
+        mut cursor: TimeshiftCursor,
+        bitrate_bits_per_second: Arc<AtomicU64>,
+    ) -> Result<(), VlcError> {
         let bitrate = bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
         let delay_bytes = bitrate.saturating_mul(3) / 8;
         let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
@@ -427,13 +443,24 @@ impl VlcPlayer {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
-            cursor, bitrate_bits_per_second, pending: Vec::new(),
-            pending_offset: 0, stop: stop.clone(), last_delivery: Instant::now(), capture_started_at: None,
+            cursor,
+            bitrate_bits_per_second,
+            pending: Vec::new(),
+            pending_offset: 0,
+            stop: stop.clone(),
+            last_delivery: Instant::now(),
+            capture_started_at: None,
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
         let media = unsafe {
-            (self.api.media_new_callbacks)(self.instance, Some(timeshift_open),
-                Some(timeshift_read), Some(timeshift_seek), Some(timeshift_close), opaque)
+            (self.api.media_new_callbacks)(
+                self.instance,
+                Some(timeshift_open),
+                Some(timeshift_read),
+                Some(timeshift_seek),
+                Some(timeshift_close),
+                opaque,
+            )
         };
         if media.is_null() {
             return Err(VlcError::PlayerCreation);
@@ -526,7 +553,12 @@ impl VlcPlayer {
         let stream = stream.try_lock().ok()?;
         let window = stream.cursor.window().ok()?;
         let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
-        Some((stream.cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
+        Some((
+            stream.cursor.offset(),
+            window.oldest_offset,
+            window.live_offset,
+            bitrate,
+        ))
     }
 
     pub fn seek_timeshift_bytes(&self, requested: u64) -> Result<u64, VlcError> {
