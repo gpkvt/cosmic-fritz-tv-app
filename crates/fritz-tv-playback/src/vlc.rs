@@ -296,6 +296,8 @@ pub struct VlcPlayer {
     recording_stream: Option<Box<Mutex<RecordingStream>>>,
     recording_stop: Option<Arc<AtomicBool>>,
     aspect_ratio_cache: Mutex<Option<(u32, u32, u32, u32)>>,
+    started_at: Mutex<Option<Instant>>,
+    paused: AtomicBool,
 }
 
 // libVLC invokes callbacks from its own worker threads. The callback state is
@@ -350,6 +352,8 @@ impl VlcPlayer {
             recording_stream: None,
             recording_stop: None,
             aspect_ratio_cache: Mutex::new(None),
+            started_at: Mutex::new(None),
+            paused: AtomicBool::new(false),
         })
     }
 
@@ -487,6 +491,10 @@ impl VlcPlayer {
         if unsafe { (self.api.player_play)(self.player) } != 0 {
             return Err(VlcError::Start);
         }
+        if let Ok(mut started_at) = self.started_at.lock() {
+            *started_at = Some(Instant::now());
+        }
+        self.paused.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -500,9 +508,14 @@ impl VlcPlayer {
         unsafe { (self.api.player_stop)(self.player) };
         self.timeshift_stream = None;
         self.recording_stream = None;
+        self.paused.store(false, Ordering::Release);
+        if let Ok(mut started_at) = self.started_at.lock() {
+            *started_at = None;
+        }
     }
 
     pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
     }
 
@@ -622,7 +635,26 @@ impl VlcPlayer {
     }
 
     pub fn is_playing(&self) -> bool {
-        unsafe { (self.api.player_is_playing)(self.player) == 1 }
+        self.paused.load(Ordering::Acquire)
+            || unsafe { (self.api.player_is_playing)(self.player) == 1 }
+    }
+
+    /// Report a stopped stream after allowing for the three-second timeshift
+    /// preroll and libVLC's initial demux/decoder startup.
+    pub fn poll_error(&self) -> Option<String> {
+        if self.paused.load(Ordering::Acquire) {
+            return None;
+        }
+        let started_at = self.started_at.lock().ok().and_then(|started| *started)?;
+        if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
+            return None;
+        }
+        let duration = self.duration_ms().unwrap_or(0);
+        let position = self.position_ms().unwrap_or(0);
+        if duration > 0 && position.saturating_add(500) >= duration {
+            return None;
+        }
+        Some("libVLC stopped playback unexpectedly.".into())
     }
 
     fn pixel_aspect_ratio(&self, width: u32, height: u32) -> (u32, u32) {
