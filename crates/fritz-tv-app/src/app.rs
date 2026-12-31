@@ -3638,9 +3638,24 @@ impl cosmic::Application for TvApp {
                                         self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
                                     }
                                     Err(error) => {
-                                        self.playback_active = false;
+                                        // Keep the SAT>IP watchdog running even when the
+                                        // playback engine fails before the RTP receiver is
+                                        // started. Otherwise playback_active=false suppresses
+                                        // FrameTick and this channel can never recover itself.
+                                        let is_satip = parsed_url
+                                            .as_ref()
+                                            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                                        self.playback_active = is_satip;
                                         self.status =
                                             format!("Could not start DVB-C playback: {error}");
+                                        if is_satip {
+                                            self.last_video_decode_progress_at =
+                                                Some(Instant::now() - Duration::from_secs(8));
+                                            self.log_entries.push(format!(
+                                                "{}  DVB-C playback startup failed; automatic recovery is pending.",
+                                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                                            ));
+                                        }
                                     }
                                     }
                                 }
