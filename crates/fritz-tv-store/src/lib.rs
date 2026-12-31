@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].programme_id, "scheduled-1");
         assert_eq!(store.claim_due_recordings(now + 301).unwrap().len(), 0);
-        assert!(store.cancel_scheduled_recording("scheduled-1").unwrap() == false);
+        assert!(!store.cancel_scheduled_recording("scheduled-1").unwrap());
         store.update_scheduled_recording("scheduled-1", "completed", Some("/recording.ts"), None).unwrap();
         let loaded = store.load_scheduled_recordings().unwrap();
         assert_eq!(loaded[0].status, "completed");
