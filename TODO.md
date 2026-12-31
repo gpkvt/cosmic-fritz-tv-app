@@ -23,6 +23,18 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Review the remaining user-facing SAT>IP labels and update only those describing the tuner/source; retain SAT>IP where it accurately names the protocol.
 - [ ] Validate on the FRITZ!Box and live DVB-C streams: channel changes, packet interruptions, decoder recovery, A/V sync, recording while watching, playback of completed/growing recordings, pause/seek/live-edge and resume live TV.
 
+## Timeshift seek continuity
+
+### Implemented; awaiting local build and runtime verification
+
+- [ ] The timeshift reader now holds the cursor lock until each chunk has been accepted by appsrc. Seek and Go Live hold the same lock while flushing/restarting the pipeline and repositioning the cursor, preventing a READY transition from racing an in-flight read/push and silently consuming the delayed segment.
+- [ ] Added a regression test that seeks behind the live edge, appends additional live capture data while reading, and verifies the cursor remains delayed instead of snapping to the live edge.
+
+### Remaining validation
+
+- [ ] Runtime-test repeated backward/forward seeks while DVB-C capture continues, including rapid seeks and pause/resume; confirm delayed playback remains stable and Go Live is the only explicit live-edge action.
+- [ ] Verify a full appsrc queue or temporary push error during channel teardown cannot silently discard a delayed chunk during a seek/restart.
+
 ## Teletext and playback continuity
 
 ### Implemented; awaiting local build and runtime verification
