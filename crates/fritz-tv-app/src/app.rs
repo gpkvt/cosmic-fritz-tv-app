@@ -3479,6 +3479,7 @@ impl cosmic::Application for TvApp {
                                     &self.timeshift_directory,
                                     &self.timeshift_capacity_gib,
                                     self.timeshift_unlimited && !self.timeshift_ram,
+                                    self.timeshift_ram,
                                 ) {
                                     self.status = format!(
                                         "Mandatory timeshift storage unavailable; DVB-C playback cannot start: {error}"
@@ -10792,5 +10793,48 @@ mod live_video_top_alignment_regression_tests {
             APP_SOURCE.contains("if (video_uniforms.top_aligned > 0.5) {\n            uv.y = uv.y / content_height;"),
             "the shader must anchor the image to the top instead of vertically centring it"
         );
+    }
+}
+ 
+#[cfg(test)]
+mod timeshift_ram_capacity_regression_tests {
+    use super::parse_timeshift_capacity_gib;
+
+    #[test]
+    fn ram_timeshift_allows_up_to_eight_gib() {
+        assert_eq!(parse_timeshift_capacity_gib("8", true), Ok(8));
+        assert!(parse_timeshift_capacity_gib("9", true).is_err());
+        assert!(parse_timeshift_capacity_gib("0", true).is_err());
+    }
+
+    #[test]
+    fn disk_timeshift_keeps_sixteen_gib_limit() {
+        assert_eq!(parse_timeshift_capacity_gib("16", false), Ok(16));
+        assert!(parse_timeshift_capacity_gib("17", false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod spacebar_overlay_exclusions_regression_tests {
+    const APP_SOURCE: &str = include_str!("app.rs");
+
+    #[test]
+    fn space_toggle_does_not_change_volume_or_teletext_state() {
+        let toggle = APP_SOURCE
+            .split("Message::ToggleOverlays => {")
+            .nth(1)
+            .expect("Space overlay handler must exist")
+            .split("\n            Message::")
+            .next()
+            .expect("Space overlay handler must be delimited");
+        assert!(!toggle.contains("volume_indicator_until"));
+        assert!(!toggle.contains("teletext_visible"));
+    }
+
+    #[test]
+    fn volume_buffering_and_teletext_remain_independent_of_overlay_visibility() {
+        assert!(APP_SOURCE.contains("if self.teletext_visible {"));
+        assert!(APP_SOURCE.contains("if self.playback_active\n                && self.selected_channel_page == Some(Page::Tv)"));
+        assert!(APP_SOURCE.contains("if self\n                .volume_indicator_until"));
     }
 }
