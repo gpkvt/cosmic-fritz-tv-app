@@ -343,11 +343,10 @@ impl VlcPlayer {
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
     }
 
-    /// Set desktop output volume as a percentage (0–100).
-    pub fn set_volume(&self, percent: u8) -> Result<(), VlcError> {
-        let result = unsafe {
-            (self.api.player_audio_set_volume)(self.player, i32::from(percent.min(100)))
-        };
+    /// Match the application's normalized 0.0–1.0 volume scale.
+    pub fn set_volume(&self, volume: f64) -> Result<(), VlcError> {
+        let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as c_int;
+        let result = unsafe { (self.api.player_audio_set_volume)(self.player, percent) };
         if result == 0 { Ok(()) } else { Err(VlcError::Start) }
     }
 
