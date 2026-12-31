@@ -5,10 +5,12 @@
 //! backend. Video is delivered through libVLC callbacks into a bounded
 //! latest-frame slot; audio remains on libVLC's native audio output path.
 
-use crate::{VideoFrame, VideoFrameStorage};
+use crate::{TimeshiftCursor, VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use std::sync::{Arc, Mutex};
 
 const WIDTH: u32 = 1920;
@@ -34,6 +36,10 @@ pub enum VlcError {
     PlayerCreation,
     #[error("libVLC could not start playback")]
     Start,
+    #[error("the timeshift window has not accumulated the mandatory three-second delay")]
+    TimeshiftNotReady,
+    #[error("timeshift stream callback failed: {0}")]
+    Timeshift(String),
 }
 
 #[derive(Default)]
@@ -56,6 +62,10 @@ type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut 
 type UnlockCallback =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
 type DisplayCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+type StreamOpenCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut u64) -> c_int;
+type StreamReadCallback = unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> isize;
+type StreamSeekCallback = unsafe extern "C" fn(*mut c_void, u64) -> c_int;
+type StreamCloseCallback = unsafe extern "C" fn(*mut c_void);
 
 struct Api {
     _library: Library,
@@ -63,6 +73,7 @@ struct Api {
     instance_release: unsafe extern "C" fn(*mut c_void),
     media_new_location: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    media_new_callbacks: unsafe extern "C" fn(*mut c_void, Option<StreamOpenCallback>, Option<StreamReadCallback>, Option<StreamSeekCallback>, Option<StreamCloseCallback>, *mut c_void) -> *mut c_void,
     media_release: unsafe extern "C" fn(*mut c_void),
     player_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -108,6 +119,7 @@ impl Api {
                 instance_release: symbol(&library, b"libvlc_release\0")?,
                 media_new_location: symbol(&library, b"libvlc_media_new_location\0")?,
                 media_new_path: symbol(&library, b"libvlc_media_new_path\0")?,
+                media_new_callbacks: symbol(&library, b"libvlc_media_new_callbacks\0")?,
                 media_release: symbol(&library, b"libvlc_media_release\0")?,
                 player_new: symbol(&library, b"libvlc_media_player_new\0")?,
                 player_new_from_media: symbol(&library, b"libvlc_media_player_new_from_media\0")?,
@@ -129,11 +141,21 @@ impl Api {
     }
 }
 
+struct TimeshiftStream {
+    cursor: TimeshiftCursor,
+    bitrate_bits_per_second: u64,
+    pending: Vec<u8>,
+    pending_offset: usize,
+    stop: Arc<AtomicBool>,
+}
+
 pub struct VlcPlayer {
     api: Api,
     instance: *mut c_void,
     player: *mut c_void,
     callback_state: *const SharedVideo,
+    timeshift_stream: Option<Box<Mutex<TimeshiftStream>>>,
+    timeshift_stop: Option<Arc<AtomicBool>>,
 }
 
 // libVLC invokes callbacks from its own worker threads. The callback state is
@@ -182,6 +204,8 @@ impl VlcPlayer {
             instance,
             player,
             callback_state,
+            timeshift_stream: None,
+            timeshift_stop: None,
         })
     }
 
@@ -203,6 +227,35 @@ impl VlcPlayer {
         self.play_media(media)
     }
 
+    /// Feed libVLC from the bounded timeshift ring, preserving the minimum
+    /// three-second live delay while capture continues independently.
+    pub fn play_timeshift(&mut self, mut cursor: TimeshiftCursor, bitrate_bits_per_second: u64) -> Result<(), VlcError> {
+        let bitrate = bitrate_bits_per_second.max(1);
+        let delay_bytes = bitrate.saturating_mul(3) / 8;
+        let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        if window.live_offset.saturating_sub(window.oldest_offset) < delay_bytes {
+            return Err(VlcError::TimeshiftNotReady);
+        }
+        cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stream = Box::new(Mutex::new(TimeshiftStream {
+            cursor, bitrate_bits_per_second: bitrate, pending: Vec::new(),
+            pending_offset: 0, stop: stop.clone(),
+        }));
+        let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
+        let media = unsafe {
+            (self.api.media_new_callbacks)(self.instance, Some(timeshift_open),
+                Some(timeshift_read), Some(timeshift_seek), Some(timeshift_close), opaque)
+        };
+        if media.is_null() {
+            return Err(VlcError::PlayerCreation);
+        }
+        self.timeshift_stream = Some(stream);
+        self.timeshift_stop = Some(stop);
+        self.play_media(media)
+    }
+
     fn play_media(&mut self, media: *mut c_void) -> Result<(), VlcError> {
         if media.is_null() {
             return Err(VlcError::InvalidUri);
@@ -213,6 +266,14 @@ impl VlcPlayer {
             return Err(VlcError::PlayerCreation);
         }
 
+        if let Some(stop) = self.timeshift_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        unsafe {
+            (self.api.player_stop)(self.player);
+            (self.api.player_release)(self.player);
+        }
+        self.timeshift_stream = None;
         unsafe {
             (self.api.video_set_callbacks)(
                 player,
@@ -222,8 +283,6 @@ impl VlcPlayer {
                 self.callback_state as *mut c_void,
             );
             (self.api.video_set_format)(player, RV32.as_ptr().cast(), WIDTH, HEIGHT, WIDTH * 4);
-            (self.api.player_stop)(self.player);
-            (self.api.player_release)(self.player);
         }
         self.player = player;
         if unsafe { (self.api.player_play)(self.player) } != 0 {
@@ -289,13 +348,70 @@ impl VlcPlayer {
 impl Drop for VlcPlayer {
     fn drop(&mut self) {
         unsafe {
+            if let Some(stop) = self.timeshift_stop.take() {
+                stop.store(true, Ordering::Release);
+            }
             (self.api.player_stop)(self.player);
             (self.api.player_release)(self.player);
+            self.timeshift_stream = None;
             (self.api.instance_release)(self.instance);
             drop(Arc::from_raw(self.callback_state));
         }
     }
 }
+
+unsafe extern "C" fn timeshift_open(opaque: *mut c_void, data: *mut *mut c_void, size: *mut u64) -> c_int {
+    if opaque.is_null() || data.is_null() || size.is_null() { return -1; }
+    unsafe { *data = opaque; *size = u64::MAX; }
+    0
+}
+
+unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
+    if data.is_null() || output.is_null() { return -1; }
+    if length == 0 { return 0; }
+    let stream = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
+    let Ok(mut stream) = stream.lock() else { return -1; };
+    let output = unsafe { std::slice::from_raw_parts_mut(output, length) };
+    let mut copied = 0usize;
+    while copied < output.len() {
+        if stream.stop.load(Ordering::Acquire) { break; }
+        if stream.pending_offset < stream.pending.len() {
+            let take = (stream.pending.len() - stream.pending_offset).min(output.len() - copied);
+            output[copied..copied + take].copy_from_slice(
+                &stream.pending[stream.pending_offset..stream.pending_offset + take]);
+            stream.pending_offset += take;
+            copied += take;
+            continue;
+        }
+        let window = match stream.cursor.window() {
+            Ok(window) => window,
+            Err(_) => return if copied > 0 { copied as isize } else { -1 },
+        };
+        let delay = stream.bitrate_bits_per_second.saturating_mul(3) / 8;
+        if stream.cursor.offset() >= window.live_offset.saturating_sub(delay) {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        match stream.cursor.read_next(64 * 1024) {
+            Ok(Some(bytes)) => { stream.pending = bytes; stream.pending_offset = 0; }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => return if copied > 0 { copied as isize } else { -1 },
+        }
+    }
+    copied as isize
+}
+
+unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
+    if data.is_null() { return -1; }
+    let stream = unsafe { &*(data as *const Mutex<TimeshiftStream>) };
+    let Ok(mut stream) = stream.lock() else { return -1; };
+    match stream.cursor.seek_to(offset) {
+        Ok(_) => { stream.pending.clear(); stream.pending_offset = 0; 0 }
+        Err(_) => -1,
+    }
+}
+
+unsafe extern "C" fn timeshift_close(_data: *mut c_void) {}
 
 unsafe extern "C" fn video_lock(
     opaque: *mut c_void,
