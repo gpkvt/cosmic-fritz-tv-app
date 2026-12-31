@@ -1182,7 +1182,7 @@ impl Player {
             let key = (cache.current_page, cache.current_subpage);
             cache.entries.retain(|(entry_key, _)| *entry_key != key);
             cache.entries.push_back((key, frame));
-            while cache.entries.len() > TELEtext_CACHE_CAPACITY {
+            while cache.entries.len() > TELETEXT_CACHE_CAPACITY {
                 cache.entries.pop_front();
             }
         }
