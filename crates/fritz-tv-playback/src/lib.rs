@@ -603,6 +603,7 @@ impl Player {
     /// Use embedded libVLC for ordinary network or file URLs while keeping
     /// the same decoded-frame surface and application controls.
     pub fn play_uri_vlc(&mut self, uri: &str) -> Result<(), PlaybackError> {
+        self.using_vlc = false;
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
@@ -633,6 +634,7 @@ impl Player {
 
     /// Play a local recording through libVLC's native demux, decode and audio path.
     pub fn play_path_vlc(&mut self, path: &std::path::Path) -> Result<(), PlaybackError> {
+        self.using_vlc = false;
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
         }
@@ -666,6 +668,7 @@ impl Player {
         cursor: TimeshiftCursor,
         bitrate_bits_per_second: u64,
     ) -> Result<(), PlaybackError> {
+        self.using_vlc = false;
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
         }
