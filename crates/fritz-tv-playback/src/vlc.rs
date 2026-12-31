@@ -73,7 +73,7 @@ fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
 mod video_format_tests {
     use super::{SharedVideo, PublishedFrame, video_setup};
     use std::ffi::{c_char, c_void};
-    use std::sync::{Arc, Mutex, RwLock, atomic::AtomicU64};
+    use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
     #[test]
     fn setup_preserves_source_dimensions_and_aligns_stride() {
