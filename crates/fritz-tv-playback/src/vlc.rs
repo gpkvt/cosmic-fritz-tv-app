@@ -5,6 +5,7 @@
 //! backend. Video is delivered through libVLC callbacks into a bounded
 //! latest-frame slot; audio remains on libVLC's native audio output path.
 
+use crate::{VideoFrame, VideoFrameStorage};
 use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr;
@@ -203,9 +204,22 @@ impl VlcPlayer {
         unsafe { (self.api.player_set_pause)(self.player, i32::from(paused)) };
     }
 
-    pub fn latest_frame(&self) -> Option<VlcVideoFrame> {
+    pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
-        shared.published.lock().ok()?.latest.clone()
+        let frame = shared.published.lock().ok()?.latest.clone()?;
+        Some(VideoFrame {
+            width: frame.width,
+            height: frame.height,
+            sequence: frame.sequence,
+            // libVLC's fixed RV32 output is presented at the normal UI cadence.
+            fps_n: 25,
+            fps_d: 1,
+            par_n: 1,
+            par_d: 1,
+            storage: VideoFrameStorage::Owned(frame.pixels),
+            stride: frame.width as usize * 4,
+            offset: 0,
+        })
     }
 }
 
