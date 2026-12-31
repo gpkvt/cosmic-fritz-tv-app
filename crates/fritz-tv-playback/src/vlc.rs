@@ -721,7 +721,7 @@ unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: 
             copied += take;
             continue;
         }
-        match stream.cursor.read_next((output.len() - copied).min(64 * 1024)) {
+        match stream.cursor.read_next(64 * 1024) {
             Ok(Some(bytes)) => {
                 stream.pending = bytes;
                 stream.pending_offset = 0;
