@@ -398,9 +398,12 @@ fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
     let alt = modifiers.alt();
     let shift = modifiers.shift();
 
+    if matches!(&key, Key::Character(character) if character.as_str() == " ") {
+        return Some(Message::ToggleOverlays);
+    }
+
     if let Key::Named(named) = key {
         return match named {
-            Named::Space => Some(Message::ToggleOverlays),
             Named::Escape => Some(Message::ExitFullscreen),
             Named::F11 => Some(if shift {
                 Message::ExitFullscreen
@@ -1620,10 +1623,9 @@ impl cosmic::Application for TvApp {
                     ) => Some(Message::FullscreenActivity),
                     cosmic::iced::Event::Keyboard(
                         cosmic::iced::keyboard::Event::KeyPressed {
-                            key: cosmic::iced::keyboard::Key::Named(
-                                cosmic::iced::keyboard::key::Named::Space,
-                            ),
+                            key: cosmic::iced::keyboard::Key::Character(character),
                             ..
+                        } if character.as_str() == " "
                         },
                     ) => None,
                     cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
