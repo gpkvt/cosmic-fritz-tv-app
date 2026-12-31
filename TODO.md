@@ -96,8 +96,7 @@ The following earlier user requests were compared against the current source. Ke
 - [x] Correct timeshift writer documentation: a queue overflow drops the incoming chunk only and does not erase retained rewind history.
 
 ### Requested features still missing or incomplete
-- [ ] **Radio mode:** restore the separate radio station catalogue and classic receiver-style now-playing view. Earlier code had ICY artist/title handling and station artwork; these were removed along with the radio page and radio channel persistence. Keep radio separate from TV channels and preserve station artwork across page changes.
-- [ ] **DAB+ hardware integration:** actual RF receiver discovery/decoding, service/ensemble metadata, DLS/DL+ and MOT slideshow decoding are not implemented. Do not label internet-radio metadata as real DAB+ reception. Requires a supported receiver and decoder backend.
+- [x] **Radio mode intentionally removed:** the user later explicitly requested removal of all radio functions on 2026-12-29. Do not restore radio UI, radio channels, ICY metadata or DAB+ support unless the user asks again.
 - [ ] **Multiview:** current PiP supports one additional DVB-C stream only. Implement resource-aware multi-channel views and tuner allocation without taking tuners from active primary playback.
 - [ ] **Saved layouts:** the SQLite `layouts` table exists but has no store API or UI integration. Add save/load/rename/delete for multiview layouts and restore a selected layout safely.
 - [ ] **FRITZ!Box logos:** current code tries conventional legacy AVM logo URLs and the public AVM archive. Verify actual coverage against the user's FRITZ!Box and make failed/missing artwork visible in diagnostics without substituting unrelated third-party logos.
