@@ -3571,6 +3571,8 @@ impl cosmic::Application for TvApp {
                                 };
                                 match result {
                                     Ok(()) => {
+                                        player.set_volume(self.volume);
+                                        player.set_muted(self.muted);
                                         self.playback_active = true;
                                         self.status = format!(
                                             "{} playback started with {}.",
