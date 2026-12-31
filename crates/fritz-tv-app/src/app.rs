@@ -208,6 +208,7 @@ pub enum Message {
     SetStatusBarVisible(bool),
     SetLogTabVisible(bool),
     NetworkBufferChanged(String),
+    PlaybackEngineChanged(String),
     VideoBrightnessChanged(f32),
     VideoContrastChanged(f32),
     VideoGammaChanged(f32),
@@ -290,6 +291,7 @@ pub struct TvApp {
     teletext_visible: bool,
     teletext_enabled: bool,
     network_buffer_ms: String,
+    playback_engine: String,
     video_brightness: f32,
     video_contrast: f32,
     video_gamma: f32,
@@ -522,6 +524,7 @@ impl cosmic::Application for TvApp {
             teletext_visible: false,
             teletext_enabled: load_teletext_enabled(),
             network_buffer_ms: load_network_buffer_ms(),
+            playback_engine: load_playback_engine(),
             video_brightness: load_f32_preference("video-brightness", 0.0, -0.5, 0.5),
             video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
             video_gamma: load_f32_preference("video-gamma", 1.0, 0.5, 2.0),
@@ -2101,6 +2104,18 @@ impl cosmic::Application for TvApp {
                                 "RTP jitter delay set to {milliseconds} ms; it will apply on the next channel tune."
                             );
                         }
+                    }
+                }
+            }
+            Message::PlaybackEngineChanged(engine) => {
+                if matches!(engine.as_str(), "GStreamer" | "VLC" | "Automatic") {
+                    self.playback_engine = engine.clone();
+                    if let Err(error) = save_playback_engine(&engine) {
+                        self.status = format!("Could not save playback engine: {error}");
+                    } else {
+                        self.status = format!(
+                            "Playback engine set to {engine}; it applies to the next channel or recording."
+                        );
                     }
                 }
             }
@@ -6740,7 +6755,16 @@ impl TvApp {
                 .into()
         };
 
-        let playback = widget::column::with_capacity(2)
+        let playback = widget::column::with_capacity(3)
+            .push(widget::row::with_capacity(2)
+                .push(widget::text::body("Playback engine"))
+                .push(cosmic::iced::widget::pick_list(
+                    vec!["GStreamer".to_owned(), "VLC".to_owned(), "Automatic".to_owned()],
+                    Some(self.playback_engine.clone()),
+                    Message::PlaybackEngineChanged,
+                ).width(Length::Fixed(180.0)))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("VLC uses embedded libVLC. Automatic selects VLC for ordinary playlist URLs and GStreamer for DVB-C/teletext."))
             .push(widget::row::with_capacity(3)
                 .push(widget::text_input("500", &self.network_buffer_ms)
                     .on_input(Message::NetworkBufferChanged)
@@ -9006,6 +9030,24 @@ fn open_timeshift_store(directory: &str, capacity_gib: &str) -> Result<Timeshift
     const SEGMENT_BYTES: u64 = 188 * 89_240; // 16 MiB rounded down to whole MPEG-TS packets.
     let segment_count = (gib as usize) * 64;
     TimeshiftStore::open(path, SEGMENT_BYTES, segment_count).map_err(|error| error.to_string())
+}
+
+fn load_playback_engine() -> String {
+    app_data_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("playback-engine")).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| matches!(value.as_str(), "GStreamer" | "VLC" | "Automatic"))
+        .unwrap_or_else(|| "GStreamer".to_owned())
+}
+
+fn save_playback_engine(engine: &str) -> Result<(), String> {
+    if !matches!(engine, "GStreamer" | "VLC" | "Automatic") {
+        return Err("Playback engine must be GStreamer, VLC or Automatic.".into());
+    }
+    let dir = app_data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join("playback-engine"), engine).map_err(|error| error.to_string())
 }
 
 fn load_network_buffer_ms() -> String {
