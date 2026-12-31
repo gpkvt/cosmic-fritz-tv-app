@@ -69,6 +69,8 @@ pub struct TimeshiftStore {
 }
 
 impl TimeshiftStore {
+    // Keep explicit TS packet-alignment checks in this storage boundary.
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn open(
         directory: impl AsRef<Path>,
         segment_bytes: u64,
@@ -104,6 +106,7 @@ impl TimeshiftStore {
     /// Reconfigure this shared store in place. Existing writer handles are
     /// invalidated by a generation change, preventing old and new channel
     /// sessions from interleaving even when the directory remains the same.
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn reconfigure(
         &self,
         directory: impl AsRef<Path>,
@@ -145,6 +148,8 @@ impl TimeshiftStore {
             .map_err(|_| TimeshiftError::Poisoned)
     }
 
+    // Preserve the explicit 188-byte packet framing checks in the writer path.
+    #[allow(clippy::manual_is_multiple_of, clippy::chunks_exact_to_as_chunks)]
     fn append_for_generation(&self, generation: u64, mut bytes: &[u8]) -> Result<u64, TimeshiftError> {
         if bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
@@ -231,6 +236,7 @@ impl TimeshiftStore {
     /// segment map and file slot from being overwritten during this small read.
     /// Network reception remains non-blocking because only the disk-writer worker
     /// and playback reader contend for this lock.
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize, TimeshiftError> {
         if output.len() as u64 % TS_PACKET_SIZE != 0 || offset % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
@@ -438,6 +444,7 @@ pub struct TimeshiftWriter {
 }
 
 impl TimeshiftWriter {
+    #[allow(clippy::collapsible_if)]
     pub fn spawn(store: TimeshiftStore, queue_capacity: usize) -> Result<Self, TimeshiftError> {
         if queue_capacity == 0 {
             return Err(TimeshiftError::InvalidConfig(
@@ -495,6 +502,7 @@ impl TimeshiftWriter {
     /// Queue a TS payload without blocking the network receiver.
     /// Returns false when the bounded queue is full; a later sequence gap
     /// invalidates the previous window rather than presenting corrupted TS.
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn try_append(&self, sequence: u64, transport_bytes: &[u8]) -> Result<bool, TimeshiftError> {
         if transport_bytes.is_empty() || transport_bytes.len() as u64 % TS_PACKET_SIZE != 0 {
             return Err(TimeshiftError::InvalidConfig(
