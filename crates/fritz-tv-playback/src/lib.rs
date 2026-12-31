@@ -441,6 +441,17 @@ impl TsInput {
         self.push_ts_owned(transport_bytes.to_vec())
     }
 
+    /// Flush queued transport data before a cursor seek. The reader worker
+    /// serializes this with cursor access so pre-seek packets cannot trail the
+    /// new position through appsrc.
+    pub fn flush(&self) -> Result<(), PlaybackError> {
+        self.pipeline.send_event(gst::event::FlushStart::new());
+        if !self.pipeline.send_event(gst::event::FlushStop::new(true)) {
+            return Err(PlaybackError::Stream("GStreamer rejected transport-stream flush".into()));
+        }
+        Ok(())
+    }
+
     /// Signal end-of-stream for a completed recording after its final TS packet.
     pub fn end_of_stream(&self) -> Result<(), PlaybackError> {
         self.appsrc
