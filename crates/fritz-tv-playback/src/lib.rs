@@ -734,15 +734,14 @@ impl Player {
         let audio_queue = gst::ElementFactory::make("queue")
             .name("audio_queue")
             .build()?;
-        // Keep a short audio handoff independent from the video decoder. If the
-        // audio decoder/sink stops consuming, a ten-second non-leaky queue can
-        // fill and back-pressure tsdemux, stalling both live branches. Keep the
-        // newest audio near the live edge instead of allowing stale audio to
-        // block RTP reception or video decoding.
+        // Audio has priority over picture quality. Keep its bounded handoff
+        // lossless: if audio output briefly stalls, back-pressure only this
+        // demux pad instead of dropping audible samples. The video branch has
+        // its own queue and discards stale decoded frames independently.
         audio_queue.set_property("max-size-time", 1_000_000_000u64);
         audio_queue.set_property("max-size-bytes", 0u32);
         audio_queue.set_property("max-size-buffers", 0u32);
-        audio_queue.set_property_from_str("leaky", "downstream");
+        audio_queue.set_property_from_str("leaky", "no");
         let audio_decode = gst::ElementFactory::make("decodebin")
             .name("audio_decode")
             .build()?;
