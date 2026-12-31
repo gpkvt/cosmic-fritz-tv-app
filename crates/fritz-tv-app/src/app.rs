@@ -5128,7 +5128,7 @@ mod xmltv_encoding_tests {
         }
         let decoded = decode_xmltv_bytes(&bytes).unwrap();
         assert!(decoded.contains("Grüße"));
-        assert!(roxmltree::Document::parse(&decoded).is_ok());
+        assert!(XmltvGuide::parse(&decoded).is_ok());
     }
 
     #[test]
@@ -5142,7 +5142,7 @@ mod xmltv_encoding_tests {
         let xml = b"<tv><channel id=\"news\"/><programme channel=\"news\" start=\"20261231120000 +0000\" stop=\"20261231130000 +0000\"><title>Caf\xe9 \x96 Nieuws</title></programme></tv>";
         let decoded = decode_xmltv_bytes(xml).unwrap();
         assert!(decoded.contains("Café – Nieuws"));
-        assert!(roxmltree::Document::parse(&decoded).is_ok());
+        assert!(XmltvGuide::parse(&decoded).is_ok());
     }
 
     #[test]
@@ -6232,5 +6232,23 @@ mod xmltv_import_tests {
     #[test]
     fn rejects_non_utf8_xmltv() {
         assert!(decode_xmltv_bytes(&[0xff, 0xfe, 0xfd]).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod playback_status_regression_tests {
+    use super::*;
+
+    #[test]
+    fn playback_status_displays_nonzero_rtp_jitter_in_milliseconds() {
+        let stats = PlaybackStats { jitter_avg_ns: 125_000, ..PlaybackStats::default() };
+        assert!(format_playback_frame_stats(&stats).contains("jitter 0.1ms"));
+    }
+
+    #[test]
+    fn playback_status_displays_zero_when_no_rtp_jitter_is_measured() {
+        let stats = PlaybackStats::default();
+        assert!(format_playback_frame_stats(&stats).contains("jitter 0.0ms"));
     }
 }
