@@ -602,15 +602,17 @@ impl Player {
         let video_decode = gst::ElementFactory::make("decodebin")
             .name("video_decode")
             .build()?;
-        // Decoded frames are no longer codec reference data. Keep only a tiny
-        // newest-frame queue here: if deinterlacing falls behind, discard stale
+        // Decoded frames are no longer codec reference data. Keep only the
+        // newest frame here: if deinterlacing falls behind, discard stale
         // decoded frames rather than back-pressuring the decoder and RTP input.
+        // One queued frame bounds additional latency while allowing the
+        // downstream element to process its current frame.
         let video_decode_queue = gst::ElementFactory::make("queue")
             .name("video_decode_queue")
             .build()?;
         video_decode_queue.set_property("max-size-time", 0u64);
         video_decode_queue.set_property("max-size-bytes", 0u32);
-        video_decode_queue.set_property("max-size-buffers", 2u32);
+        video_decode_queue.set_property("max-size-buffers", 1u32);
         video_decode_queue.set_property_from_str("leaky", "downstream");
         // DVB-C services are commonly broadcast as interlaced 1080i. Feeding
         // fields directly to the UI as progressive frames causes visible
@@ -618,14 +620,15 @@ impl Player {
         let deinterlace = gst::ElementFactory::make("deinterlace")
             .name("video_deinterlace")
             .build()?;
-        // Separate deinterlacing from colour conversion and the CPU frame copy
-        // performed by appsink. Only the newest two decoded frames are retained.
+        // Keep only the newest frame while conversion and appsink catch up.
+        // The downstream-leaky queue discards stale raw frames, never encoded
+        // reference data, and cannot push rendering delays back into decoding.
         let video_output_queue = gst::ElementFactory::make("queue")
             .name("video_output_queue")
             .build()?;
         video_output_queue.set_property("max-size-time", 0u64);
         video_output_queue.set_property("max-size-bytes", 0u32);
-        video_output_queue.set_property("max-size-buffers", 2u32);
+        video_output_queue.set_property("max-size-buffers", 1u32);
         video_output_queue.set_property_from_str("leaky", "downstream");
         // Let GStreamer honour the interlace flags carried by the stream.
         // Forcing a deinterlacer on incorrectly flagged/progressive frames can
