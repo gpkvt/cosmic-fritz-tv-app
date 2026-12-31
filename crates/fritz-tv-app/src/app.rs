@@ -2132,7 +2132,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
                     self.status = format!("Could not save equalizer state: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2142,7 +2142,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer preamp: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2152,7 +2152,7 @@ impl cosmic::Application for TvApp {
                 if let Err(error) = save_f32_preference(&format!("graphic-eq-band-{index}"), value.clamp(-20.0, 20.0)) {
                     self.status = format!("Could not save equalizer band: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_vlc_active()).map(|player| self.graphic_eq.apply(player));
+                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -6894,7 +6894,7 @@ impl TvApp {
             .spacing(14)
             .width(Length::Fill);
         content = content.push(widget::text::caption(
-            "VLC applies this profile in its native audio path. GStreamer does not yet expose PCM audio to this effect.",
+            "The equalizer runs in the active engine audio path. GStreamer live playback requires its equalizer-nbands plugin.",
         ));
         widget::scrollable(content).into()
     }
