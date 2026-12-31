@@ -1005,7 +1005,8 @@ impl cosmic::Application for TvApp {
                     .width(Length::Fill);
                 let mut playbar = widget::column::with_capacity(3)
                     .push(programme_bar)
-                    .push(controls);
+                    .push(controls)
+                    .width(Length::Fill);
                 if self.teletext_enabled && self.teletext_visible {
                     playbar = playbar.push(self.teletext_navigation_controls());
                 }
