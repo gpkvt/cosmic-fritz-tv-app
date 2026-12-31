@@ -1305,9 +1305,9 @@ impl cosmic::Application for TvApp {
                     )));
                 }
             }
-            let timeshift_active = self.timeshift_is_active();
+            let timeshift_controls_available = self.timeshift_controls_available();
             let mut controls = widget::row::with_capacity(12);
-            if timeshift_active {
+            if timeshift_controls_available {
                 controls = controls
                     .push(playbar_tooltip(
                         widget::button::text("⏮").on_press(Message::TimeshiftGoStart),
