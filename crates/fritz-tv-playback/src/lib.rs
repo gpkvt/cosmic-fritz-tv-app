@@ -1508,6 +1508,7 @@ impl Player {
     }
 
     pub fn appsink_age(&self) -> Option<Duration> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.video_age(); }
         if self.using_vlc {
             return self.vlc_session.as_ref()?.lock().ok()?.video_age();
         }
@@ -1516,6 +1517,7 @@ impl Player {
     }
 
     pub fn poll_vlc_error(&self) -> Option<String> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.poll_error(); }
         if !self.using_vlc { return None; }
         self.vlc_session.as_ref()?.lock().ok()?.poll_error()
     }
@@ -1523,6 +1525,7 @@ impl Player {
     /// Read live queue occupancy and transport/video sink counters.
     /// Queue levels are actual queued data, not the configured maximum latency.
     pub fn playback_stats(&self) -> Option<PlaybackStats> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.playback_stats(); }
         if self.using_vlc {
             return None;
         }
@@ -1622,10 +1625,12 @@ impl Player {
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.latest_frame(); }
         self.latest_frame.lock().ok()?.clone()
     }
 
     pub fn latest_teletext_frame(&self) -> Option<VideoFrame> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.latest_teletext_frame(); }
         self.latest_teletext_frame.lock().ok()?.clone()
     }
 
@@ -1666,6 +1671,10 @@ impl Player {
     }
 
     pub fn set_teletext_page(&self, page: u16) {
+        if let Some(session) = &self.gstreamer_session {
+            if let Ok(mut session) = session.lock() { session.set_teletext_page(page); }
+            return;
+        }
         // GstTeletextDec accepts only real three-digit page numbers. Page 0
         // is not a hide command; the UI controls overlay visibility itself.
         if !(100..=899).contains(&page) {
@@ -1689,6 +1698,10 @@ impl Player {
     }
 
     pub fn set_teletext_transparent(&self, transparent: bool) {
+        if let Some(session) = &self.gstreamer_session {
+            if let Ok(mut session) = session.lock() { session.set_teletext_transparent(transparent); }
+            return;
+        }
         if self.using_vlc
             && let Some(session) = &self.vlc_session
             && let Ok(mut session) = session.lock()
@@ -1698,6 +1711,10 @@ impl Player {
     }
 
     pub fn set_teletext_subpage(&self, subpage: i32) {
+        if let Some(session) = &self.gstreamer_session {
+            if let Ok(mut session) = session.lock() { session.set_teletext_subpage(subpage); }
+            return;
+        }
         if self.using_vlc {
             return;
         }
@@ -1714,6 +1731,9 @@ impl Player {
 
     #[allow(clippy::collapsible_if)]
     pub fn take_diagnostics(&self) -> Vec<String> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map(|session| session.diagnostics()).unwrap_or_default();
+        }
         let mut entries = self
             .diagnostics
             .lock()
@@ -1839,6 +1859,7 @@ impl Player {
     }
 
     pub fn poll_error(&self) -> Option<String> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.poll_error(); }
         if self.using_vlc {
             return self.vlc_session.as_ref()?.lock().ok()?.poll_error();
         }
