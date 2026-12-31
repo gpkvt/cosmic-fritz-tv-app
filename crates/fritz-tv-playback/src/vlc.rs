@@ -561,6 +561,35 @@ impl VlcPlayer {
         ))
     }
 
+    pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, VlcError> {
+        let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
+            VlcError::Timeshift("no active timeshift input".into())
+        })?;
+        let mut stream = stream.lock().map_err(|_| {
+            VlcError::Timeshift("timeshift input lock is poisoned".into())
+        })?;
+        let window = stream.cursor.window()
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let delay = bitrate.saturating_mul(3) / 8;
+        let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
+        let requested = if seconds < 0 {
+            stream.cursor.offset().saturating_sub(delta)
+        } else {
+            stream.cursor.offset().saturating_add(delta)
+        };
+        let delayed_edge = window.live_offset.saturating_sub(delay);
+        let position = stream.cursor.seek_to(requested.min(delayed_edge))
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        if window.live_offset.saturating_sub(position) < delay {
+            return Err(VlcError::TimeshiftNotReady);
+        }
+        stream.pending.clear();
+        stream.pending_offset = 0;
+        stream.last_delivery = Instant::now();
+        Ok(position)
+    }
+
     pub fn seek_timeshift_bytes(&self, requested: u64) -> Result<u64, VlcError> {
         let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
             VlcError::Timeshift("no active timeshift input".into())
