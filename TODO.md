@@ -32,6 +32,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Run `cargo fmt --check`, workspace tests, Clippy and optimized build at the next manual CI checkpoint. No build or test result has yet been confirmed for the VLC integration.
 - [ ] Runtime-verify VLC with the distribution `libvlc5` package on Pop!_OS: M3U streams, DVB-C channels, audio/video sync, interlaced MPEG-2, teletext pages, PiP, completed/growing recordings, pause/seek/Go Live and channel-switch recovery.
 - [ ] Verify libVLC hardware-decoding and deinterlacing behavior against the FRITZ!Box stream; tune only from measured playback results.
+- [ ] Add VLC-specific decoder/drop diagnostics and automatic player restart parity. Current VLC health polling detects an unexpected stop but does not yet restart the engine.
 - [ ] VLC teletext subpage selection and independent teletext zoom are not exposed by the current integration; GStreamer retains those controls. VLC page selection and transparency are implemented.
 ## Playback follow-up (deferred; investigate only if symptoms occur)
 
