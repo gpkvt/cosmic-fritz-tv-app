@@ -324,7 +324,7 @@ impl EnginePipelinePlan {
         }
         for id in &self.plugins {
             if processors.get(id).is_some()
-                && !self.connections.iter().any(|edge| edge.to == *id)
+                && !self.connections.iter().any(|edge| edge.to.as_str() == id.as_str())
             {
                 return Err(format!("processor plugin has no incoming media connection: {id}"));
             }
@@ -339,9 +339,9 @@ impl EnginePipelinePlan {
         let mut visited = Vec::<String>::new();
         let mut order = Vec::<String>::new();
         fn visit(node: &str, edges: &[EngineConnection], visited: &mut Vec<String>, order: &mut Vec<String>) {
-            if visited.iter().any(|id| id == node) { return; }
+            if visited.iter().any(|id| id.as_str() == node) { return; }
             visited.push(node.to_owned());
-            for edge in edges.iter().filter(|edge| edge.from == node) {
+            for edge in edges.iter().filter(|edge| edge.from.as_str() == node) {
                 visit(&edge.to, edges, visited, order);
             }
             order.push(node.to_owned());
