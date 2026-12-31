@@ -309,12 +309,12 @@ impl RtspSession {
             exchange(&mut control, &req, self.target.timeout),
         ).await.map_err(|_| SatIpError::Timeout)??;
         ensure_ok(&response)?;
-        if let Some(response_cseq) = header(&response, "CSeq") {
-            if response_cseq.parse::<u32>().ok() != Some(cseq) {
-                return Err(SatIpError::Protocol(format!(
-                    "keepalive CSeq mismatch: sent {cseq}, received {response_cseq}"
-                )));
-            }
+        if let Some(response_cseq) = header(&response, "CSeq")
+            .filter(|value| value.parse::<u32>().ok() != Some(cseq))
+        {
+            return Err(SatIpError::Protocol(format!(
+                "keepalive CSeq mismatch: sent {cseq}, received {response_cseq}"
+            )));
         }
         if let Some(response_session) = header(&response, "Session") {
             let response_session = response_session.split(';').next().unwrap_or("").trim();
@@ -439,7 +439,7 @@ impl<'a> RtpPacket<'a> {
         if self.payload.is_empty() || self.payload.len() % 188 != 0 {
             return Err(SatIpError::Protocol("RTP payload is not a whole number of 188-byte TS packets".into()));
         }
-        if self.payload.chunks_exact(188).any(|ts| ts[0] != 0x47) {
+        if self.payload.as_chunks::<188>().0.iter().any(|ts| ts[0] != 0x47) {
             return Err(SatIpError::Protocol("MPEG-TS sync byte 0x47 is missing".into()));
         }
         Ok(self.payload)
@@ -525,13 +525,13 @@ impl RtpReorderBuffer {
     }
 
     fn drain_ready(&mut self, now: Instant, result: &mut RtpReorderResult) {
-        loop {
-            let Some(expected) = self.expected else { break; };
-            if let Some(packet) = self.pending.get(&expected) {
-                if now.saturating_duration_since(packet.arrived) < self.latency {
-                    break;
-                }
-                let packet = self.pending.remove(&expected).unwrap();
+        while let Some(expected) = self.expected {
+            if self.pending.get(&expected).is_some_and(|packet|
+                now.saturating_duration_since(packet.arrived) < self.latency
+            ) {
+                break;
+            }
+            if let Some(packet) = self.pending.remove(&expected) {
                 result.payloads.push(packet.payload);
                 self.expected = Some(expected.wrapping_add(1));
                 continue;
@@ -556,10 +556,8 @@ impl RtpReorderBuffer {
     }
 
     fn drain_ready_force(&mut self, output: &mut Vec<Vec<u8>>) {
-        loop {
-            let Some(expected) = self.expected else { break; };
-            if !self.pending.contains_key(&expected) { break; }
-            let packet = self.pending.remove(&expected).unwrap();
+        while let Some(expected) = self.expected {
+            let Some(packet) = self.pending.remove(&expected) else { break; };
             output.push(packet.payload);
             self.expected = Some(expected.wrapping_add(1));
         }
@@ -585,11 +583,9 @@ impl PortReservation {
 
 impl Drop for PortReservation {
     fn drop(&mut self) {
-        if let Some(port) = self.port.take() {
-            if let Ok(mut ports) = self.available_ports.lock() {
-                ports.push(port);
-            }
-        }
+        let _ = self.port.take().and_then(|port| {
+            self.available_ports.lock().ok().map(|mut ports| ports.push(port))
+        });
     }
 }
 
@@ -723,9 +719,9 @@ impl TunerLease {
 
 impl Drop for TunerLease {
     fn drop(&mut self) {
-        if let Some(port) = self.port.take() {
-            if let Ok(mut ports) = self.available_ports.lock() { ports.push(port); }
-        }
+        let _ = self.port.take().and_then(|port| {
+            self.available_ports.lock().ok().map(|mut ports| ports.push(port))
+        });
     }
 }
 
