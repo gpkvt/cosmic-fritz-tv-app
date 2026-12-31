@@ -889,11 +889,7 @@ impl cosmic::Application for TvApp {
                         ))
                         .push(idle_progress);
                 }
-                let timeshift_active = self
-                    .timeshift_cursor
-                    .lock()
-                    .map(|cursor| cursor.is_some())
-                    .unwrap_or(false);
+                let timeshift_active = self.timeshift_is_active();
                 let mut left = widget::row::with_capacity(12);
                 if timeshift_active {
                     left = left
@@ -1307,11 +1303,7 @@ impl cosmic::Application for TvApp {
                     )));
                 }
             }
-            let timeshift_active = self
-                .timeshift_cursor
-                .lock()
-                .map(|cursor| cursor.is_some())
-                .unwrap_or(false);
+            let timeshift_active = self.timeshift_is_active();
             let mut controls = widget::row::with_capacity(12);
             if timeshift_active {
                 controls = controls
@@ -1821,12 +1813,14 @@ impl cosmic::Application for TvApp {
                             if self.recording_playback_active {
                                 "Recording playback paused.".into()
                             } else {
-                                "Playback paused; DVB-C capture continues into the disk timeshift ring.".into()
+                                "Live TV paused; timeshift recording continues.".into()
                             }
                         } else if self.recording_playback_active {
                             "Recording playback resumed.".into()
-                        } else {
+                        } else if self.timeshift_is_active() {
                             "Timeshift playback resumed.".into()
+                        } else {
+                            "Live TV resumed.".into()
                         };
                     }
                 }
@@ -4313,7 +4307,28 @@ impl TvApp {
             .unwrap_or(8_000_000)
     }
 
+    fn timeshift_is_active(&self) -> bool {
+        if self.recording_playback_active {
+            return false;
+        }
+        if self.playback_paused {
+            return true;
+        }
+        let bitrate = self.current_timeshift_bitrate();
+        self.timeshift_cursor
+            .lock()
+            .ok()
+            .and_then(|slot| {
+                slot.as_ref()
+                    .map(|cursor| cursor.behind_live_seconds(bitrate) > 4)
+            })
+            .unwrap_or(false)
+    }
+
     fn timeshift_status_text(&self) -> Option<String> {
+        if !self.timeshift_is_active() {
+            return None;
+        }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor.lock().ok().and_then(|slot| {
             slot.as_ref().map(|cursor| {
@@ -4483,9 +4498,9 @@ impl TvApp {
 
     fn seek_timeshift(&mut self, seconds: i64) {
         let bitrate = self.current_timeshift_bitrate();
-        // Serialize the entire flush + cursor reposition with the reader's
-        // read-and-push critical section. No TS bytes can be consumed by the
-        // reader while the appsrc pipeline is being restarted.
+        let minimum_live_delay = bitrate.saturating_mul(3) / 8;
+        // Serialize the flush + reposition with the reader so no old bytes
+        // enter appsrc between the flush and the new cursor position.
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
             if let Some(player) = &self.player
@@ -4495,7 +4510,16 @@ impl TvApp {
             }
             Some(
                 cursor
-                    .seek_seconds(seconds, bitrate)
+                    .window()
+                    .and_then(|window| {
+                        let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
+                        let requested = if seconds < 0 {
+                            cursor.offset().saturating_sub(delta)
+                        } else {
+                            cursor.offset().saturating_add(delta)
+                        };
+                        cursor.seek_to(requested.min(window.live_offset.saturating_sub(minimum_live_delay)))
+                    })
                     .map(|_| cursor.behind_live_seconds(bitrate))
                     .map_err(|error| error.to_string()),
             )
@@ -4540,17 +4564,29 @@ impl TvApp {
     }
 
     fn seek_timeshift_live(&mut self) {
+        let bitrate = self.current_timeshift_bitrate();
+        let live_delay_bytes = bitrate.saturating_mul(3) / 8;
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
             if let Some(player) = &self.player
-                && let Err(error) = player.restart_timeshift_source(self.playback_paused)
+                && let Err(error) = player.restart_timeshift_source(false)
             {
                 return Some(Err(error.to_string()));
             }
-            Some(cursor.go_live().map_err(|error| error.to_string()))
+            Some(
+                cursor
+                    .window()
+                    .and_then(|window| {
+                        cursor.seek_to(window.live_offset.saturating_sub(live_delay_bytes))
+                    })
+                    .map_err(|error| error.to_string()),
+            )
         });
         match result {
-            Some(Ok(_)) => self.status = "Returned to the live edge.".into(),
+            Some(Ok(_)) => {
+                self.playback_paused = false;
+                self.status = "Returned to live TV.".into();
+            }
             Some(Err(error)) => self.status = format!("Could not return to live playback: {error}"),
             None => self.status = "Timeshift is not active for this channel.".into(),
         }
