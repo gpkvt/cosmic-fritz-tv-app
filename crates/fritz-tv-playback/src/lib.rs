@@ -1654,6 +1654,14 @@ impl Player {
         }
     }
 
+    pub fn set_teletext_transparent(&self, transparent: bool) {
+        if self.using_vlc
+            && let Some(player) = &self.vlc_player
+        {
+            player.set_teletext_transparent(transparent);
+        }
+    }
+
     pub fn set_teletext_subpage(&self, subpage: i32) {
         if self.using_vlc {
             return;
