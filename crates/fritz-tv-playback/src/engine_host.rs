@@ -317,3 +317,94 @@ impl EnginePipelineSession {
 impl Drop for EnginePipelineSession {
     fn drop(&mut self) { self.stop(); }
 }
+
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+    use crate::{AudioChunk, AudioFormat, EngineCapabilities, EngineOutput, EngineOutputKind, EngineProcessorPlugin, EngineProcessorSession, PublishResult};
+    use std::sync::mpsc;
+
+    struct Source;
+    struct SourceSession;
+    impl EngineSession for SourceSession {
+        fn stop(&mut self) {}
+        fn set_paused(&mut self, _paused: bool) -> Result<(), PlaybackError> { Ok(()) }
+        fn seek_ns(&mut self, _position_ns: u64) -> Result<(), PlaybackError> { Ok(()) }
+        fn diagnostics(&self) -> Vec<String> { Vec::new() }
+    }
+    impl EnginePlugin for Source {
+        fn id(&self) -> &'static str { "source" }
+        fn display_name(&self) -> &'static str { "Test source" }
+        fn capabilities(&self) -> EngineCapabilities {
+            EngineCapabilities { outputs: &[EngineOutputKind::Audio], live_input: true, pause: true, seek: true, audio_only: true }
+        }
+        fn start(
+            &self,
+            _input: EngineInput,
+            output: Arc<dyn EngineOutputSink>,
+            _cancelled: Arc<AtomicBool>,
+        ) -> Result<Box<dyn EngineSession>, PlaybackError> {
+            let chunk = AudioChunk {
+                format: AudioFormat { sample_rate: 48_000, channels: 1, bits_per_sample: 16 },
+                timestamp_ns: 0,
+                samples: Arc::from(vec![1_i16, 2, 3]),
+            };
+            assert_eq!(output.try_publish(EngineOutput::Audio(chunk)), PublishResult::Accepted);
+            Ok(Box::new(SourceSession))
+        }
+    }
+
+    struct ForwardProcessor;
+    struct ForwardSession;
+    struct ForwardSink(Arc<dyn EngineOutputSink>);
+    impl EngineProcessorSession for ForwardSession {
+        fn stop(&mut self) {}
+    }
+    impl EngineOutputSink for ForwardSink {
+        fn try_publish(&self, output: EngineOutput) -> PublishResult {
+            self.0.try_publish(output)
+        }
+    }
+    impl EngineProcessorPlugin for ForwardProcessor {
+        fn id(&self) -> &'static str { "forward" }
+        fn display_name(&self) -> &'static str { "Forward" }
+        fn accepts(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
+        fn outputs(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
+        fn start(
+            &self,
+            output: Arc<dyn EngineOutputSink>,
+            _cancelled: Arc<AtomicBool>,
+        ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError> {
+            Ok((Arc::new(ForwardSink(output)), Box::new(ForwardSession)))
+        }
+    }
+
+    struct ChannelSink(mpsc::Sender<EngineOutput>);
+    impl EngineOutputSink for ChannelSink {
+        fn try_publish(&self, output: EngineOutput) -> PublishResult {
+            self.0.send(output).map(|_| PublishResult::Accepted).unwrap_or(PublishResult::Closed)
+        }
+    }
+
+    #[test]
+    fn pipeline_starts_downstream_first_and_routes_source_media() {
+        let mut engines = EngineRegistry::new();
+        engines.register(Arc::new(Source)).unwrap();
+        let mut processors = EngineProcessorRegistry::new();
+        processors.register(Arc::new(ForwardProcessor)).unwrap();
+        let mut plan = EnginePipelinePlan::new();
+        plan.add_plugin("source");
+        plan.add_plugin("forward");
+        plan.connect("source", EngineOutputKind::Audio, "forward", EngineOutputKind::Audio);
+        let mut inputs = BTreeMap::new();
+        inputs.insert("source".into(), EngineInput::Uri("test://source".into()));
+        let (sender, receiver) = mpsc::channel();
+        let terminal: Arc<dyn EngineOutputSink> = Arc::new(ChannelSink(sender));
+
+        let mut session = EnginePipelineHost::start(&plan, &engines, &processors, inputs, terminal).unwrap();
+        let output = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(matches!(output, EngineOutput::Audio(_)));
+        session.stop();
+    }
+}
