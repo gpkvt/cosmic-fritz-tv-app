@@ -9461,6 +9461,12 @@ async fn run_satip_stream(
                         std::thread::sleep(Duration::from_millis(10));
                         continue;
                     }
+                    if let Err(error) = reader_input.start_playback() {
+                        if let Ok(mut slot) = reader_progress.lock() {
+                            *slot = Some(format!("Could not start delayed playback: {error}"));
+                        }
+                        return;
+                    }
                     started = true;
                     if let Ok(mut slot) = reader_progress.lock() {
                         *slot = Some("3-second timeshift delay ready; delayed playback started.".into());
