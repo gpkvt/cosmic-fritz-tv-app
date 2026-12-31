@@ -6117,7 +6117,7 @@ impl TvApp {
                 .placeholder("Common pages")
                 .width(Length::Fixed(150.0)),
             );
-        if !self.player.as_ref().is_some_and(Player::is_plugin_active) {
+        if !self.player.as_ref().is_some_and(Player::is_vlc_active) {
             controls = controls
                 .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
                 .push(
