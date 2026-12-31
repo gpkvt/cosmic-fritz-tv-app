@@ -1049,6 +1049,45 @@ mod tests {
     }
 
     #[test]
+    fn scheduled_recording_margins_migrate_to_five_and_ten_minutes() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE scheduled_recordings (
+                programme_id TEXT PRIMARY KEY,
+                channel_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                raw_url TEXT NOT NULL,
+                starts_at INTEGER NOT NULL,
+                ends_at INTEGER NOT NULL,
+                pre_roll_seconds INTEGER NOT NULL CHECK(pre_roll_seconds = 900),
+                post_roll_seconds INTEGER NOT NULL DEFAULT 1800,
+                status TEXT NOT NULL DEFAULT 'pending',
+                recording_path TEXT,
+                error TEXT,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            INSERT INTO scheduled_recordings
+                (programme_id, channel_id, title, raw_url, starts_at, ends_at,
+                 pre_roll_seconds, post_roll_seconds, status)
+            VALUES
+                ('pending', 'news', 'News', 'rtsp://example.com/?freq=482',
+                 2000, 3000, 900, 1800, 'pending'),
+                ('completed', 'news', 'Old News', 'rtsp://example.com/?freq=482',
+                 1000, 1800, 900, 1800, 'completed');"
+        ).unwrap();
+        let store = Store { connection };
+        store.initialize().unwrap();
+
+        let jobs = store.load_scheduled_recordings().unwrap();
+        let pending = jobs.iter().find(|job| job.programme_id == "pending").unwrap();
+        assert_eq!(pending.pre_roll_seconds, 300);
+        assert_eq!(pending.post_roll_seconds, 600);
+        let completed = jobs.iter().find(|job| job.programme_id == "completed").unwrap();
+        assert_eq!(completed.pre_roll_seconds, 900);
+        assert_eq!(completed.post_roll_seconds, 1800);
+    }
+
+    #[test]
     fn scheduled_recordings_are_persisted_and_claimed_only_once() {
         let store = Store::in_memory().unwrap();
         let now = now_unix();
