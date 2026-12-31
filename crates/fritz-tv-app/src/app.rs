@@ -10624,3 +10624,43 @@ mod series_recording_regression_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod live_video_top_alignment_regression_tests {
+    // This is an intentional source-contract test: the regression has repeatedly
+    // returned through layout and shader edits. Keep the actual TV preview,
+    // shader uniform, and fragment UV mapping tied to the same top-aligned mode.
+    const APP_SOURCE: &str = include_str!("app.rs");
+
+    #[test]
+    fn live_preview_and_teletext_base_request_top_aligned_video() {
+        let channel_page = APP_SOURCE
+            .split("fn channel_page")
+            .nth(1)
+            .expect("TV channel page implementation must exist")
+            .split("\n    fn ")
+            .next()
+            .expect("TV channel page body must be delimited");
+
+        assert!(
+            channel_page.contains("video_shader_view(frame, true, self.video_adjustments())"),
+            "live TV and its teletext base layer must request top-aligned video"
+        );
+        assert!(
+            channel_page.contains(".align_y(Alignment::Start)"),
+            "the live preview container must start immediately below the page tabs"
+        );
+    }
+
+    #[test]
+    fn top_alignment_reaches_shader_and_anchors_picture_at_top() {
+        assert!(
+            APP_SOURCE.contains("if self.top_aligned {\n                1.0_f32"),
+            "VideoProgram must pass the top-aligned flag to the shader uniform"
+        );
+        assert!(
+            APP_SOURCE.contains("if (video_uniforms.top_aligned > 0.5) {\n            uv.y = uv.y / content_height;"),
+            "the shader must anchor the image to the top instead of vertically centring it"
+        );
+    }
+}
