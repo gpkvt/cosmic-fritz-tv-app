@@ -21,7 +21,7 @@ pub struct VlcVideoFrame {
     pub height: u32,
     pub sequence: u64,
     /// libVLC RV32 packed pixels; byte order is platform-native.
-    pub pixels: Arc<[u8]>,
+    pub pixels: Arc<std::sync::RwLock<Vec<u8>>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -43,12 +43,13 @@ struct PublishedFrame {
 }
 
 struct SharedVideo {
-    write_buffer: Mutex<Vec<u8>>,
+    buffers: Vec<Arc<std::sync::RwLock<Vec<u8>>>>,
     published: Mutex<PublishedFrame>,
 }
 
 struct CallbackFrame {
-    guard: MutexGuard<'static, Vec<u8>>,
+    buffer: Arc<std::sync::RwLock<Vec<u8>>>,
+    guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
 }
 
 type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
@@ -159,7 +160,9 @@ impl VlcPlayer {
         }
 
         let shared = Arc::new(SharedVideo {
-            write_buffer: Mutex::new(vec![0; WIDTH as usize * HEIGHT as usize * 4]),
+            buffers: (0..3)
+                .map(|_| Arc::new(std::sync::RwLock::new(vec![0; WIDTH as usize * HEIGHT as usize * 4])))
+                .collect(),
             published: Mutex::new(PublishedFrame::default()),
         });
         let callback_state = Arc::into_raw(shared);
@@ -276,7 +279,7 @@ impl VlcPlayer {
             fps_d: 1,
             par_n: 1,
             par_d: 1,
-            storage: VideoFrameStorage::Owned(frame.pixels),
+            storage: VideoFrameStorage::Shared(frame.pixels),
             stride: frame.width as usize * 4,
             offset: 0,
         })
@@ -302,14 +305,28 @@ unsafe extern "C" fn video_lock(
         return ptr::null_mut();
     }
     let shared = unsafe { &*(opaque as *const SharedVideo) };
-    let guard = match shared.write_buffer.lock() {
-        Ok(guard) => guard,
-        Err(_) => return ptr::null_mut(),
-    };
-    // SAFETY: The player retains SharedVideo until all callbacks have stopped.
-    let guard: MutexGuard<'static, Vec<u8>> = unsafe { std::mem::transmute(guard) };
-    unsafe { *planes = guard.as_ptr() as *mut c_void };
-    Box::into_raw(Box::new(CallbackFrame { guard })).cast()
+    // Use a bounded three-buffer pool. If the UI still holds old frames and
+    // no buffer is immediately reusable, drop this decoded video frame rather
+    // than block libVLC's decoder thread or allocate another full frame.
+    for buffer in &shared.buffers {
+        if Arc::strong_count(buffer) != 1 {
+            continue;
+        }
+        let guard = match buffer.try_write() {
+            Ok(guard) => guard,
+            Err(_) => continue,
+        };
+        // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
+        let guard: std::sync::RwLockWriteGuard<'static, Vec<u8>> =
+            unsafe { std::mem::transmute(guard) };
+        unsafe { *planes = guard.as_ptr() as *mut c_void };
+        return Box::into_raw(Box::new(CallbackFrame {
+            buffer: buffer.clone(),
+            guard,
+        }))
+        .cast();
+    }
+    ptr::null_mut()
 }
 
 unsafe extern "C" fn video_unlock(
@@ -329,7 +346,7 @@ unsafe extern "C" fn video_unlock(
             width: WIDTH,
             height: HEIGHT,
             sequence: published.sequence,
-            pixels: Arc::from(frame.guard.as_slice()),
+            pixels: frame.buffer.clone(),
         });
     }
 }
