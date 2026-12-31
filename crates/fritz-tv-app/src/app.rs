@@ -1055,10 +1055,14 @@ impl cosmic::Application for TvApp {
                 let bottom = widget::container(controls)
                     .width(Length::Fill)
                     .style(glass_style);
-                let overlay: Element<'_, Message> = widget::container(bottom)
+                let overlay_content = widget::column::with_capacity(2)
+                    .push(cosmic::iced::widget::Space::new().height(Length::Fill))
+                    .push(bottom)
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let overlay: Element<'_, Message> = widget::container(overlay_content)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .align_y(Alignment::End)
                     .padding(24)
                     .into();
                 fullscreen = fullscreen.push(overlay);
