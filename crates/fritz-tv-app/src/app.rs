@@ -247,6 +247,7 @@ pub enum Message {
     ReminderTick,
     CopyStatus,
     CopyLog,
+    LogFilterChanged(String),
     LogCopyLinesChanged(String),
     LogCopyMinutesChanged(String),
     CopyLogLastLines,
@@ -377,6 +378,7 @@ pub struct TvApp {
     logo_download_active: bool,
     logo_download_progress: Arc<Mutex<(usize, usize)>>,
     log_entries: Vec<String>,
+    log_filter: String,
     log_copy_lines: String,
     log_copy_minutes: String,
 }
@@ -604,6 +606,7 @@ impl cosmic::Application for TvApp {
                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                 status
             )],
+            log_filter: String::new(),
             log_copy_lines: "100".into(),
             log_copy_minutes: "5".into(),
             status_bar_visible: load_status_bar_visible(),
@@ -1633,6 +1636,7 @@ impl cosmic::Application for TvApp {
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
+            Message::LogFilterChanged(value) => self.log_filter = value,
             Message::LogCopyLinesChanged(value) => self.log_copy_lines = value,
             Message::LogCopyMinutesChanged(value) => self.log_copy_minutes = value,
             Message::CopyLogLastLines => {
@@ -5389,20 +5393,28 @@ impl TvApp {
 
     fn log_page(&self) -> Element<'_, Message> {
         const VISIBLE_LOG_ENTRIES: usize = 100;
-        let mut entries =
-            widget::column::with_capacity(self.log_entries.len().clamp(1, VISIBLE_LOG_ENTRIES))
-                .spacing(8);
+        let filter = self.log_filter.trim().to_lowercase();
+        let matching_entries: Vec<&String> = self
+            .log_entries
+            .iter()
+            .filter(|entry| filter.is_empty() || entry.to_lowercase().contains(&filter))
+            .collect();
+        let visible_entries = matching_entries
+            .iter()
+            .rev()
+            .take(VISIBLE_LOG_ENTRIES)
+            .rev();
+        let mut entries = widget::column::with_capacity(
+            matching_entries.len().clamp(1, VISIBLE_LOG_ENTRIES),
+        )
+        .spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
+        } else if matching_entries.is_empty() {
+            entries = entries.push(widget::text::body("No matching log entries."));
         } else {
-            for entry in self
-                .log_entries
-                .iter()
-                .rev()
-                .take(VISIBLE_LOG_ENTRIES)
-                .rev()
-            {
-                entries = entries.push(widget::text::body(entry));
+            for entry in visible_entries {
+                entries = entries.push(widget::text::body(*entry));
             }
         }
         widget::column::with_capacity(5)
@@ -5412,6 +5424,11 @@ impl TvApp {
                     .push(cosmic::iced::widget::Space::new().width(Length::Fill))
                     .push(widget::button::text("Clear log").on_press(Message::ClearLog))
                     .align_y(Alignment::Center),
+            )
+            .push(
+                widget::text_input("Filter log", &self.log_filter)
+                    .on_input(Message::LogFilterChanged)
+                    .width(Length::Fill),
             )
             .push(
                 widget::row::with_capacity(3)
@@ -5441,8 +5458,9 @@ impl TvApp {
                     .align_y(Alignment::Center),
             )
             .push(widget::text::caption(format!(
-                "Showing the latest {} of {} retained entries.",
-                self.log_entries.len().min(VISIBLE_LOG_ENTRIES),
+                "Showing {} of {} matching entries ({} retained).",
+                matching_entries.len().min(VISIBLE_LOG_ENTRIES),
+                matching_entries.len(),
                 self.log_entries.len()
             )))
             .push(widget::scrollable(entries).height(Length::Fill))
