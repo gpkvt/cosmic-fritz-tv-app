@@ -299,6 +299,7 @@ pub struct Player {
     diagnostics: Arc<Mutex<Vec<String>>>,
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
+    last_pipeline_counts: Mutex<Option<[u64; 12]>>,
 }
 
 /// Input topology for a SAT>IP channel session.
@@ -462,6 +463,7 @@ impl Player {
             diagnostics,
             pipeline_counters,
             last_pipeline_report: Mutex::new(None),
+            last_pipeline_counts: Mutex::new(None),
         })
     }
 
@@ -537,6 +539,9 @@ impl Player {
         self.pipeline_counters = pipeline_counters.clone();
         if let Ok(mut last) = self.last_pipeline_report.lock() {
             *last = None;
+        }
+        if let Ok(mut counts) = self.last_pipeline_counts.lock() {
+            *counts = None;
         }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
@@ -1276,8 +1281,7 @@ impl Player {
                 let c = &self.pipeline_counters;
                 let state = pipeline.current_state();
                 let stats = self.playback_stats();
-                entries.push(format!(
-                    "Pipeline diagnostic (5 s interval): state={state:?}; input accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overruns={}; output-queue overruns={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                let current = [
                     c.input_pushed.load(Ordering::Relaxed),
                     c.appsrc_output.load(Ordering::Relaxed),
                     c.jitter_output.load(Ordering::Relaxed),
@@ -1290,6 +1294,20 @@ impl Player {
                     c.output_queue_overruns.load(Ordering::Relaxed),
                     c.deinterlace_output.load(Ordering::Relaxed),
                     c.appsink_input.load(Ordering::Relaxed),
+                ];
+                let (counts, first_report) = self.last_pipeline_counts.lock()
+                    .map(|mut previous| {
+                        let old = previous.replace(current);
+                        let delta = old.map(|old| std::array::from_fn(|i| current[i].saturating_sub(old[i])))
+                            .unwrap_or(current);
+                        (delta, old.is_none())
+                    })
+                    .unwrap_or((current, true));
+                let label = if first_report { "since pipeline start" } else { "last 5 s" };
+                entries.push(format!(
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+                    counts[6], counts[7], counts[8], counts[9], counts[10], counts[11],
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
