@@ -257,13 +257,13 @@ fn count_appsink_buffers(
     last_buffer_running_time_ns: Arc<AtomicU64>,
     pipeline: gst::Pipeline,
 ) {
-    let pad = pad.clone();
+    let probe_pad = pad.clone();
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
         counter.fetch_add(1, Ordering::Relaxed);
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
         let buffer_running_time_ns = info.buffer().and_then(|buffer| {
             let pts = buffer.pts()?;
-            let segment_event = pad.sticky_event::<gst::event::Segment>(0)?;
+            let segment_event = probe_pad.sticky_event::<gst::event::Segment>(0)?;
             let segment = segment_event.segment().downcast_ref::<gst::ClockTime>()?;
             segment.to_running_time(pts)
         });
