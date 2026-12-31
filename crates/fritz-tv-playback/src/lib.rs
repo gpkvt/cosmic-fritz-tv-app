@@ -12,7 +12,7 @@ use gstreamer_video as gst_video;
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicI64, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -247,69 +247,6 @@ fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
     });
 }
 
-/// Apply one common timestamp correction to both live audio and video branches.
-/// The first decoded buffer establishes the transport-to-pipeline running-time
-/// offset; the same shift is then applied to both branches, preserving A/V sync.
-fn align_live_sink_timestamps(
-    pad: &gst::Pad,
-    pipeline: gst::Pipeline,
-    shared_shift_ns: Arc<AtomicI64>,
-) {
-    const UNSET: i64 = i64::MIN;
-    let probe_pad = pad.clone();
-    let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
-        let Some(segment_event) = probe_pad.sticky_event::<gst::event::Segment>(0) else {
-            return gst::PadProbeReturn::Ok;
-        };
-        let Some(segment) = segment_event.segment().downcast_ref::<gst::ClockTime>() else {
-            return gst::PadProbeReturn::Ok;
-        };
-        let Some(pts) = info.buffer().and_then(|buffer| buffer.pts()) else {
-            return gst::PadProbeReturn::Ok;
-        };
-        let Some(buffer_running_time) = segment.to_running_time(pts) else {
-            return gst::PadProbeReturn::Ok;
-        };
-        let Some(pipeline_running_time) = pipeline.current_running_time() else {
-            return gst::PadProbeReturn::Ok;
-        };
-        let delta_ns = buffer_running_time.nseconds() as i128
-            - pipeline_running_time.nseconds() as i128;
-        let shift = shared_shift_ns.load(Ordering::Acquire);
-        let shift = if shift == UNSET {
-            let correction = (-delta_ns).clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64;
-            match shared_shift_ns.compare_exchange(
-                UNSET, correction, Ordering::AcqRel, Ordering::Acquire,
-            ) {
-                Ok(_) => correction,
-                Err(existing) => existing,
-            }
-        } else {
-            shift
-        };
-        if shift == 0 {
-            return gst::PadProbeReturn::Ok;
-        }
-        if let Some(buffer) = info.buffer_mut() {
-            let pts = buffer.pts().map(|time| time.nseconds());
-            let dts = buffer.dts().map(|time| time.nseconds());
-            let apply = |time: u64| -> gst::ClockTime {
-                let adjusted = (time as i128 + shift as i128)
-                    .clamp(0, u64::MAX as i128) as u64;
-                gst::ClockTime::from_nseconds(adjusted)
-            };
-            if let Some(buffer) = buffer.get_mut() {
-                if let Some(pts) = pts {
-                    buffer.set_pts(apply(pts));
-                }
-                if let Some(dts) = dts {
-                    buffer.set_dts(apply(dts));
-                }
-            }
-        }
-        gst::PadProbeReturn::Ok
-    });
-}
 
 fn count_appsink_buffers(
     pad: &gst::Pad,
@@ -792,7 +729,7 @@ impl Player {
             // presents the newest decoded video frame at its refresh cadence.
             .max_buffers(1)
             .drop(true)
-            .sync(true)
+            .sync(false)
             .build();
         let audio_queue = gst::ElementFactory::make("queue")
             .name("audio_queue")
@@ -819,7 +756,6 @@ impl Player {
             .name("audio_volume")
             .build()?;
         let audio_sink = make_audio_sink("audio_sink")?;
-        let av_timestamp_shift_ns = Arc::new(AtomicI64::new(i64::MIN));
         let teletext_queue = gst::ElementFactory::make("queue")
             .name("teletext_queue")
             .build()?;
@@ -1084,12 +1020,6 @@ impl Player {
         }
         if let Some(pad) = video_convert.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.video_convert_output.clone());
-        }
-        if let Some(pad) = video_sink_element.static_pad("sink") {
-            align_live_sink_timestamps(&pad, pipeline.clone(), av_timestamp_shift_ns.clone());
-        }
-        if let Some(pad) = audio_sink.static_pad("sink") {
-            align_live_sink_timestamps(&pad, pipeline.clone(), av_timestamp_shift_ns.clone());
         }
         if let Some(pad) = video_sink_element.static_pad("sink") {
             count_appsink_buffers(
