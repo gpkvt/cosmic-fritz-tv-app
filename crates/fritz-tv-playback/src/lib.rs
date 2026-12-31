@@ -407,7 +407,7 @@ struct TeletextPageCache {
 }
 
 pub struct Player {
-    playbin: gst::Element,
+    playbin: Option<gst::Element>,
     ts_pipeline: Option<gst::Pipeline>,
     ts_appsrc: Option<gst_app::AppSrc>,
     ts_jitterbuffer: Option<gst::Element>,
@@ -560,23 +560,15 @@ impl TsInput {
 
 impl Player {
     pub fn new() -> Result<Self, PlaybackError> {
-        gst::init()?;
-
+        // Keep GStreamer lazy: selecting VLC must not require GStreamer
+        // decoder/audio plugins to be installed or initialized at startup.
         let latest_frame = Arc::new(Mutex::new(None));
         let latest_teletext_frame = Arc::new(Mutex::new(None));
-        let sequence = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         let pipeline_counters = Arc::new(PipelineCounters::default());
-        log_video_decoder_availability(&diagnostics);
-        let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
-
-        let playbin = gst::ElementFactory::make("playbin").build()?;
-        let audio_sink = make_audio_sink("audio_output")?;
-        playbin.set_property("video-sink", &appsink);
-        playbin.set_property("audio-sink", &audio_sink);
 
         Ok(Self {
-            playbin,
+            playbin: None,
             ts_pipeline: None,
             ts_appsrc: None,
             ts_jitterbuffer: None,
@@ -600,6 +592,22 @@ impl Player {
         })
     }
 
+    fn ensure_gstreamer(&mut self) -> Result<(), PlaybackError> {
+        if self.playbin.is_some() {
+            return Ok(());
+        }
+        gst::init()?;
+        log_video_decoder_availability(&self.diagnostics);
+        let sequence = Arc::new(AtomicU64::new(0));
+        let appsink = make_video_sink(self.latest_frame.clone(), sequence);
+        let playbin = gst::ElementFactory::make("playbin").build()?;
+        let audio_sink = make_audio_sink("audio_output")?;
+        playbin.set_property("video-sink", &appsink);
+        playbin.set_property("audio-sink", &audio_sink);
+        self.playbin = Some(playbin);
+        Ok(())
+    }
+
     /// Use embedded libVLC for ordinary network or file URLs while keeping
     /// the same decoded-frame surface and application controls.
     pub fn play_uri_vlc(&mut self, uri: &str) -> Result<(), PlaybackError> {
@@ -614,7 +622,9 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         if let Ok(mut frame) = self.latest_frame.lock() {
             *frame = None;
         }
@@ -650,7 +660,9 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         if let Ok(mut frame) = self.latest_frame.lock() {
             *frame = None;
         }
@@ -685,7 +697,9 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         if let Ok(mut frame) = self.latest_frame.lock() {
             *frame = None;
         }
@@ -705,6 +719,7 @@ impl Player {
     }
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
+        self.ensure_gstreamer()?;
         if let Some(player) = self.vlc_player.as_mut() {
             player.stop();
         }
@@ -719,12 +734,15 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         if let Ok(mut frame) = self.latest_frame.lock() {
             *frame = None;
         }
-        self.playbin.set_property("uri", uri);
-        self.playbin.set_state(gst::State::Playing)?;
+        let playbin = self.playbin.as_ref().expect("GStreamer initialized");
+        playbin.set_property("uri", uri);
+        playbin.set_state(gst::State::Playing)?;
         Ok(())
     }
 
@@ -747,6 +765,7 @@ impl Player {
         network_buffer_ms: u32,
         rtp_source: bool,
     ) -> Result<TsInput, PlaybackError> {
+        self.ensure_gstreamer()?;
         if let Some(player) = self.vlc_player.as_mut() {
             player.stop();
         }
@@ -756,7 +775,9 @@ impl Player {
         // dynamically linked audio/video pads when the SAT>IP service changes.
         // Rebuilding guarantees that the next channel starts with a fresh
         // demuxer and decoder graph.
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         if let Some(pipeline) = self.ts_pipeline.take() {
             pipeline.set_state(gst::State::Null)?;
         }
@@ -1394,8 +1415,10 @@ impl Player {
         };
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(state)?;
+        } else if let Some(playbin) = &self.playbin {
+            playbin.set_state(state)?;
         } else {
-            self.playbin.set_state(state)?;
+            return Err(PlaybackError::Stream("no active playback engine".into()));
         }
         Ok(())
     }
@@ -1439,7 +1462,9 @@ impl Player {
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        self.playbin.set_state(gst::State::Null)?;
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         Ok(())
     }
 
@@ -1455,8 +1480,8 @@ impl Player {
             if let Some(element) = pipeline.by_name("audio_volume") {
                 element.set_property("volume", value);
             }
-        } else {
-            self.playbin.set_property("volume", value);
+        } else if let Some(playbin) = &self.playbin {
+            playbin.set_property("volume", value);
         }
     }
 
@@ -1471,8 +1496,8 @@ impl Player {
             if let Some(element) = pipeline.by_name("audio_volume") {
                 element.set_property("mute", muted);
             }
-        } else {
-            self.playbin.set_property("mute", muted);
+        } else if let Some(playbin) = &self.playbin {
+            playbin.set_property("mute", muted);
         }
     }
 
@@ -1824,7 +1849,7 @@ impl Player {
             .ts_pipeline
             .as_ref()
             .and_then(|pipeline| pipeline.bus())
-            .or_else(|| self.playbin.bus())?;
+            .or_else(|| self.playbin.as_ref().and_then(|playbin| playbin.bus()))?;
         let message = bus.timed_pop_filtered(
             gst::ClockTime::ZERO,
             &[gst::MessageType::Error, gst::MessageType::Warning],
@@ -1845,7 +1870,9 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        let _ = self.playbin.set_state(gst::State::Null);
+        if let Some(playbin) = &self.playbin {
+            let _ = playbin.set_state(gst::State::Null);
+        }
         if let Some(pipeline) = self.ts_pipeline.take() {
             let _ = pipeline.set_state(gst::State::Null);
         }
