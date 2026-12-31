@@ -6675,9 +6675,10 @@ async fn run_satip_stream(
     let mut timeshift_queue_drops = 0u64;
     let mut reported_timeshift_error: Option<String> = None;
     let mut last_timeshift_error_check = Instant::now();
-    // Disk playback runs on its own thread. It may block when the decoder is
-    // paused or back-pressured, but SAT>IP capture and disk writing continue
-    // independently on this async receive task and the writer worker.
+    // Disk playback runs on its own thread. It waits for capacity in the
+    // bounded appsrc queue before advancing the cursor, while SAT>IP capture
+    // and disk writing continue independently on this async receive task and
+    // the writer worker.
     let reader_stop = Arc::new(AtomicBool::new(false));
     if let Some(store) = timeshift_store.clone() {
         let cursor = TimeshiftCursor::at_live_edge(store.clone())
