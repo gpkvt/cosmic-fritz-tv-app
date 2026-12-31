@@ -27,7 +27,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ### Implemented; awaiting local build and runtime verification
 
-- [ ] The timeshift reader now holds the cursor lock until each chunk has been accepted by appsrc. Seek and Go Live hold the same lock while flushing/restarting the pipeline and repositioning the cursor, preventing a READY transition from racing an in-flight read/push and silently consuming the delayed segment.
+- [ ] The timeshift reader now holds the cursor lock until each chunk has been accepted by appsrc. Before reading, it checks the existing bounded appsrc queue for enough capacity, so it never blocks while holding the cursor lock when playback is paused. Seek and Go Live hold the same lock while flushing/restarting the pipeline and repositioning the cursor, preventing a READY transition from racing an in-flight read/push and silently consuming the delayed segment.
 - [ ] Added a regression test that seeks behind the live edge, appends additional live capture data while reading, and verifies the cursor remains delayed instead of snapping to the live edge.
 
 ### Remaining validation
