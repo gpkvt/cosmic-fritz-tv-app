@@ -215,7 +215,6 @@ pub enum Message {
     VideoAspectRatioChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
-    SetTimeshiftEnabled(bool),
     SetTimeshiftRam(bool),
     ApplyTimeshiftSettings,
     SetAutoDeleteViewed(bool),
@@ -282,7 +281,6 @@ pub struct TvApp {
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
     timeshift_directory: String,
     timeshift_capacity_gib: String,
-    timeshift_enabled: bool,
     timeshift_ram: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
@@ -470,7 +468,6 @@ impl cosmic::Application for TvApp {
                 format!("GStreamer unavailable: {error}. Playlist management remains available."),
             ),
         };
-        let timeshift_enabled = true;
         let timeshift_ram = load_timeshift_ram();
         let timeshift_directory = if timeshift_ram {
             "/dev/shm/cosmic-fritz-tv-timeshift".to_owned()
@@ -516,7 +513,6 @@ impl cosmic::Application for TvApp {
             timeshift_cursor: Arc::new(Mutex::new(None)),
             timeshift_directory,
             timeshift_capacity_gib,
-            timeshift_enabled,
             timeshift_ram,
             video_frame: None,
             teletext_frame: None,
@@ -3335,12 +3331,6 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                let network_buffer_ms = self
-                                    .network_buffer_ms
-                                    .parse::<u32>()
-                                    .ok()
-                                    .filter(|ms| (200..=15_000).contains(ms))
-                                    .unwrap_or(500);
                                 if let Err(error) = configure_timeshift_store(
                                     &mut self.timeshift_store,
                                     &self.timeshift_directory,
@@ -3350,6 +3340,7 @@ impl cosmic::Application for TvApp {
                                         "Mandatory timeshift storage unavailable; DVB-C playback cannot start: {error}"
                                     );
                                     self.playback_active = false;
+                                    self.timeshift_store = None;
                                 }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = timeshift_store.as_ref().and_then(|store| {
@@ -3365,7 +3356,6 @@ impl cosmic::Application for TvApp {
                                 });
                                 // DVB-C always uses the delayed MPEG-TS timeshift path.
                                 // Never silently fall back to direct RTP playback.
-                                let input_mode = fritz_tv_playback::SatIpInputMode::TimeshiftMpegTs;
                                 let start_result = player.start_timeshift_ts();
                                 match start_result {
                                     Ok(input) if timeshift_store.is_some() && timeshift_writer.is_some() => {
@@ -8784,13 +8774,6 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn load_timeshift_enabled() -> bool {
-    app_data_dir()
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-enabled")).ok())
-        .map(|value| value.trim() == "true")
-        .unwrap_or(true)
-}
 fn save_timeshift_enabled(enabled: bool) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
