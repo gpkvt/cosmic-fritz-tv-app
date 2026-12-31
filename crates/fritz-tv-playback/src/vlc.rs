@@ -302,6 +302,7 @@ pub struct VlcPlayer {
     aspect_ratio_cache: Mutex<Option<(u32, u32, u32, u32)>>,
     started_at: Mutex<Option<Instant>>,
     paused: AtomicBool,
+    error_reported: AtomicBool,
 }
 
 // libVLC invokes callbacks from its own worker threads. The callback state is
@@ -358,6 +359,7 @@ impl VlcPlayer {
             aspect_ratio_cache: Mutex::new(None),
             started_at: Mutex::new(None),
             paused: AtomicBool::new(false),
+            error_reported: AtomicBool::new(false),
         })
     }
 
@@ -499,6 +501,7 @@ impl VlcPlayer {
             *started_at = Some(Instant::now());
         }
         self.paused.store(false, Ordering::Release);
+        self.error_reported.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -513,6 +516,7 @@ impl VlcPlayer {
         self.timeshift_stream = None;
         self.recording_stream = None;
         self.paused.store(false, Ordering::Release);
+        self.error_reported.store(false, Ordering::Release);
         if let Ok(mut started_at) = self.started_at.lock() {
             *started_at = None;
         }
@@ -665,7 +669,10 @@ impl VlcPlayer {
         if duration > 0 && position.saturating_add(500) >= duration {
             return None;
         }
-        Some("libVLC stopped playback unexpectedly.".into())
+        self.error_reported
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| "libVLC stopped playback unexpectedly.".into())
     }
 
     fn pixel_aspect_ratio(&self, width: u32, height: u32) -> (u32, u32) {
