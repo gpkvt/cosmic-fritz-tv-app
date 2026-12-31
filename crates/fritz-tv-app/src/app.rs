@@ -801,7 +801,7 @@ impl cosmic::Application for TvApp {
         // Native COSMIC segmented navigation keeps the tabs visually joined,
         // with a clear active segment and consistent sizing across workspaces.
         let mut toolbar = widget::row::with_capacity(4)
-            .push(widget::text::title3(format!("FRITZ! TV · v{}+{}", env!("CARGO_PKG_VERSION"), env!("COSMIC_TV_BUILD_ID"))));
+            .push(widget::text::title3("FRITZ! TV"));
         let favourites_icon = if self.favorites_only {
             "starred-symbolic"
         } else {
@@ -4716,7 +4716,10 @@ impl TvApp {
             .push(widget::text::caption("DVB EIT collection continues in the background when an idle tuner is available."))
             .spacing(8);
 
-        let sections = widget::column::with_capacity(7)
+        let about = widget::column::with_capacity(2)
+            .push(widget::text::body(format!("Version {}+{}", env!("CARGO_PKG_VERSION"), env!("COSMIC_TV_BUILD_ID"))));
+
+        let sections = widget::column::with_capacity(8)
             .push(settings_section("INTERFACE", "Navigation, accessibility and on-screen controls", interface.into()))
             .push(settings_section("PLAYBACK", "Network buffering and stream stability", playback.into()))
             .push(settings_section("PICTURE", "Adjust video levels, zoom and display aspect ratio without restarting playback", picture.into()))
@@ -4724,6 +4727,7 @@ impl TvApp {
             .push(settings_section("CHANNEL ARTWORK", "Logos and cached channel images", artwork.into()))
             .push(settings_section("TV SOURCES", "FRITZ!Box DVB-C tuners and M3U playlists", sources.into()))
             .push(settings_section("PROGRAMME GUIDE", "EPG imports and background guide collection", guide.into()))
+            .push(settings_section("ABOUT", "Application version and build information", about.into()))
             .spacing(14);
 
         widget::scrollable(widget::column::with_capacity(2)
