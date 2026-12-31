@@ -682,10 +682,8 @@ impl cosmic::Application for TvApp {
                 .height(Length::Fill);
             if self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
-                && (self
-                    .last_video_decode_progress_at
-                    .or(self.last_video_frame_at)
-                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5)))
+                && self.last_video_frame_at
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
             {
                 let channel = self
                     .selected_channel
@@ -1035,8 +1033,7 @@ impl cosmic::Application for TvApp {
                 && self.programme_info_visible
                 && self.video_frame.is_some()
                 && self
-                    .last_video_decode_progress_at
-                    .or(self.last_video_frame_at)
+                    .last_video_frame_at
                     .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
             {
                 // Hide programme overlays while buffering/reconnecting, but keep
@@ -1408,8 +1405,7 @@ impl cosmic::Application for TvApp {
             } else if self.playback_paused {
                 "Paused"
             } else if self
-                .last_video_decode_progress_at
-                .or(self.last_video_frame_at)
+                .last_video_frame_at
                 .is_some_and(|at| at.elapsed() >= Duration::from_secs(3))
             {
                 "Buffering"
@@ -3985,11 +3981,9 @@ impl cosmic::Application for TvApp {
                         self.last_video_appsink_input = stats.appsink_input;
                         self.last_video_decode_progress_at = Some(Instant::now());
                     }
-                    let video_progress_at = self
-                        .last_video_decode_progress_at
-                        .or(self.last_video_frame_at);
-                    let rebuffering =
-                        video_progress_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
+                    let rebuffering = self
+                        .last_video_frame_at
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(3));
                     if rebuffering && self.selected_channel_page == Some(Page::Tv) {
                         // Do not resurrect a stale EPG overlay when video returns.
                         // A rebuffer/reconnect ends the current automatic overlay;
@@ -5869,10 +5863,8 @@ impl TvApp {
             .height(Length::Fill);
         if self.playback_active
             && self.selected_channel_page == Some(Page::Tv)
-            && (self
-                .last_video_decode_progress_at
-                .or(self.last_video_frame_at)
-                .is_none_or(|at| at.elapsed() >= Duration::from_secs(5)))
+            && self.last_video_frame_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
         {
             let channel = self
                 .selected_channel
@@ -5942,8 +5934,7 @@ impl TvApp {
             && self.selected_channel_page == Some(Page::Tv)
             && self.video_frame.is_some()
             && self
-                .last_video_decode_progress_at
-                .or(self.last_video_frame_at)
+                .last_video_frame_at
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
         {
             let overlay: Element<'_, Message> = widget::container(self.programme_info_overlay())
