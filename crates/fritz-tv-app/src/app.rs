@@ -4235,7 +4235,7 @@ impl cosmic::Application for TvApp {
 
                 if self.playback_active
                     && self.player.as_ref().is_some_and(Player::is_plugin_active)
-                    && let Some(error) = self.player.as_ref().and_then(Player::poll_vlc_error)
+                    && let Some(error) = self.player.as_ref().and_then(Player::poll_error)
                 {
                     self.playback_active = false;
                     self.recording_playback_active = false;
