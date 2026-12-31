@@ -75,7 +75,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 }
 
 fn callback_buffer_reusable(buffer: &Arc<std::sync::RwLock<Vec<u8>>>) -> bool {
-    Arc::strong_count(buffer) <= 2
+    Arc::strong_count(buffer) == 1
 }
 
 #[cfg(test)]
@@ -155,10 +155,10 @@ mod callback_pool_tests {
     use std::sync::{Arc, RwLock};
 
     #[test]
-    fn published_frame_can_be_recycled_when_ui_has_released_it() {
+    fn published_frame_is_not_recycled_until_replaced() {
         let buffer = Arc::new(RwLock::new(Vec::new()));
         let published = buffer.clone();
-        assert!(callback_buffer_reusable(&buffer));
+        assert!(!callback_buffer_reusable(&buffer));
         drop(published);
         assert!(callback_buffer_reusable(&buffer));
     }
@@ -168,6 +168,8 @@ mod callback_pool_tests {
         let buffer = Arc::new(RwLock::new(Vec::new()));
         let published = buffer.clone();
         let ui_snapshot = published.clone();
+        assert!(!callback_buffer_reusable(&buffer));
+        drop(published);
         assert!(!callback_buffer_reusable(&buffer));
         drop(ui_snapshot);
         assert!(callback_buffer_reusable(&buffer));
@@ -997,12 +999,22 @@ unsafe extern "C" fn video_lock(
     }
     // A fixed three-buffer pool keeps video callback memory bounded. If the
     // UI retains every buffer, drop this decoded frame instead of blocking.
+    // Keep the published-frame lock while choosing a spare buffer so a
+    // concurrent UI snapshot cannot acquire the frame between the refcount
+    // check and the write lock. Never overwrite the currently published frame.
+    let published = match shared.published.lock() {
+        Ok(published) => published,
+        Err(_) => return ptr::null_mut(),
+    };
+    let latest = published.latest.as_ref().map(|frame| &frame.pixels);
     let buffers = match shared.buffers.lock() {
         Ok(buffers) => buffers,
         Err(_) => return ptr::null_mut(),
     };
     for buffer in buffers.iter() {
-        if !callback_buffer_reusable(buffer) {
+        if latest.is_some_and(|latest| Arc::ptr_eq(latest, buffer))
+            || !callback_buffer_reusable(buffer)
+        {
             continue;
         }
         let guard = match buffer.try_write() {
