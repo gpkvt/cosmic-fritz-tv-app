@@ -9,6 +9,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Guide, Recordings, Settings and Log show the live video preview below the tab bar and above the page content, using the existing playback session.
 - [ ] Windowed playbar uses compact icon controls in one row by default.
 - [ ] Picture controls are available in Settings: brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect modes. Adjustments are applied by the GPU shader and persisted without restarting the stream.
+- [ ] Fixed WGSL shader validation: brightness/contrast/gamma now update a complete `vec4<f32>` instead of assigning to unsupported RGB swizzles; awaiting local build and runtime verification.
 - [ ] DVB-C transport-silence recovery now starts at five seconds; decoder stalls with active RTP retain an eight-second grace period and a 30-second reconnect cooldown.
 - [ ] Tuner-facing UI uses DVB-C terminology while SAT>IP remains in protocol diagnostics and implementation names.
 - [ ] App displays SemVer plus a unique per-build identifier, e.g. 0.1.0+g<commit>.b<build-id>. Build ID is sourced from GitHub's run ID or a local build timestamp.
