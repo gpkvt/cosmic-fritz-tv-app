@@ -21,7 +21,7 @@ pub struct VlcVideoFrame {
     pub height: u32,
     pub sequence: u64,
     pub stride: usize,
-    /// libVLC RV32 packed pixels; byte order is platform-native.
+    /// libVLC RGBA packed pixels; byte order matches the COSMIC texture format.
     pub pixels: Arc<std::sync::RwLock<Vec<u8>>>,
 }
 
@@ -1165,7 +1165,7 @@ unsafe extern "C" fn video_setup(
         _ => return 0,
     };
     unsafe {
-        ptr::copy_nonoverlapping(RV32.as_ptr().cast::<c_char>(), chroma, 4);
+        ptr::copy_nonoverlapping(RGBA.as_ptr().cast::<c_char>(), chroma, 4);
         *pitches = stride;
         *lines = height_value;
     }
