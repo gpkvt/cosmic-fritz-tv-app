@@ -4247,7 +4247,7 @@ impl cosmic::Application for TvApp {
                         .is_some_and(|store| store.capture_stopped().unwrap_or(false))
                 {
                     self.timeshift_capture_stopped_reported = true;
-                    self.status = "Disk timeshift capture stopped at the 25 GB free-space reserve. Retained history is preserved; capture does not fall back to a circular buffer.".into();
+                    self.status = "Disk timeshift capture stopped at the 25 GB free-space reserve. Retained history is preserved; decoder pre-roll handoff is not yet implemented.".into();
                     self.log_entries.push(format!(
                         "{}  Disk timeshift capture stopped at the configured 25 GB free-space reserve; retained segments were preserved.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
