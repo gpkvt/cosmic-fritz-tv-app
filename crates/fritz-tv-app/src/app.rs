@@ -2128,9 +2128,10 @@ impl cosmic::Application for TvApp {
                 if !enabled && self.page == Page::Equalizer {
                     self.page = Page::Tv;
                 }
-                if let Some(active_entity) = self.page_tab_model.iter().find(|entity| {
+                let active_entity = self.page_tab_model.iter().find(|entity| {
                     self.page_tab_model.data::<Page>(*entity) == Some(&self.page)
-                }) {
+                });
+                if let Some(active_entity) = active_entity {
                     self.page_tab_model.activate(active_entity);
                 }
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
