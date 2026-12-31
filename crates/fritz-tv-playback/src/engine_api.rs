@@ -4,7 +4,7 @@
 //! selects a plugin, supplies an input, routes its output to consumers and
 //! manages the session lifecycle. An engine is not required to render video.
 
-use crate::{PlaybackError, VideoFrame};
+use crate::{PlaybackError, RecordingCursor, TimeshiftCursor, VideoFrame};
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +31,17 @@ pub enum EngineInput {
     /// Live MPEG-TS supplied by the host. This reader is transferred to the
     /// plugin; its producer must use a bounded queue and discard stale packets.
     TransportStream(Box<dyn Read + Send>),
+    /// A bounded rolling live-TV cursor with the decoder's mandatory delay.
+    Timeshift {
+        cursor: TimeshiftCursor,
+        bitrate_bits_per_second: Arc<std::sync::atomic::AtomicU64>,
+    },
+    /// Recorded transport stream; growing captures can wait at the live EOF.
+    Recording {
+        cursor: RecordingCursor,
+        growing: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+    },
 }
 
 #[derive(Debug, Clone)]
