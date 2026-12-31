@@ -285,6 +285,7 @@ pub struct TvApp {
     timeshift_capacity_gib: String,
     timeshift_ram: bool,
     timeshift_unlimited: bool,
+    timeshift_capture_stopped_reported: bool,
     video_frame: Option<VideoFrame>,
     teletext_frame: Option<VideoFrame>,
     teletext_image: Option<VideoImageAllocation>,
@@ -537,6 +538,7 @@ impl cosmic::Application for TvApp {
             timeshift_capacity_gib,
             timeshift_ram,
             timeshift_unlimited,
+            timeshift_capture_stopped_reported: false,
             video_frame: None,
             teletext_frame: None,
             teletext_image: None,
@@ -2237,7 +2239,7 @@ impl cosmic::Application for TvApp {
                             ) {
                                 Ok(()) => {
                                     self.status = if unlimited {
-                                        "Mandatory timeshift configured with unlimited HDD retention and a 3-second live delay. Append-only retention switches to a bounded, non-growing window at 25 GB free.".into()
+                                        "Mandatory timeshift configured with unlimited HDD retention and a 3-second live delay. Disk capture stops at 25 GB free; retained history is preserved and capture does not fall back to a circular buffer.".into()
                                     } else {
                                         format!(
                                             "Mandatory timeshift configured using {} with a {} GiB circular limit and 3-second live delay.",
@@ -4239,17 +4241,15 @@ impl cosmic::Application for TvApp {
             }
             Message::FrameTick => {
                 let mut frame_tasks = Vec::new();
-                if self.timeshift_unlimited
-                    && self
-                        .timeshift_store
+                if !self.timeshift_capture_stopped_reported
+                    && self.timeshift_store
                         .as_ref()
-                        .is_some_and(|store| store.unlimited().is_ok_and(|unlimited| !unlimited))
+                        .is_some_and(|store| store.capture_stopped().unwrap_or(false))
                 {
-                    self.timeshift_unlimited = false;
-                    let _ = save_timeshift_unlimited(false);
-                    self.status = "Unlimited retention ended; continuing with a bounded circular buffer and the live delay intact.".into();
+                    self.timeshift_capture_stopped_reported = true;
+                    self.status = "Disk timeshift capture stopped at the 25 GB free-space reserve. Retained history is preserved; capture does not fall back to a circular buffer.".into();
                     self.log_entries.push(format!(
-                        "{}  Unlimited timeshift reached or could not verify the 25 GB free-space reserve; switched to bounded circular storage.",
+                        "{}  Disk timeshift capture stopped at the configured 25 GB free-space reserve; retained segments were preserved.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                     ));
                     if self.log_entries.len() > 500 {
@@ -7068,7 +7068,7 @@ impl TvApp {
         } else {
             widget::row::with_capacity(2)
                 .push(widget::checkbox(self.timeshift_unlimited).on_toggle(Message::SetTimeshiftUnlimited))
-                .push(widget::text::body("Unlimited HDD timeshift (automatically switches to circular storage at 25 GB free)"))
+                .push(widget::text::body("Disk timeshift (stops capture at 25 GB free)"))
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .into()
@@ -7100,7 +7100,7 @@ impl TvApp {
             .push(widget::text::caption(if self.timeshift_ram {
                 "Every DVB-C channel starts after a 3-second capture delay. RAM timeshift supports a 1–8 GiB bounded buffer in /dev/shm (subject to the tmpfs size and free memory); it is lost when the app or system stops."
             } else if self.timeshift_unlimited {
-                "Every DVB-C channel starts after a 3-second capture delay. Unlimited HDD mode retains history until only 25 GB remain free, then switches to a bounded circular window no larger than the history already retained or the configured capacity. It does not keep growing after the reserve is reached. RAM mode remains bounded."
+                "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift retains history until only 25 GB remain free, then stops capture without overwriting retained history. RAM mode remains bounded."
             } else {
                 "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a bounded circular cache; old transport data is overwritten as the ring fills. Changes apply on the next channel tune."
             }))
