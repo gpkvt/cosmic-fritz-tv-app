@@ -179,7 +179,7 @@ fn decode_text(data: &[u8]) -> String {
     match data[0] {
         0x15 => String::from_utf8_lossy(&data[1..]).trim().to_owned(),
         0x11 => {
-            let units = data[1..].chunks_exact(2)
+            let units = data[1..].as_chunks::<2>().0.iter()
                 .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                 .collect::<Vec<_>>();
             String::from_utf16_lossy(&units).trim().to_owned()
