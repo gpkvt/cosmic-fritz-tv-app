@@ -36,7 +36,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 mod frame;
-pub use frame::{VideoFrame, VideoFrameStorage};
+pub use frame::{AlignedBuffer, VideoFrame, VideoFrameStorage};
 
 mod error;
 pub use error::PlaybackError;
