@@ -403,11 +403,11 @@ struct QueuedProcessorPluginSession<P: EngineOutputProcessor + 'static> {
     sink: Arc<QueuedProcessorSink<P>>,
 }
 
-impl<P: EngineOutputProcessor + 'static> crate::EngineProcessorSession for QueuedProcessorPluginSession<P> {
+impl<P: EngineOutputProcessor + 'static> EngineProcessorSession for QueuedProcessorPluginSession<P> {
     fn stop(&mut self) { self.sink.shutdown(); }
 }
 
-impl<P: EngineOutputProcessor + 'static> crate::EngineProcessorPlugin for QueuedProcessorPlugin<P> {
+impl<P: EngineOutputProcessor + 'static> EngineProcessorPlugin for QueuedProcessorPlugin<P> {
     fn id(&self) -> &'static str { self.id }
     fn display_name(&self) -> &'static str { self.display_name }
     fn accepts(&self) -> &'static [EngineOutputKind] { self.processor.accepts() }
@@ -417,7 +417,7 @@ impl<P: EngineOutputProcessor + 'static> crate::EngineProcessorPlugin for Queued
         &self,
         output: Arc<dyn EngineOutputSink>,
         _cancelled: Arc<AtomicBool>,
-    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn crate::EngineProcessorSession>), PlaybackError> {
+    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError> {
         let sink = Arc::new(QueuedProcessorSink::new(
             Arc::clone(&self.processor),
             output,
