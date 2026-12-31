@@ -1311,11 +1311,17 @@ impl Player {
     }
 
     pub fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.timeshift_progress();
+        }
         if !self.using_vlc { return None; }
         self.vlc_session.as_ref()?.lock().ok()?.timeshift_progress()
     }
 
     pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_timeshift_relative(seconds);
+        }
         if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
         self.vlc_session.as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
@@ -1324,6 +1330,9 @@ impl Player {
     }
 
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_timeshift_bytes(offset);
+        }
         if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
         self.vlc_session.as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
@@ -1332,11 +1341,17 @@ impl Player {
     }
 
     pub fn recording_progress(&self) -> Option<(u64, u64, u64)> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.recording_progress();
+        }
         if !self.using_vlc { return None; }
         self.vlc_session.as_ref()?.lock().ok()?.recording_progress()
     }
 
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_recording_bytes(offset);
+        }
         if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
         self.vlc_session.as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
@@ -1365,14 +1380,19 @@ impl Player {
     }
 
     pub fn media_position_ms(&self) -> Option<u64> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.media_position_ms(); }
         self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_position_ms()).flatten()
     }
 
     pub fn media_duration_ms(&self) -> Option<u64> {
+        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.media_duration_ms(); }
         self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_duration_ms()).flatten()
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.set_paused(paused);
+        }
         if self.using_vlc {
             return self.vlc_session.as_ref()
                 .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
@@ -1417,6 +1437,7 @@ impl Player {
 
     pub fn stop(&mut self) -> Result<(), PlaybackError> {
         self.stop_vlc_plugin();
+        self.stop_gstreamer_plugin();
         self.using_vlc = false;
         if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
         self.ts_appsrc = None;
@@ -1430,6 +1451,10 @@ impl Player {
     }
 
     pub fn set_volume(&self, volume: f64) {
+        if let Some(session) = &self.gstreamer_session {
+            if let Ok(mut session) = session.lock() { let _ = session.set_volume(volume); }
+            return;
+        }
         if self.using_vlc {
             if let Some(session) = &self.vlc_session {
                 if let Ok(mut session) = session.lock() { let _ = session.set_volume(volume); }
@@ -1445,6 +1470,10 @@ impl Player {
     }
 
     pub fn set_muted(&self, muted: bool) {
+        if let Some(session) = &self.gstreamer_session {
+            if let Ok(mut session) = session.lock() { let _ = session.set_muted(muted); }
+            return;
+        }
         if self.using_vlc {
             if let Some(session) = &self.vlc_session {
                 if let Ok(mut session) = session.lock() { let _ = session.set_muted(muted); }
@@ -1464,6 +1493,9 @@ impl Player {
         preamp_db: f32,
         bands_db: &[f32; 10],
     ) -> Result<(), PlaybackError> {
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.set_equalizer(enabled, preamp_db, bands_db);
+        }
         if self.using_vlc {
             return self.vlc_session.as_ref()
                 .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
