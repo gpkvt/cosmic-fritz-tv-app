@@ -175,6 +175,7 @@ mod video_format_tests {
             )
         };
         assert_eq!(count, 3);
+        assert_eq!(chroma, [b'R' as i8, b'G' as i8, b'B' as i8, b'A' as i8]);
         assert_eq!((width, height), (720, 576));
         assert_eq!(pitch, 2880);
         assert_eq!(lines, 576);
