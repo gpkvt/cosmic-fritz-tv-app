@@ -714,6 +714,16 @@ impl Player {
         let video_caps = gst::ElementFactory::make("capsfilter")
             .name("video_caps")
             .build()?;
+        // The TS demuxer's 700 ms latency is part of the measured video
+        // timestamp lead (appsink buffers were ~0.8–0.9 s ahead of pipeline
+        // running-time). Compensate that known latency on the video branch
+        // only, then let the sink clock pace presentation. Audio remains the
+        // master clock; a one-buffer dropping sink keeps stale picture frames
+        // from ever back-pressuring packet reception or audio.
+        let video_timestamp_align = gst::ElementFactory::make("identity")
+            .name("video_timestamp_align")
+            .build()?;
+        video_timestamp_align.set_property("ts-offset", -700_000_000i64);
         let video_sink = gst_app::AppSink::builder()
             .name("video_sink")
             .caps(
@@ -721,15 +731,9 @@ impl Player {
                     .field("format", "RGBA")
                     .build(),
             )
-            // This sink feeds a newest-frame UI, not a display device. Do
-            // not block the streaming thread waiting for transport timestamps:
-            // after SAT>IP rebuffer those timestamps can be offset from the new
-            // pipeline clock, throttling appsink to a few frames per second.
-            // Audio remains clock-synchronised by its own sink; the UI always
-            // presents the newest decoded video frame at its refresh cadence.
             .max_buffers(1)
             .drop(true)
-            .sync(false)
+            .sync(true)
             .build();
         let audio_queue = gst::ElementFactory::make("queue")
             .name("audio_queue")
@@ -852,6 +856,7 @@ impl Player {
             &deinterlace,
             &video_output_queue,
             &video_convert,
+            &video_timestamp_align,
             &video_caps,
             &video_sink_element,
             &audio_queue,
@@ -890,7 +895,8 @@ impl Player {
         video_decode_queue.link(&deinterlace)?;
         deinterlace.link(&video_output_queue)?;
         video_output_queue.link(&video_convert)?;
-        video_convert.link(&video_caps)?;
+        video_convert.link(&video_timestamp_align)?;
+        video_timestamp_align.link(&video_caps)?;
         video_caps.link(&video_sink_element)?;
         audio_queue.link(&audio_decode)?;
         audio_convert.link(&audio_resample)?;
