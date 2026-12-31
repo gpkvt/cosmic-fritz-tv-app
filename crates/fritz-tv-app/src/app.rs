@@ -358,6 +358,7 @@ pub struct TvApp {
     satip_bitrate: Arc<Mutex<Option<String>>>,
     satip_quality: Arc<Mutex<Option<u8>>>,
     satip_rtp_activity: Arc<Mutex<Option<Instant>>>,
+    satip_started_at: Option<Instant>,
     signal_bad_since: Option<Instant>,
     signal_good_since: Option<Instant>,
     last_video_frame_at: Option<Instant>,
@@ -612,6 +613,7 @@ impl cosmic::Application for TvApp {
             satip_bitrate: Arc::new(Mutex::new(None)),
             satip_quality: Arc::new(Mutex::new(None)),
             satip_rtp_activity: Arc::new(Mutex::new(None)),
+            satip_started_at: None,
             signal_bad_since: None,
             signal_good_since: None,
             last_video_frame_at: None,
@@ -3470,6 +3472,10 @@ impl cosmic::Application for TvApp {
                         *slot = None;
                     }
                     let parsed_url = Url::parse(&channel.url).ok();
+                    self.satip_started_at = parsed_url
+                        .as_ref()
+                        .filter(|url| url.scheme().eq_ignore_ascii_case("rtsp"))
+                        .map(|_| Instant::now());
                     let satip_params = parsed_url
                         .as_ref()
                         .map(DvbCParams::from_satip_url)
@@ -4222,8 +4228,20 @@ impl cosmic::Application for TvApp {
                     && self.player.as_ref().is_some_and(Player::is_plugin_active)
                     && let Some(error) = self.player.as_ref().and_then(Player::poll_error)
                 {
-                    self.playback_active = false;
+                    let satip_selected = self.selected_channel_page == Some(Page::Tv)
+                        && self.selected_channel
+                            .and_then(|index| self.tv_channels.get(index))
+                            .and_then(|channel| Url::parse(&channel.url).ok())
+                            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                    // Keep the one-second housekeeping subscription alive for
+                    // SAT>IP. Otherwise an engine error disables the very tick
+                    // that must schedule reconnection.
+                    self.playback_active = satip_selected;
                     self.recording_playback_active = false;
+                    if satip_selected {
+                        self.last_video_decode_progress_at =
+                            Some(Instant::now() - Duration::from_secs(8));
+                    }
                     self.status = format!("Playback interrupted: {error}");
                     self.log_entries.push(format!(
                         "{}  Playback engine error: {error}",
@@ -4419,14 +4437,15 @@ impl cosmic::Application for TvApp {
                         .ok()
                         .and_then(|activity| *activity);
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
+                    let session_age = self.satip_started_at.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
-                    stream_recovery_decision(video_age, last_rtp_age, cooldown_age).map(
+                    stream_recovery_decision(video_age, last_rtp_age, session_age, cooldown_age).map(
                         |(cause, threshold)| {
-                            (index, cause, threshold, video_age, last_rtp_age)
+                            (index, cause, threshold, video_age, last_rtp_age, session_age)
                         },
                     )
                 });
-                if let Some((index, cause, threshold, video_age, rtp_age)) = recovery_channel {
+                if let Some((index, cause, threshold, video_age, rtp_age, session_age)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
@@ -4444,10 +4463,14 @@ impl cosmic::Application for TvApp {
                         }
                     };
                     self.log_entries.push(format!(
-                        "{}  Recovery: {recovery_reason} (video {:.1}s, RTP {}, limit {}s).",
+                        "{}  Recovery: {recovery_reason} (video {:.1}s, RTP {}, session {}, limit {}s).",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                         video_age.as_secs_f64(),
                         rtp_age.map_or_else(
+                            || "n/a".to_owned(),
+                            |age| format!("{:.1}s", age.as_secs_f64()),
+                        ),
+                        session_age.map_or_else(
                             || "n/a".to_owned(),
                             |age| format!("{:.1}s", age.as_secs_f64()),
                         ),
@@ -8967,6 +8990,7 @@ enum StreamRecoveryCause {
 fn stream_recovery_decision(
     video_age: Duration,
     rtp_age: Option<Duration>,
+    session_age: Option<Duration>,
     cooldown_age: Option<Duration>,
 ) -> Option<(StreamRecoveryCause, Duration)> {
     let (cause, threshold, stalled) = match rtp_age {
@@ -8985,8 +9009,8 @@ fn stream_recovery_decision(
         ),
         None => (
             StreamRecoveryCause::NoRtpObserved,
-            Duration::from_secs(8),
-            video_age >= Duration::from_secs(8),
+            Duration::from_secs(20),
+            session_age.is_some_and(|age| age >= Duration::from_secs(20)),
         ),
     };
     let cooled_down = cooldown_age.is_none_or(|age| age >= Duration::from_secs(30));
@@ -9001,11 +9025,11 @@ mod stream_recovery_decision_tests {
     #[test]
     fn transport_silence_recovers_after_five_seconds_only_after_rtp_was_seen() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(4), Some(Duration::from_secs(5)), None)
+            stream_recovery_decision(Duration::from_secs(4), Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None)
                 .is_none()
         );
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), None),
+            stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None),
             Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
@@ -9013,28 +9037,36 @@ mod stream_recovery_decision_tests {
     #[test]
     fn stopped_rtp_recovers_even_when_vlc_has_no_video_clock() {
         assert_eq!(
-            stream_recovery_decision(Duration::ZERO, Some(Duration::from_secs(5)), None),
+            stream_recovery_decision(Duration::ZERO, Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None),
             Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
 
     #[test]
     fn session_without_any_rtp_gets_eight_second_startup_grace() {
-        assert!(stream_recovery_decision(Duration::from_secs(7), None, None).is_none());
+        assert!(stream_recovery_decision(Duration::from_secs(7), None, Some(Duration::from_secs(19)), None).is_none());
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(8), None, None),
+            stream_recovery_decision(Duration::from_secs(8), None, Some(Duration::from_secs(20)), None),
             Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(8)))
+        );
+    }
+
+    #[test]
+    fn missing_rtp_recovers_from_session_age_even_without_a_video_clock() {
+        assert_eq!(
+            stream_recovery_decision(Duration::ZERO, None, Some(Duration::from_secs(20)), None),
+            Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(20)))
         );
     }
 
     #[test]
     fn decoder_stall_with_recent_rtp_keeps_eight_second_grace_period() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(7), Some(Duration::from_secs(1)), None)
+            stream_recovery_decision(Duration::from_secs(7), Some(Duration::from_secs(1)), Some(Duration::from_secs(20)), None)
                 .is_none()
         );
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(8), Some(Duration::from_secs(1)), None),
+            stream_recovery_decision(Duration::from_secs(8), Some(Duration::from_secs(1)), Some(Duration::from_secs(20)), None),
             Some((StreamRecoveryCause::VideoStopped, Duration::from_secs(8)))
         );
     }
@@ -9044,7 +9076,7 @@ mod stream_recovery_decision_tests {
         // The watchdog age is measured from decoded frames reaching appsink,
         // not from the last frame the UI happened to present.
         assert!(
-            stream_recovery_decision(Duration::from_secs(1), Some(Duration::from_secs(10)), None)
+            stream_recovery_decision(Duration::from_secs(1), Some(Duration::from_secs(10)), Some(Duration::from_secs(20)), None)
                 .is_none()
         );
     }
@@ -9052,11 +9084,11 @@ mod stream_recovery_decision_tests {
     #[test]
     fn recovery_cooldown_prevents_repeated_retunes() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(29)),)
+            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(20)), Some(Duration::from_secs(29)),)
                 .is_none()
         );
         assert!(
-            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(30)),)
+            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(20)), Some(Duration::from_secs(30)),)
                 .is_some()
         );
     }
