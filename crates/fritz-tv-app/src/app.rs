@@ -154,6 +154,10 @@ pub enum Message {
     ReminderTick,
     CopyStatus,
     CopyLog,
+    LogCopyLinesChanged(String),
+    LogCopyMinutesChanged(String),
+    CopyLogLastLines,
+    CopyLogLastMinutes,
     Noop,
     ClearLog,
 }
@@ -256,6 +260,8 @@ pub struct TvApp {
     logo_download_active: bool,
     logo_download_progress: Arc<Mutex<(usize, usize)>>,
     log_entries: Vec<String>,
+    log_copy_lines: String,
+    log_copy_minutes: String,
 }
 
 fn keyboard_shortcut(event: cosmic::iced::keyboard::Event) -> Option<Message> {
@@ -416,6 +422,8 @@ impl cosmic::Application for TvApp {
             logo_download_active: false,
             logo_download_progress: Arc::new(Mutex::new((0, 0))),
             log_entries: vec![format!("{}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), status)],
+            log_copy_lines: "100".into(),
+            log_copy_minutes: "5".into(),
             status_bar_visible: load_status_bar_visible(),
             log_tab_visible,
             buffering_animation_frame: 0,
@@ -561,33 +569,27 @@ impl cosmic::Application for TvApp {
                     } else {
                         widget::text::caption("")
                     };
-                    let remaining_label = if progress < 1.0 {
-                        widget::text::caption(format!("−{}", duration_label(remaining)))
-                            .class(cosmic::theme::Text::from(contrasting_text_color(
-                                cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
-                            )))
-                    } else {
-                        widget::text::caption("")
-                    };
                     let elapsed_width = if progress >= 1.0 {
                         Length::Fill
                     } else {
                         Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                     };
-                    let remaining_width = if progress < 1.0 {
-                        Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
-                    } else {
-                        Length::Shrink
-                    };
-                    let time_labels = widget::row::with_capacity(2)
+                    let mut time_labels = widget::row::with_capacity(2)
                         .push(widget::container(elapsed_label)
                             .width(elapsed_width)
                             .align_x(Alignment::End)
-                            .padding([0, 6]))
-                        .push(widget::container(remaining_label)
-                            .width(remaining_width)
+                            .padding([0, 6]));
+                    if progress < 1.0 {
+                        let remaining_label = widget::text::caption(format!("−{}", duration_label(remaining)))
+                            .class(cosmic::theme::Text::from(contrasting_text_color(
+                                cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
+                            )));
+                        time_labels = time_labels.push(widget::container(remaining_label)
+                            .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
                             .align_x(Alignment::End)
-                            .padding([0, 6]))
+                            .padding([0, 6]));
+                    }
+                    let time_labels = time_labels
                         .align_y(Alignment::Center)
                         .width(Length::Fill)
                         .height(Length::Fixed(22.0));
@@ -790,33 +792,27 @@ impl cosmic::Application for TvApp {
                 } else {
                     widget::text::caption("")
                 };
-                let remaining_label = if progress < 1.0 {
-                    widget::text::caption(format!("−{}", duration_label(remaining)))
-                        .class(cosmic::theme::Text::from(contrasting_text_color(
-                            cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
-                        )))
-                } else {
-                    widget::text::caption("")
-                };
                 let elapsed_width = if progress >= 1.0 {
                     Length::Fill
                 } else {
                     Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                 };
-                let remaining_width = if progress < 1.0 {
-                    Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16)
-                } else {
-                    Length::Shrink
-                };
-                let time_labels = widget::row::with_capacity(2)
+                let mut time_labels = widget::row::with_capacity(2)
                     .push(widget::container(elapsed_label)
                         .width(elapsed_width)
                         .align_x(Alignment::End)
-                        .padding([0, 6]))
-                    .push(widget::container(remaining_label)
-                        .width(remaining_width)
+                        .padding([0, 6]));
+                if progress < 1.0 {
+                    let remaining_label = widget::text::caption(format!("−{}", duration_label(remaining)))
+                        .class(cosmic::theme::Text::from(contrasting_text_color(
+                            cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12)
+                        )));
+                    time_labels = time_labels.push(widget::container(remaining_label)
+                        .width(Length::FillPortion(((1.0 - progress) * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
                         .align_x(Alignment::End)
-                        .padding([0, 6]))
+                        .padding([0, 6]));
+                }
+                let time_labels = time_labels
                     .align_y(Alignment::Center)
                     .width(Length::Fill)
                     .height(Length::Fixed(22.0));
@@ -1125,6 +1121,35 @@ impl cosmic::Application for TvApp {
             }
             Message::CopyLog => {
                 let contents = self.log_entries.join("\n");
+                return cosmic::iced::clipboard::write(contents)
+                    .map(|_: ()| cosmic::Action::App(Message::Noop));
+            }
+            Message::LogCopyLinesChanged(value) => self.log_copy_lines = value,
+            Message::LogCopyMinutesChanged(value) => self.log_copy_minutes = value,
+            Message::CopyLogLastLines => {
+                let count = self.log_copy_lines.trim().parse::<usize>()
+                    .ok().filter(|count| (1..=500).contains(count));
+                let Some(count) = count else {
+                    self.status = "Choose between 1 and 500 log lines to copy.".into();
+                    return Task::none();
+                };
+                let contents = self.log_entries.iter().rev().take(count).rev()
+                    .cloned().collect::<Vec<_>>().join("\n");
+                return cosmic::iced::clipboard::write(contents)
+                    .map(|_: ()| cosmic::Action::App(Message::Noop));
+            }
+            Message::CopyLogLastMinutes => {
+                let minutes = self.log_copy_minutes.trim().parse::<i64>()
+                    .ok().filter(|minutes| (1..=1440).contains(minutes));
+                let Some(minutes) = minutes else {
+                    self.status = "Choose between 1 and 1440 minutes to copy.".into();
+                    return Task::none();
+                };
+                let cutoff = (chrono::Local::now() - chrono::Duration::minutes(minutes))
+                    .format("%Y-%m-%d %H:%M:%S").to_string();
+                let contents = self.log_entries.iter()
+                    .filter(|entry| entry.get(..19).is_some_and(|timestamp| timestamp >= cutoff.as_str()))
+                    .cloned().collect::<Vec<_>>().join("\n");
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
             }
@@ -3129,22 +3154,32 @@ impl TvApp {
     }
 
     fn log_page(&self) -> Element<'_, Message> {
-        let mut entries = widget::column::with_capacity(self.log_entries.len().max(1)).spacing(8);
+        const VISIBLE_LOG_ENTRIES: usize = 100;
+        let mut entries = widget::column::with_capacity(self.log_entries.len().min(VISIBLE_LOG_ENTRIES).max(1)).spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
         } else {
-            for entry in &self.log_entries {
+            for entry in self.log_entries.iter().rev().take(VISIBLE_LOG_ENTRIES).rev() {
                 entries = entries.push(widget::text::body(entry));
             }
         }
-        widget::column::with_capacity(4)
+        widget::column::with_capacity(5)
             .push(widget::row::with_capacity(3)
                 .push(widget::text::title1("Activity log"))
                 .push(cosmic::iced::widget::Space::new().width(Length::Fill))
-                .push(widget::button::text("Copy log").on_press(Message::CopyLog))
                 .push(widget::button::text("Clear log").on_press(Message::ClearLog))
                 .align_y(Alignment::Center))
-            .push(widget::text::caption("Recent application and playback activity"))
+            .push(widget::row::with_capacity(3)
+                .push(widget::text_input("Lines", &self.log_copy_lines)
+                    .on_input(Message::LogCopyLinesChanged).width(Length::Fixed(90.0)))
+                .push(widget::button::text("Copy last lines").on_press(Message::CopyLogLastLines))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::row::with_capacity(3)
+                .push(widget::text_input("Minutes", &self.log_copy_minutes)
+                    .on_input(Message::LogCopyMinutesChanged).width(Length::Fixed(90.0)))
+                .push(widget::button::text("Copy last minutes").on_press(Message::CopyLogLastMinutes))
+                .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption("Copy a recent slice of the retained activity log (maximum 500 entries)."))
             .push(widget::scrollable(entries).height(Length::Fill))
             .spacing(12)
             .height(Length::Fill)
