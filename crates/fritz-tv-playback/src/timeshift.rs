@@ -642,11 +642,12 @@ impl TimeshiftWriter {
                 // This keeps disk I/O off the receive thread and reduces lock,
                 // seek and write syscall frequency under sustained multiplex load.
                 const BATCH_BYTES: usize = 256 * 1024;
+                let mut batch = Vec::with_capacity(BATCH_BYTES);
                 loop {
                     let Ok((_sequence, first)) = receiver.recv() else {
                         break;
                     };
-                    let mut batch = Vec::with_capacity(BATCH_BYTES);
+                    batch.clear();
                     batch.extend_from_slice(&first);
                     let mut disconnected = false;
                     while batch.len() < BATCH_BYTES {
