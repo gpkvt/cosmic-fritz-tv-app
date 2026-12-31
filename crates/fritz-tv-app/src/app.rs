@@ -4095,8 +4095,11 @@ impl cosmic::Application for TvApp {
                         .and_then(|activity| *activity);
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
-                    stream_recovery_decision(video_age, last_rtp_age, cooldown_age)
-                        .map(|(cause, threshold)| (index, cause, threshold, video_age, last_rtp_age))
+                    stream_recovery_decision(video_age, last_rtp_age, cooldown_age).map(
+                        |(cause, threshold)| {
+                            (index, cause, threshold, video_age, last_rtp_age)
+                        },
+                    )
                 });
                 if let Some((index, cause, threshold, video_age, rtp_age)) = recovery_channel {
                     // Reconnect the selected TV service in the background without
@@ -4125,7 +4128,10 @@ impl cosmic::Application for TvApp {
                         "{}  Watching tuner: recovery triggered ({recovery_reason}); appsink age={:.1}s, RTP age={}; threshold={}s; reconnecting channel.",
                         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
                         video_age.as_secs_f64(),
-                        rtp_age.map_or_else(|| "not observed".to_owned(), |age| format!("{:.1}s", age.as_secs_f64())),
+                        rtp_age.map_or_else(
+                            || "not observed".to_owned(),
+                            |age| format!("{:.1}s", age.as_secs_f64()),
+                        ),
                         threshold.as_secs()
                     ));
                     let task = self.update(Message::ReconnectChannel(page, index));
