@@ -310,7 +310,7 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
         capacity: usize,
     ) -> Result<Self, PlaybackError> {
         let accepted = processor.accepts();
-        let (sender, receiver) = std::sync::mpsc::sync_channel(capacity.max(1));
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<EngineOutput>(capacity.max(1));
         let worker_processor = Arc::clone(&processor);
         let output_sink = Arc::clone(&output);
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
