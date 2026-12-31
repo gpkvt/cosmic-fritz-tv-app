@@ -205,7 +205,7 @@ impl EngineOutputSink for EngineOutputRouter {
 
 /// Interface for downstream processing plugins (filters, converters,
 /// renderers, and other media consumers). Implementations must accept input quickly
-/// and use their own bounded work queue; expensive inference belongs on their
+/// and use their own bounded work queue; expensive processing belongs on their
 /// worker thread, never in the upstream media callback.
 pub trait EngineOutputProcessor: Send + Sync {
     fn accepts(&self) -> &'static [EngineOutputKind];
@@ -273,8 +273,6 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
             _processor: processor,
         })
     }
-
-}
 
 impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSink<P> {
     fn try_publish(&self, output: EngineOutput) -> PublishResult {
