@@ -663,15 +663,17 @@ impl Player {
         let video_queue = gst::ElementFactory::make("queue")
             .name("video_queue")
             .build()?;
-        // Retain up to ten seconds of encoded video through short decoder
-        // scheduling stalls. This is capacity only; it adds no fixed latency.
-        video_queue.set_property("max-size-time", 10_000_000_000u64);
-        video_queue.set_property("max-size-bytes", 0u32);
-        video_queue.set_property("max-size-buffers", 0u32);
-        // Do not discard encoded frames: a dropped reference frame can make
-        // the decoder wait for the next random-access frame and rebuffer.
-        // Bounded back-pressure is preferable to silently losing A/V data.
-        video_queue.set_property_from_str("leaky", "no");
+        // Keep encoded video close to the live edge. A long non-leaky queue
+        // lets decoder stalls accumulate seconds of stale pictures, then
+        // back-pressure tsdemux and indirectly starve audio. Bound by time,
+        // bytes and buffers because MPEG-TS timestamps/durations are not always
+        // present or trustworthy. If decoding falls behind, discard the oldest
+        // encoded data and let the decoder resume at the next random-access
+        // point rather than freezing playback behind an ever-growing backlog.
+        video_queue.set_property("max-size-time", 2_000_000_000u64);
+        video_queue.set_property("max-size-bytes", 8 * 1024 * 1024u32);
+        video_queue.set_property("max-size-buffers", 512u32);
+        video_queue.set_property_from_str("leaky", "downstream");
         let video_decode = gst::ElementFactory::make("decodebin")
             .name("video_decode")
             .build()?;
