@@ -52,11 +52,8 @@ pub enum PlaybackError {
     Stream(String),
 }
 
-/// Prefer installed hardware video decoders when GStreamer exposes them.
-/// Keep GStreamer's normal autoplugging and software decoders available: decodebin
-/// can still choose a software decoder when a hardware factory cannot handle a
-/// particular stream. Respect an explicit administrator/user rank override.
-fn prefer_hardware_video_decoders(diagnostics: &Arc<Mutex<Vec<String>>>) {
+/// Report available hardware decoders without overriding GStreamer's ranking.
+fn log_video_decoder_availability(diagnostics: &Arc<Mutex<Vec<String>>>) {
     // Do not override GStreamer's factory ranks. A hardware decoder may be
     // installed yet lack support for the exact profile, level, interlace mode,
     // or memory format of a DVB service. decodebin's normal autoplugging and
@@ -492,7 +489,7 @@ impl Player {
         let sequence = Arc::new(AtomicU64::new(0));
         let diagnostics = Arc::new(Mutex::new(Vec::new()));
         let pipeline_counters = Arc::new(PipelineCounters::default());
-        prefer_hardware_video_decoders(&diagnostics);
+        log_video_decoder_availability(&diagnostics);
         let appsink = make_video_sink(latest_frame.clone(), sequence.clone());
 
         let playbin = gst::ElementFactory::make("playbin").build()?;
@@ -601,7 +598,7 @@ impl Player {
         }
         // Re-apply and report the runtime decoder preference after clearing
         // per-channel diagnostics. This also covers the custom SAT>IP pipeline.
-        prefer_hardware_video_decoders(&self.diagnostics);
+        log_video_decoder_availability(&self.diagnostics);
 
         // Route dynamic transport-stream pads by media type. Unconstrained
         // parse-launch demux links can send an audio stream to the video branch.
