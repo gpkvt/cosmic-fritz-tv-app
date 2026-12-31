@@ -3314,7 +3314,6 @@ impl cosmic::Application for TvApp {
                         host,
                         port,
                         params,
-                        input,
                         stop_receiver,
                         channel_names,
                         eit_queue,
