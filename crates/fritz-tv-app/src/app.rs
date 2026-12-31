@@ -686,7 +686,7 @@ impl cosmic::Application for TvApp {
                 && (self
                     .last_video_decode_progress_at
                     .or(self.last_video_frame_at)
-                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(8)))
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5)))
             {
                 let channel = self
                     .selected_channel
@@ -5862,7 +5862,7 @@ impl TvApp {
             && (self
                 .last_video_decode_progress_at
                 .or(self.last_video_frame_at)
-                .is_none_or(|at| at.elapsed() >= Duration::from_secs(8)))
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(5)))
         {
             let channel = self
                 .selected_channel
