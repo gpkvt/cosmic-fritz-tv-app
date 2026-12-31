@@ -817,13 +817,10 @@ impl cosmic::Application for TvApp {
         // This keeps icon spacing even when the optional Log tab is present.
         let tab_button = |icon_name: &'static str, label: &'static str, page: Page| {
             widget::tooltip(
-                widget::container(
-                    widget::button::icon(widget::icon::from_name(icon_name).size(18))
-                        .on_press(Message::SelectPage(page))
-                        .padding(8)
-                )
-                .width(Length::FillPortion(1))
-                .center_x(Length::Fill),
+                widget::button::icon(widget::icon::from_name(icon_name).size(18))
+                    .on_press(Message::SelectPage(page))
+                    .width(Length::FillPortion(1))
+                    .padding(8),
                 widget::text::body(label),
                 widget::tooltip::Position::Bottom,
             )
