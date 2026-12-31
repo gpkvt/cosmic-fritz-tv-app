@@ -6023,6 +6023,17 @@ mod stream_recovery_decision_tests {
     }
 
     #[test]
+    fn skipped_ui_frames_do_not_recover_while_decoded_progress_is_fresh() {
+        // The watchdog age is now measured from decoded frames reaching
+        // appsink, not from the last frame the UI happened to present.
+        assert!(stream_recovery_decision(
+            Duration::from_secs(1),
+            Some(Duration::from_secs(10)),
+            None,
+        ).is_none());
+    }
+
+    #[test]
     fn recovery_cooldown_prevents_repeated_retunes() {
         assert!(stream_recovery_decision(
             Duration::from_secs(20),
