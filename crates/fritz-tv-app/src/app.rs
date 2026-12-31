@@ -3461,8 +3461,6 @@ impl cosmic::Application for TvApp {
                                                 self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1),
                                             );
                                             player.set_teletext_transparent(self.teletext_transparent);
-                                        } else {
-                                            player.set_teletext_page(0);
                                         }
                                         let url = parsed_url.expect("parsed SAT>IP URL exists");
                                         let host = url.host_str().unwrap_or_default().to_owned();
@@ -4000,8 +3998,6 @@ impl cosmic::Application for TvApp {
                             let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
                             player.set_teletext_subpage(subpage);
                             player.set_teletext_transparent(self.teletext_transparent);
-                        } else {
-                            player.set_teletext_page(0);
                         }
                     }
                     self.status = if self.teletext_visible {
