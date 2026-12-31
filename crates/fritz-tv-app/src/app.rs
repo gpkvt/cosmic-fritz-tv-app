@@ -1099,36 +1099,14 @@ impl cosmic::Application for TvApp {
                 Page::Settings => self.settings_page(),
                 Page::Log => self.log_page(),
             };
-            // Keep the live picture fullscreen behind the non-TV workspaces.
-            // Navigation and page content sit on a translucent COSMIC glass
-            // surface, so browsing tabs never tears down or resizes playback.
-            let right = widget::column::with_capacity(2)
-                .push(toolbar)
-                .push(widget::container(main)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .padding(12)
-                    .style(|_| widget::container::Style::default()
-                        .background(glass_background(0.50)))
-                    .align_y(Alignment::Start))
-                .spacing(0)
-                .height(Length::Fill);
-            let workspace: Element<'_, Message> = widget::row::with_capacity(2)
-                .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
-                    .width(Length::Fixed(196.0))
-                    .height(Length::Fill))
-                .push(widget::container(right)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .padding([0, 0, 0, 12]))
-                .spacing(0)
-                .height(Length::Fill)
-                .into();
+            // Keep the non-TV workspace's video surface in the same right-hand
+            // viewport as Live TV: below the toolbar and beside the channel rail.
+            // The current decoder frame is reused; switching tabs never restarts it.
             let video_background: Element<'_, Message> = if self.playback_active
                 && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
             {
                 if let Some(frame) = &self.video_frame {
-                    video_shader_view(frame, true, self.video_adjustments())
+                    video_shader_view(frame, false, self.video_adjustments())
                 } else {
                     widget::container(cosmic::iced::widget::Space::new())
                         .width(Length::Fill)
@@ -1145,16 +1123,39 @@ impl cosmic::Application for TvApp {
                         )))
                     .into()
             };
-            cosmic::iced::widget::Stack::new()
+            let page_surface = cosmic::iced::widget::Stack::new()
                 .push(video_background)
-                .push(widget::container(workspace)
+                .push(widget::container(main)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .padding(10)
+                    .padding(12)
                     .style(|_| widget::container::Style::default()
-                        .background(glass_background(0.32))))
+                        .background(glass_background(0.50)))
+                    .align_y(Alignment::Start))
+                .width(Length::Fill)
+                .height(Length::Fill);
+            let right = widget::column::with_capacity(2)
+                .push(toolbar)
+                .push(page_surface)
+                .spacing(0)
+                .height(Length::Fill);
+            let workspace: Element<'_, Message> = widget::row::with_capacity(2)
+                .push(widget::container(self.channel_list(&self.tv_channels, Page::Tv))
+                    .width(Length::Fixed(196.0))
+                    .height(Length::Fill))
+                .push(widget::container(right)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding([0, 0, 0, 12]))
+                .spacing(0)
+                .height(Length::Fill)
+                .into();
+            widget::container(workspace)
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .padding(10)
+                .style(|_| widget::container::Style::default()
+                    .background(glass_background(0.32)))
                 .into()
         };
         let content: Element<'_, Message> = widget::container(content)
@@ -3938,11 +3939,10 @@ impl TvApp {
                 .width(Length::Fill).height(Length::Fill)
                 .center_x(Length::Fill).center_y(Length::Fill).into();
         }
+        // The shared workspace surface already provides the live video beneath
+        // this page. Only the decoded Teletext layer belongs in this content area.
         let mut display = cosmic::iced::widget::Stack::new()
             .width(Length::Fill).height(Length::Fill);
-        if let Some(frame) = &self.video_frame {
-            display = display.push(video_shader_view(frame, false, self.video_adjustments()));
-        }
         if let Some(image) = &self.teletext_image {
             display = display.push(video_image_view(image));
         } else {
