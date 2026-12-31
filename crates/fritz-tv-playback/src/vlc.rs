@@ -347,6 +347,11 @@ impl Api {
 
 struct TimeshiftStream {
     cursor: TimeshiftCursor,
+    // libVLC seeks in the logical stream address space (zero is the first
+    // byte exposed to this media), while TimeshiftCursor addresses the ring.
+    // Keep the mapping so demuxer seeks cannot jump to the beginning of the
+    // entire retained ring or bypass the delayed live edge.
+    stream_start_offset: u64,
     bitrate_bits_per_second: Arc<AtomicU64>,
     pending: Vec<u8>,
     pending_offset: usize,
@@ -507,9 +512,11 @@ impl VlcPlayer {
             cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
                 .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         }
+        let stream_start_offset = cursor.offset();
         let stop = Arc::new(AtomicBool::new(false));
         let stream = Box::new(Mutex::new(TimeshiftStream {
             cursor,
+            stream_start_offset,
             bitrate_bits_per_second,
             pending: Vec::new(),
             pending_offset: 0,
@@ -1114,7 +1121,13 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
     let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
     let mandatory_delay = bitrate.saturating_mul(3) / 8;
     let delayed_live_edge = window.live_offset.saturating_sub(mandatory_delay);
-    let bounded_target = offset.min(delayed_live_edge);
+    // libVLC's callback offset is relative to the beginning of this media,
+    // not to the underlying ring file. Clamp it to retained history and the
+    // mandatory delayed live edge before translating it back to ring space.
+    let requested = stream.stream_start_offset.saturating_add(offset);
+    let bounded_target = requested
+        .max(window.oldest_offset)
+        .min(delayed_live_edge);
     match stream.cursor.seek_to(bounded_target) {
         Ok(position) if window.live_offset.saturating_sub(position) >= mandatory_delay => {
             stream.pending.clear();
