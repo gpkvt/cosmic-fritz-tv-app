@@ -13,8 +13,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
-const WIDTH: u32 = 1920;
-const HEIGHT: u32 = 1080;
 const RV32: &[u8; 5] = b"RV32\0";
 
 #[derive(Debug, Clone)]
@@ -22,6 +20,7 @@ pub struct VlcVideoFrame {
     pub width: u32,
     pub height: u32,
     pub sequence: u64,
+    pub stride: usize,
     /// libVLC RV32 packed pixels; byte order is platform-native.
     pub pixels: Arc<std::sync::RwLock<Vec<u8>>>,
 }
@@ -49,13 +48,19 @@ struct PublishedFrame {
 }
 
 struct SharedVideo {
-    buffers: Vec<Arc<std::sync::RwLock<Vec<u8>>>>,
+    buffers: Mutex<Vec<Arc<std::sync::RwLock<Vec<u8>>>>>,
+    width: AtomicU64,
+    height: AtomicU64,
+    stride: AtomicU64,
     published: Mutex<PublishedFrame>,
 }
 
 struct CallbackFrame {
     buffer: Arc<std::sync::RwLock<Vec<u8>>>,
     _guard: std::sync::RwLockWriteGuard<'static, Vec<u8>>,
+    width: u32,
+    height: u32,
+    stride: usize,
 }
 
 /// The pool owns one reference; the published frame may own another.
@@ -93,6 +98,10 @@ type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut 
 type UnlockCallback =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
 type DisplayCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+type VideoFormatCallback = unsafe extern "C" fn(
+    *mut *mut c_void, *mut c_char, *mut u32, *mut u32, *mut u32, *mut u32,
+) -> u32;
+type VideoCleanupCallback = unsafe extern "C" fn(*mut c_void);
 type StreamOpenCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut u64) -> c_int;
 type StreamReadCallback = unsafe extern "C" fn(*mut c_void, *mut u8, usize) -> isize;
 type StreamSeekCallback = unsafe extern "C" fn(*mut c_void, u64) -> c_int;
@@ -125,7 +134,9 @@ struct Api {
         Option<DisplayCallback>,
         *mut c_void,
     ),
-    video_set_format: unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32, u32),
+    video_set_format_callbacks: unsafe extern "C" fn(
+        *mut c_void, Option<VideoFormatCallback>, Option<VideoCleanupCallback>,
+    ),
 }
 
 impl Api {
@@ -165,7 +176,7 @@ impl Api {
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
-                video_set_format: symbol(&library, b"libvlc_video_set_format\0")?,
+                video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
                 _library: library,
             })
         }
@@ -215,9 +226,10 @@ impl VlcPlayer {
         }
 
         let shared = Arc::new(SharedVideo {
-            buffers: (0..3)
-                .map(|_| Arc::new(std::sync::RwLock::new(vec![0; WIDTH as usize * HEIGHT as usize * 4])))
-                .collect(),
+            buffers: Mutex::new(Vec::with_capacity(3)),
+            width: AtomicU64::new(0),
+            height: AtomicU64::new(0),
+            stride: AtomicU64::new(0),
             published: Mutex::new(PublishedFrame::default()),
         });
         let callback_state = Arc::into_raw(shared);
@@ -229,7 +241,7 @@ impl VlcPlayer {
                 Some(video_display),
                 callback_state as *mut c_void,
             );
-            (api.video_set_format)(player, RV32.as_ptr().cast(), WIDTH, HEIGHT, WIDTH * 4);
+            (api.video_set_format_callbacks)(player, Some(video_setup), None);
         }
 
         Ok(Self {
@@ -322,7 +334,7 @@ impl VlcPlayer {
                 Some(video_display),
                 self.callback_state as *mut c_void,
             );
-            (self.api.video_set_format)(player, RV32.as_ptr().cast(), WIDTH, HEIGHT, WIDTH * 4);
+            (self.api.video_set_format_callbacks)(player, Some(video_setup), None);
         }
         self.player = player;
         if unsafe { (self.api.player_play)(self.player) } != 0 {
@@ -420,13 +432,13 @@ impl VlcPlayer {
             width: frame.width,
             height: frame.height,
             sequence: frame.sequence,
-            // libVLC's fixed RV32 output is presented at the normal UI cadence.
+            // libVLC does not expose a frame-rate callback in this interface.
             fps_n: 25,
             fps_d: 1,
             par_n: 1,
             par_d: 1,
             storage: VideoFrameStorage::Shared(frame.pixels),
-            stride: frame.width as usize * 4,
+            stride: frame.stride,
             offset: 0,
         })
     }
@@ -547,6 +559,60 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
 
 unsafe extern "C" fn timeshift_close(_data: *mut c_void) {}
 
+unsafe extern "C" fn video_setup(
+    opaque: *mut *mut c_void,
+    chroma: *mut c_char,
+    width: *mut u32,
+    height: *mut u32,
+    pitches: *mut u32,
+    lines: *mut u32,
+) -> u32 {
+    if opaque.is_null() || chroma.is_null() || width.is_null()
+        || height.is_null() || pitches.is_null() || lines.is_null()
+    {
+        return 0;
+    }
+    let shared_ptr = unsafe { *opaque as *const SharedVideo };
+    if shared_ptr.is_null() {
+        return 0;
+    }
+    let shared = unsafe { &*shared_ptr };
+    let width_value = unsafe { *width };
+    let height_value = unsafe { *height };
+    if width_value == 0 || height_value == 0 {
+        return 0;
+    }
+    let row_bytes = match width_value.checked_mul(4) {
+        Some(value) => value,
+        None => return 0,
+    };
+    // libVLC recommends scanline pitches aligned to 32 bytes.
+    let stride = match row_bytes.checked_add(31) {
+        Some(value) => value & !31,
+        None => return 0,
+    };
+    let size = match (stride as usize).checked_mul(height_value as usize) {
+        Some(value) if value <= 256 * 1024 * 1024 => value,
+        _ => return 0,
+    };
+    unsafe {
+        ptr::copy_nonoverlapping(RV32.as_ptr().cast::<c_char>(), chroma, 4);
+        *pitches = stride;
+        *lines = height_value;
+    }
+    let mut buffers = match shared.buffers.lock() {
+        Ok(buffers) => buffers,
+        Err(_) => return 0,
+    };
+    *buffers = (0..3)
+        .map(|_| Arc::new(std::sync::RwLock::new(vec![0; size])))
+        .collect();
+    shared.width.store(width_value as u64, Ordering::Release);
+    shared.height.store(height_value as u64, Ordering::Release);
+    shared.stride.store(stride as u64, Ordering::Release);
+    3
+}
+
 unsafe extern "C" fn video_lock(
     opaque: *mut c_void,
     planes: *mut *mut c_void,
@@ -555,12 +621,19 @@ unsafe extern "C" fn video_lock(
         return ptr::null_mut();
     }
     let shared = unsafe { &*(opaque as *const SharedVideo) };
-    // Use a bounded three-buffer pool. If the UI still holds old frames and
-    // no buffer is immediately reusable, drop this decoded video frame rather
-    // than block libVLC's decoder thread or allocate another full frame.
-    for buffer in &shared.buffers {
-        // One reference belongs to the pool and one may belong to the currently
-        // published frame. Additional references mean the UI still retains it.
+    let width = shared.width.load(Ordering::Acquire) as u32;
+    let height = shared.height.load(Ordering::Acquire) as u32;
+    let stride = shared.stride.load(Ordering::Acquire) as usize;
+    if width == 0 || height == 0 || stride == 0 {
+        return ptr::null_mut();
+    }
+    // A fixed three-buffer pool keeps video callback memory bounded. If the
+    // UI retains every buffer, drop this decoded frame instead of blocking.
+    let buffers = match shared.buffers.lock() {
+        Ok(buffers) => buffers,
+        Err(_) => return ptr::null_mut(),
+    };
+    for buffer in buffers.iter() {
         if !callback_buffer_reusable(buffer) {
             continue;
         }
@@ -575,6 +648,9 @@ unsafe extern "C" fn video_lock(
         return Box::into_raw(Box::new(CallbackFrame {
             buffer: buffer.clone(),
             _guard: guard,
+            width,
+            height,
+            stride,
         }))
         .cast();
     }
@@ -595,9 +671,10 @@ unsafe extern "C" fn video_unlock(
     if let Ok(mut published) = shared.published.lock() {
         published.sequence = published.sequence.wrapping_add(1);
         published.latest = Some(VlcVideoFrame {
-            width: WIDTH,
-            height: HEIGHT,
+            width: frame.width,
+            height: frame.height,
             sequence: published.sequence,
+            stride: frame.stride,
             pixels: frame.buffer.clone(),
         });
     }
