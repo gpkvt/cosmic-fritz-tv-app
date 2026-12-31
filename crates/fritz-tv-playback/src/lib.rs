@@ -283,6 +283,14 @@ pub struct TsInput {
 }
 
 impl TsInput {
+    /// Record a packet's arrival immediately after UDP receive, before the
+    /// caller performs MPEG-TS inspection or timeshift bookkeeping.
+    pub fn observe_rtp_arrival(&self, rtp_packet: &[u8]) {
+        if self.mode == TsInputMode::Rtp {
+            self.counters.rtp_jitter.observe(rtp_packet, monotonic_arrival_ns());
+        }
+    }
+
     /// Push a complete SAT>IP RTP datagram into the RTP/jitterbuffer source.
     pub fn push_rtp(&self, rtp_packet: &[u8]) -> Result<(), PlaybackError> {
         if self.mode != TsInputMode::Rtp {
@@ -291,11 +299,6 @@ impl TsInput {
         if rtp_packet.len() < 12 || rtp_packet[0] >> 6 != 2 {
             return Err(PlaybackError::Stream("invalid RTP packet header".into()));
         }
-        // Measure arrival variation independently of GStreamer's optional
-        // stats structure. The receive path does only header reads and atomics.
-        // The estimator is shared with the pipeline counters and is updated
-        // before handing the datagram to appsrc.
-        self.counters.rtp_jitter.observe(rtp_packet, monotonic_arrival_ns());
         let buffer = gst::Buffer::from_mut_slice(rtp_packet.to_vec());
         self.appsrc.push_buffer(buffer)
             .map(|_| { self.counters.input_pushed.fetch_add(1, Ordering::Relaxed); })
