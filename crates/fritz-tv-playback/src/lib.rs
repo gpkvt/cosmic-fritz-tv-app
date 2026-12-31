@@ -130,7 +130,10 @@ struct PipelineCounters {
     decoded_video: Arc<AtomicU64>,
     decode_queue_overruns: Arc<AtomicU64>,
     output_queue_overruns: Arc<AtomicU64>,
+    deinterlace_input: Arc<AtomicU64>,
     deinterlace_output: Arc<AtomicU64>,
+    video_convert_input: Arc<AtomicU64>,
+    video_convert_output: Arc<AtomicU64>,
     appsink_input: Arc<AtomicU64>,
 }
 
@@ -275,7 +278,10 @@ pub struct PlaybackStats {
     /// Queue overrun events; these indicate pressure, not an exact dropped-frame count.
     pub decode_queue_overruns: u64,
     pub output_queue_overruns: u64,
+    pub deinterlace_input: u64,
     pub deinterlace_output: u64,
+    pub video_convert_input: u64,
+    pub video_convert_output: u64,
     pub appsink_input: u64,
 }
 
@@ -303,7 +309,7 @@ pub struct Player {
     diagnostics: Arc<Mutex<Vec<String>>>,
     pipeline_counters: Arc<PipelineCounters>,
     last_pipeline_report: Mutex<Option<Instant>>,
-    last_pipeline_counts: Mutex<Option<[u64; 12]>>,
+    last_pipeline_counts: Mutex<Option<[u64; 15]>>, 
 }
 
 /// Input topology for a SAT>IP channel session.
@@ -952,8 +958,17 @@ impl Player {
                 output_overruns.fetch_add(1, Ordering::Relaxed);
                 None
             });
+        if let Some(pad) = deinterlace.static_pad("sink") {
+            count_pad_buffers(&pad, pipeline_counters.deinterlace_input.clone());
+        }
         if let Some(pad) = deinterlace.static_pad("src") {
             count_pad_buffers(&pad, pipeline_counters.deinterlace_output.clone());
+        }
+        if let Some(pad) = video_convert.static_pad("sink") {
+            count_pad_buffers(&pad, pipeline_counters.video_convert_input.clone());
+        }
+        if let Some(pad) = video_convert.static_pad("src") {
+            count_pad_buffers(&pad, pipeline_counters.video_convert_output.clone());
         }
         if let Some(pad) = video_sink_element.static_pad("sink") {
             count_pad_buffers(&pad, pipeline_counters.appsink_input.clone());
@@ -1196,9 +1211,21 @@ impl Player {
                 .pipeline_counters
                 .output_queue_overruns
                 .load(Ordering::Relaxed),
+            deinterlace_input: self
+                .pipeline_counters
+                .deinterlace_input
+                .load(Ordering::Relaxed),
             deinterlace_output: self
                 .pipeline_counters
                 .deinterlace_output
+                .load(Ordering::Relaxed),
+            video_convert_input: self
+                .pipeline_counters
+                .video_convert_input
+                .load(Ordering::Relaxed),
+            video_convert_output: self
+                .pipeline_counters
+                .video_convert_output
                 .load(Ordering::Relaxed),
             appsink_input: self.pipeline_counters.appsink_input.load(Ordering::Relaxed),
         })
@@ -1307,7 +1334,10 @@ impl Player {
                     c.decoded_video.load(Ordering::Relaxed),
                     c.decode_queue_overruns.load(Ordering::Relaxed),
                     c.output_queue_overruns.load(Ordering::Relaxed),
+                    c.deinterlace_input.load(Ordering::Relaxed),
                     c.deinterlace_output.load(Ordering::Relaxed),
+                    c.video_convert_input.load(Ordering::Relaxed),
+                    c.video_convert_output.load(Ordering::Relaxed),
                     c.appsink_input.load(Ordering::Relaxed),
                 ];
                 let (counts, first_report) = self
@@ -1325,7 +1355,7 @@ impl Player {
                     .unwrap_or((current, true));
                 let label = if first_report { "since pipeline start" } else { "last 5 s" };
                 entries.push(format!(
-                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace out={}; appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     counts[0],
                     counts[1],
                     counts[2],
@@ -1338,6 +1368,9 @@ impl Player {
                     counts[9],
                     counts[10],
                     counts[11],
+                    counts[12],
+                    counts[13],
+                    counts[14],
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
