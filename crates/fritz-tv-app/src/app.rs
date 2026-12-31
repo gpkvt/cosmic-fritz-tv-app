@@ -693,7 +693,8 @@ impl cosmic::Application for TvApp {
                 .push(video)
                 .width(Length::Fill)
                 .height(Length::Fill);
-            if self.playback_active
+            if self.overlays_visible
+                && self.playback_active
                 && self.selected_channel_page == Some(Page::Tv)
                 && self
                     .last_video_decode_progress_at
@@ -6512,7 +6513,8 @@ impl TvApp {
                         radius: 14.0.into(),
                     })
             });
-        if self.playback_active
+        if self.overlays_visible
+            && self.playback_active
             && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
         {
             let overlay: Element<'_, Message> = widget::container(bottom_overlay)
