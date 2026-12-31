@@ -139,7 +139,7 @@ impl EngineOutput {
 /// Each target is responsible for bounded queues and dropping stale work.
 #[derive(Default)]
 pub struct EngineOutputRouter {
-    targets: std::sync::Mutex<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>,
+    targets: std::sync::Mutex<Arc<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>>,
 }
 
 impl EngineOutputRouter {
@@ -152,18 +152,18 @@ impl EngineOutputRouter {
         kind: EngineOutputKind,
         target: Arc<dyn EngineOutputSink>,
     ) -> Result<(), PlaybackError> {
-        self.targets
+        let mut targets = self.targets
             .lock()
-            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?
-            .push((kind, target));
+            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?;
+        Arc::make_mut(&mut *targets).push((kind, target));
         Ok(())
     }
 
     pub fn disconnect_kind(&self, kind: EngineOutputKind) -> Result<(), PlaybackError> {
-        self.targets
+        let mut targets = self.targets
             .lock()
-            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?
-            .retain(|(target_kind, _)| *target_kind != kind);
+            .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?;
+        Arc::make_mut(&mut *targets).retain(|(target_kind, _)| *target_kind != kind);
         Ok(())
     }
 }
@@ -171,21 +171,21 @@ impl EngineOutputRouter {
 impl EngineOutputSink for EngineOutputRouter {
     fn try_publish(&self, output: EngineOutput) -> PublishResult {
         let kind = output.kind();
+        // Clone one Arc snapshot and release the mutex before calling
+        // consumers. This keeps the hot path allocation-free and prevents a
+        // consumer from extending the router's configuration lock hold time.
         let targets = match self.targets.try_lock() {
-            Ok(targets) => targets
-                .iter()
-                .filter(|(target_kind, _)| *target_kind == kind)
-                .map(|(_, target)| Arc::clone(target))
-                .collect::<Vec<_>>(),
+            Ok(targets) => Arc::clone(&targets),
             Err(_) => return PublishResult::Dropped,
         };
-        if targets.is_empty() {
-            return PublishResult::Dropped;
-        }
-
+        let mut matched = 0usize;
         let mut accepted = false;
-        let mut closed = 0;
-        for target in &targets {
+        let mut closed = 0usize;
+        for (target_kind, target) in targets.iter() {
+            if *target_kind != kind {
+                continue;
+            }
+            matched += 1;
             match target.try_publish(output.clone()) {
                 PublishResult::Accepted => accepted = true,
                 PublishResult::Closed => closed += 1,
@@ -194,7 +194,7 @@ impl EngineOutputSink for EngineOutputRouter {
         }
         if accepted {
             PublishResult::Accepted
-        } else if closed == targets.len() {
+        } else if matched > 0 && closed == matched {
             PublishResult::Closed
         } else {
             PublishResult::Dropped
