@@ -1612,9 +1612,11 @@ impl cosmic::Application for TvApp {
             );
         }
         if self.playback_active && !self.playback_paused {
-            // Video presentation follows the decoder cadence on every workspace
-            // that displays the same live frame. Keep this tick lightweight:
-            // no diagnostics, database work, or recovery polling here.
+            // Present at the source cadence up to 30 fps. Higher-rate DVB
+            // output is decoded continuously, but the UI only needs >24 fps;
+            // publishing at 50/60 Hz needlessly repeats texture uploads and
+            // GPU composition work without improving the specified playback.
+            // The latest-frame slot naturally discards intermediate stale frames.
             let frame_interval = self
                 .player
                 .as_ref()
@@ -1623,7 +1625,7 @@ impl cosmic::Application for TvApp {
                 .map(|frame| {
                     Duration::from_nanos(
                         (1_000_000_000u64.saturating_mul(frame.fps_d as u64) / frame.fps_n as u64)
-                            .clamp(10_000_000, 100_000_000),
+                            .clamp(33_333_333, 100_000_000),
                     )
                 })
                 .unwrap_or(Duration::from_millis(40));
