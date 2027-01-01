@@ -12,6 +12,8 @@ pub enum StoreError {
     Metadata(#[from] serde_json::Error),
     #[error("invalid stored channel URL: {0}")]
     Url(#[from] url::ParseError),
+    #[error("invalid saved layout: {0}")]
+    InvalidLayout(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,61 @@ pub struct SavedLayout {
     /// Versioned JSON owned by the application layer; the store preserves it verbatim.
     pub layout_json: String,
     pub updated_at: i64,
+}
+
+/// Version 1 of the persisted 1–4 channel multiview layout format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiViewLayout {
+    pub channel_ids: Vec<String>,
+}
+
+impl MultiViewLayout {
+    pub const VERSION: u64 = 1;
+    pub const MAX_CHANNELS: usize = 4;
+
+    pub fn new(channel_ids: Vec<String>) -> Result<Self, StoreError> {
+        if channel_ids.is_empty()
+            || channel_ids.len() > Self::MAX_CHANNELS
+            || channel_ids.iter().any(|id| id.trim().is_empty())
+        {
+            return Err(StoreError::InvalidLayout(
+                "a multiview layout must contain one to four non-empty channel IDs".into(),
+            ));
+        }
+        let mut unique = std::collections::HashSet::with_capacity(channel_ids.len());
+        if channel_ids.iter().any(|id| !unique.insert(id)) {
+            return Err(StoreError::InvalidLayout(
+                "a channel may appear only once in a multiview layout".into(),
+            ));
+        }
+        Ok(Self { channel_ids })
+    }
+
+    fn to_json(&self) -> Result<String, StoreError> {
+        Ok(serde_json::json!({
+            "version": Self::VERSION,
+            "channel_ids": self.channel_ids,
+        }).to_string())
+    }
+
+    fn from_json(json: &str) -> Result<Self, StoreError> {
+        let value: serde_json::Value = serde_json::from_str(json)?;
+        if value.get("version").and_then(serde_json::Value::as_u64) != Some(Self::VERSION) {
+            return Err(StoreError::InvalidLayout("unsupported multiview layout version".into()));
+        }
+        let channel_ids = value
+            .get("channel_ids")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| StoreError::InvalidLayout("missing channel_ids array".into()))?
+            .iter()
+            .map(|value| {
+                value.as_str().map(str::to_owned).ok_or_else(|| {
+                    StoreError::InvalidLayout("channel IDs must be strings".into())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(channel_ids)
+    }
 }
 
 pub struct Store {
@@ -868,6 +925,25 @@ impl Store {
             .execute("DELETE FROM layouts WHERE name=?1", [name])?;
         Ok(deleted != 0)
     }
+
+    /// Persist a validated 1–4 channel multiview layout using the current schema.
+    pub fn save_multiview_layout(
+        &self,
+        name: &str,
+        layout: &MultiViewLayout,
+    ) -> Result<(), StoreError> {
+        self.save_layout(name, &layout.to_json()?)
+    }
+
+    /// Load and validate a saved multiview layout before it can be restored.
+    pub fn load_multiview_layout(
+        &self,
+        name: &str,
+    ) -> Result<Option<MultiViewLayout>, StoreError> {
+        self.load_layout(name)?
+            .map(|saved| MultiViewLayout::from_json(&saved.layout_json))
+            .transpose()
+    }
 }
 
 fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
@@ -968,6 +1044,32 @@ mod tests {
         let store = Store::in_memory().unwrap();
         assert!(store.save_layout("Broken", "{").is_err());
         assert!(store.load_layouts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn multiview_layouts_round_trip_one_through_four_channels() {
+        let store = Store::in_memory().unwrap();
+        for count in 1..=MultiViewLayout::MAX_CHANNELS {
+            let ids = (0..count).map(|index| format!("channel-{index}")).collect();
+            let layout = MultiViewLayout::new(ids).unwrap();
+            let name = format!("{count} channels");
+            store.save_multiview_layout(&name, &layout).unwrap();
+            assert_eq!(store.load_multiview_layout(&name).unwrap(), Some(layout));
+        }
+    }
+
+    #[test]
+    fn multiview_layouts_reject_invalid_channel_sets_and_versions() {
+        assert!(MultiViewLayout::new(vec![]).is_err());
+        assert!(MultiViewLayout::new(vec!["one".into(); 5]).is_err());
+        assert!(MultiViewLayout::new(vec!["one".into(), "one".into()]).is_err());
+        assert!(MultiViewLayout::new(vec!["  ".into()]).is_err());
+
+        let store = Store::in_memory().unwrap();
+        store.save_layout("Future", r#"{"version":2,"channel_ids":["one"]}"#).unwrap();
+        assert!(store.load_multiview_layout("Future").is_err());
+        store.save_layout("Malformed", r#"{"version":1,"channel_ids":[1]}"#).unwrap();
+        assert!(store.load_multiview_layout("Malformed").is_err());
     }
 
     #[test]
