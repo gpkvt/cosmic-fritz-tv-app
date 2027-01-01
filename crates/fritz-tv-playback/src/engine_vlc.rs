@@ -9,7 +9,7 @@ use crate::{
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::AtomicBool,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -57,6 +57,8 @@ impl EnginePlugin for VlcEnginePlugin {
         let player = Arc::new(Mutex::new(player));
         let worker_player = player.clone();
         let worker_cancelled = cancelled.clone();
+        let output_dropped = Arc::new(AtomicU64::new(0));
+        let worker_output_dropped = output_dropped.clone();
         let worker = thread::Builder::new()
             .name("cosmic-tv-vlc-publish".into())
             .spawn(move || {
@@ -70,9 +72,19 @@ impl EnginePlugin for VlcEnginePlugin {
                         && let Some(frame) = player.latest_frame()
                         && frame.sequence != last_sequence
                     {
+                        if frame.sequence > last_sequence.saturating_add(1) {
+                            worker_output_dropped.fetch_add(
+                                frame.sequence - last_sequence - 1,
+                                Ordering::Relaxed,
+                            );
+                        }
                         last_sequence = frame.sequence;
-                        if output.try_publish(EngineOutput::Video(frame)) == PublishResult::Closed {
-                            break;
+                        match output.try_publish(EngineOutput::Video(frame)) {
+                            PublishResult::Accepted => {}
+                            PublishResult::Dropped => {
+                                worker_output_dropped.fetch_add(1, Ordering::Relaxed);
+                            }
+                            PublishResult::Closed => break,
                         }
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -84,6 +96,7 @@ impl EnginePlugin for VlcEnginePlugin {
             player,
             cancelled,
             worker: Some(worker),
+            output_dropped,
         }))
     }
 }
@@ -92,6 +105,7 @@ pub struct VlcEngineSession {
     player: Arc<Mutex<VlcPlayer>>,
     cancelled: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    output_dropped: Arc<AtomicU64>,
 }
 
 impl EngineSession for VlcEngineSession {
@@ -190,10 +204,16 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn diagnostics(&self) -> Vec<String> {
-        self.player
+        let mut entries = self
+            .player
             .try_lock()
             .map(|player| player.diagnostics())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        entries.push(format!(
+            "libVLC latest-frame handoff drops: {}",
+            self.output_dropped.load(Ordering::Relaxed)
+        ));
+        entries
     }
 }
 
