@@ -223,6 +223,24 @@ impl SatIpRtcpStatus {
     }
 }
 
+/// Kernel receive queue requested for RTP. Linux grants at most
+/// `net.core.rmem_max` (doubled), so a smaller grant is reported by
+/// [`receive_buffer_shortfall`].
+pub const RTP_RECEIVE_BUFFER_BYTES: usize = 32 * 1024 * 1024;
+
+/// Warning text when the kernel granted less RTP queue than requested, or
+/// `None` when the grant is enough.
+pub fn receive_buffer_shortfall(actual_bytes: usize, requested_bytes: usize) -> Option<String> {
+    (actual_bytes < requested_bytes).then(|| {
+        format!(
+            "RTP socket receive buffer is {} KiB, below the {} MiB requested. Raise net.core.rmem_max to at least {} bytes so bursts are not lost.",
+            actual_bytes / 1024,
+            requested_bytes / (1024 * 1024),
+            requested_bytes
+        )
+    })
+}
+
 /// Bind a non-blocking UDP socket with an explicitly sized receive queue.
 fn bind_udp_socket(
     port: u16,
@@ -267,7 +285,8 @@ impl RtspSession {
         // operating-system default receive queue can be only a few hundred
         // kilobytes, which is not enough to absorb brief scheduling/decoder
         // stalls on a busy desktop. Give RTP a larger bounded kernel queue.
-        let (rtp, rtp_receive_buffer_bytes) = bind_udp_socket(target.rtp_port, 32 * 1024 * 1024)?;
+        let (rtp, rtp_receive_buffer_bytes) =
+            bind_udp_socket(target.rtp_port, RTP_RECEIVE_BUFFER_BYTES)?;
         let (rtcp, _) = bind_udp_socket(target.rtcp_port, 256 * 1024)?;
         let mut control = timeout(target.timeout, TcpStream::connect(target.server))
             .await
@@ -1208,5 +1227,31 @@ mod tests {
 
         let single = TunerPool::new("192.168.42.1:554".parse().unwrap(), 1, 15000).unwrap();
         assert!(single.try_tune(&params).await.unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod receive_buffer_tests {
+    use super::{RTP_RECEIVE_BUFFER_BYTES, receive_buffer_shortfall};
+
+    #[test]
+    fn a_full_grant_produces_no_warning() {
+        assert_eq!(
+            receive_buffer_shortfall(RTP_RECEIVE_BUFFER_BYTES, RTP_RECEIVE_BUFFER_BYTES),
+            None
+        );
+        assert_eq!(
+            receive_buffer_shortfall(RTP_RECEIVE_BUFFER_BYTES * 2, RTP_RECEIVE_BUFFER_BYTES),
+            None
+        );
+    }
+
+    #[test]
+    fn a_capped_grant_names_the_sizes_and_the_sysctl() {
+        let warning = receive_buffer_shortfall(8 * 1024 * 1024, RTP_RECEIVE_BUFFER_BYTES)
+            .expect("a capped grant must warn");
+        assert!(warning.contains("8192 KiB"));
+        assert!(warning.contains("32 MiB requested"));
+        assert!(warning.contains("net.core.rmem_max"));
     }
 }
