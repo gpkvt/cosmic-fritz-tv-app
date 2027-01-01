@@ -191,13 +191,29 @@ fn spawn_reader(
                             // A reconnect may leave minutes of valid history in
                             // the ring. Resume at the three-second delayed edge,
                             // not at the oldest retained byte.
-                            let positioned = cursor.try_lock().ok().and_then(|mut slot| {
-                                let cursor = slot.as_mut()?;
-                                cursor.seek_to_live_delay(delay_bytes).ok()
-                            });
-                            if positioned.is_none() {
-                                thread::sleep(Duration::from_millis(5));
-                                continue;
+                            let positioned = match cursor.try_lock() {
+                                Ok(mut slot) => {
+                                    let Some(cursor) = slot.as_mut() else {
+                                        break Err(PlaybackError::Stream(
+                                            "timeshift cursor disappeared before delayed startup".into(),
+                                        ));
+                                    };
+                                    cursor
+                                        .seek_to_live_delay(delay_bytes)
+                                        .map_err(|error| PlaybackError::Stream(error.to_string()))
+                                }
+                                Err(std::sync::TryLockError::WouldBlock) => {
+                                    thread::sleep(Duration::from_millis(5));
+                                    continue;
+                                }
+                                Err(std::sync::TryLockError::Poisoned(_)) => {
+                                    break Err(PlaybackError::Pipeline(
+                                        "timeshift cursor lock poisoned during delayed startup".into(),
+                                    ));
+                                }
+                            };
+                            if let Err(error) = positioned {
+                                break Err(error);
                             }
                             if let Err(error) = input.start_playback() {
                                 break Err(error);
