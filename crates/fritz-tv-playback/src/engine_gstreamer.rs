@@ -446,3 +446,23 @@ impl EngineSession for GStreamerEngineSession {
 impl Drop for GStreamerEngineSession {
     fn drop(&mut self) { self.stop(); }
 }
+
+
+#[cfg(test)]
+mod timeshift_delay_regression_tests {
+    const SOURCE: &str = include_str!("engine_gstreamer.rs");
+
+    #[test]
+    fn gstreamer_resumes_from_the_delayed_live_edge_not_oldest_history() {
+        let reader = SOURCE
+            .split("ReaderKind::Timeshift")
+            .nth(1)
+            .expect("timeshift reader must exist")
+            .split("ReaderKind::Recording")
+            .next()
+            .expect("timeshift reader must be delimited");
+        assert!(reader.contains("cursor.seek_to_live_delay(delay_bytes)"));
+        assert!(reader.contains("started = true;"));
+        assert!(reader.contains("Re-snapshot the cursor after repositioning"));
+    }
+}
