@@ -3584,6 +3584,7 @@ impl cosmic::Application for TvApp {
                                                 watch_ready,
                                                 generation_counter,
                                                 watch_generation,
+                                                false,
                                                 timeshift_writer,
                                                 timeshift_store,
                                                 timeshift_cursor,
