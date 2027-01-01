@@ -267,11 +267,18 @@ mod callback_diagnostics_tests {
     use super::{SharedVideo, PublishedFrame, video_display, video_lock, video_unlock};
     use crate::AlignedBuffer;
     use std::ffi::c_void;
-    use std::sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, Ordering}};
+    use std::sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
+    };
 
     fn shared_video() -> Arc<SharedVideo> {
         Arc::new(SharedVideo {
-            buffers: Mutex::new((0..3).map(|_| Arc::new(RwLock::new(AlignedBuffer::zeroed(256)))).collect()),
+            buffers: Mutex::new(
+                (0..3)
+                    .map(|_| Arc::new(RwLock::new(AlignedBuffer::zeroed(256))))
+                    .collect(),
+            ),
             discard_buffer: Arc::new(RwLock::new(AlignedBuffer::zeroed(256))),
             width: AtomicU64::new(2),
             height: AtomicU64::new(2),
