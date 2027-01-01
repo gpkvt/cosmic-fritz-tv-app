@@ -111,6 +111,8 @@ impl EitSectionAssembler {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DvbService {
     pub service_id: u16,
+    pub transport_stream_id: u16,
+    pub original_network_id: u16,
     pub name: String,
 }
 
@@ -130,6 +132,8 @@ impl DvbService {
         if total > data.len() || total < 15 {
             return Err(EitError::InvalidSection);
         }
+        let transport_stream_id = u16::from_be_bytes([data[3], data[4]]);
+        let original_network_id = u16::from_be_bytes([data[8], data[9]]);
         let mut pos = 11usize;
         let end = total - 4;
         let mut services = Vec::new();
@@ -179,7 +183,12 @@ impl DvbService {
                 descriptor_pos = next;
             }
             if !name.is_empty() {
-                services.push(Self { service_id, name });
+                services.push(Self {
+                    service_id,
+                    transport_stream_id,
+                    original_network_id,
+                    name,
+                });
             }
             pos = descriptor_end;
         }
@@ -453,6 +462,8 @@ mod tests {
             services,
             vec![DvbService {
                 service_id: 42,
+                transport_stream_id: 1,
+                original_network_id: 1,
                 name: "News HD".into()
             }]
         );
