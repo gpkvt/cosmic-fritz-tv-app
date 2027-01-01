@@ -10847,10 +10847,18 @@ async fn run_satip_stream(
         watch_ready.store(true, Ordering::Release);
     }
     if let Ok(mut entries) = satip_log.lock() {
+        let actual = lease.session().rtp_receive_buffer_bytes;
         entries.push(format!(
-            "RTP socket receive buffer: {} KiB actual (32 MiB requested by the app).",
-            lease.session().rtp_receive_buffer_bytes / 1024
+            "RTP socket receive buffer: {} KiB actual ({} MiB requested by the app).",
+            actual / 1024,
+            fritz_tv_core::satip::RTP_RECEIVE_BUFFER_BYTES / (1024 * 1024)
         ));
+        if let Some(warning) = fritz_tv_core::satip::receive_buffer_shortfall(
+            actual,
+            fritz_tv_core::satip::RTP_RECEIVE_BUFFER_BYTES,
+        ) {
+            entries.push(warning);
+        }
         entries.push(format!("Accepting RTP only from {expected_rtp} and RTCP only from {expected_rtcp}; other session packets will be discarded."));
     }
     if let Ok(mut slot) = progress.lock() {
