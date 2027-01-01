@@ -11114,14 +11114,15 @@ mod optional_timeshift_retention_regression_tests {
         assert!(init.contains("open_mandatory_fallback_timeshift_store().ok()"));
 
         let tune = APP_SOURCE
-            .split("let timeshift_configuration = if self.timeshift_extended_enabled")
+            .split("let timeshift_configuration = if reconnecting")
             .nth(1)
             .expect("channel tune must respect the extended-retention setting")
             .split("let timeshift_store = self.timeshift_store.clone();")
             .next()
             .expect("timeshift configuration block must be delimited");
+        assert!(tune.contains("else if self.timeshift_extended_active"));
         assert!(tune.contains("open_mandatory_fallback_timeshift_store()"));
-        assert!(tune.contains("else {\n                                    Ok(())"));
+        assert!(tune.contains("Ok(())"));
     }
 
     #[test]
