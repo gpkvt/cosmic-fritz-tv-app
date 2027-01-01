@@ -822,7 +822,9 @@ impl cosmic::Application for TvApp {
                         cosmic::theme::active().cosmic().accent_color().into();
                     let elapsed_label = if progress >= 0.12 {
                         widget::text::caption(duration_label(elapsed))
-                            .class(cosmic::theme::Text::from(contrasting_text_color(accent)))
+                            .class(cosmic::theme::Text::from(contrasting_text_color(
+                        cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
+                    )))
                     } else {
                         widget::text::caption("")
                     };
@@ -835,9 +837,7 @@ impl cosmic::Application for TvApp {
                         "−{}",
                         duration_label(remaining)
                     ))
-                    .class(cosmic::theme::Text::from(contrasting_text_color(
-                        cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
-                    )));
+                    .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
                     let time_labels = widget::row::with_capacity(2)
                         .push(
                             widget::container(remaining_label)
@@ -1200,9 +1200,7 @@ impl cosmic::Application for TvApp {
                     "−{}",
                     duration_label(remaining)
                 ))
-                .class(cosmic::theme::Text::from(contrasting_text_color(
-                    cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
-                )));
+                .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
                 let time_labels = widget::row::with_capacity(2)
                     .push(
                         widget::container(remaining_label)
