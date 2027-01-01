@@ -128,8 +128,7 @@ impl Store {
                  error TEXT,
                  created_at INTEGER NOT NULL DEFAULT (unixepoch())
              );
-             CREATE INDEX IF NOT EXISTS scheduled_recordings_due ON scheduled_recordings(status, starts_at);
-             ;"
+             CREATE INDEX IF NOT EXISTS scheduled_recordings_due ON scheduled_recordings(status, starts_at);"
         )?;
         let has_options: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name='options_json'",
