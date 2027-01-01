@@ -180,7 +180,8 @@ fn spawn_reader(
                     let mut first_data_at: Option<Instant> = None;
                     let mut initial_history_checked = false;
                     let mut initial_history_ready = false;
-                    let result = loop {
+
+                    loop {
                         if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
@@ -276,11 +277,11 @@ fn spawn_reader(
                             Some(Err(error)) => break Err(error),
                             None => thread::sleep(Duration::from_millis(5)),
                         }
-                    };
-                    result
+                    }
                 }
                 ReaderKind::Recording { input, cursor, externally_paused } => {
-                    let result = loop {
+
+                    loop {
                         if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) || externally_paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
@@ -314,13 +315,11 @@ fn spawn_reader(
                             Some(Err(error)) => break Err(error),
                             None => thread::sleep(Duration::from_millis(5)),
                         }
-                    };
-                    result
+                    }
                 }
             };
-            if let Err(error) = result {
-                if let Ok(mut slot) = worker_error.lock() { *slot = Some(error.to_string()); }
-            }
+            if let Err(error) = result
+                && let Ok(mut slot) = worker_error.lock() { *slot = Some(error.to_string()); }
         })
         .map_err(|error| PlaybackError::Pipeline(format!("transport-stream reader thread: {error}")))
 }

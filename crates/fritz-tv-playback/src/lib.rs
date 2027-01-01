@@ -239,17 +239,30 @@ fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
     });
 }
 
-fn count_appsink_buffers(
-    pad: &gst::Pad,
+/// Shared counters updated by a sink pad probe.
+struct SinkBufferCounters {
     counter: Arc<AtomicU64>,
     last_buffer_ns: Arc<AtomicU64>,
     last_pts_ns: Arc<AtomicU64>,
     last_duration_ns: Arc<AtomicU64>,
     last_running_time_ns: Arc<AtomicU64>,
     last_buffer_running_time_ns: Arc<AtomicU64>,
+}
+
+fn count_appsink_buffers(
+    pad: &gst::Pad,
+    counters: SinkBufferCounters,
     pipeline: gst::Pipeline,
     sample_every: u64,
 ) {
+    let SinkBufferCounters {
+        counter,
+        last_buffer_ns,
+        last_pts_ns,
+        last_duration_ns,
+        last_running_time_ns,
+        last_buffer_running_time_ns,
+    } = counters;
     let probe_pad = pad.clone();
     let sample_every = sample_every.max(1);
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
@@ -1311,14 +1324,16 @@ impl Player {
         if let Some(pad) = video_sink_element.static_pad("sink") {
             count_appsink_buffers(
                 &pad,
-                pipeline_counters.appsink_input.clone(),
-                pipeline_counters.appsink_last_buffer_ns.clone(),
-                pipeline_counters.appsink_last_pts_ns.clone(),
-                pipeline_counters.appsink_last_duration_ns.clone(),
-                pipeline_counters.appsink_last_running_time_ns.clone(),
-                pipeline_counters
-                    .appsink_last_buffer_running_time_ns
-                    .clone(),
+                SinkBufferCounters {
+                    counter: pipeline_counters.appsink_input.clone(),
+                    last_buffer_ns: pipeline_counters.appsink_last_buffer_ns.clone(),
+                    last_pts_ns: pipeline_counters.appsink_last_pts_ns.clone(),
+                    last_duration_ns: pipeline_counters.appsink_last_duration_ns.clone(),
+                    last_running_time_ns: pipeline_counters.appsink_last_running_time_ns.clone(),
+                    last_buffer_running_time_ns: pipeline_counters
+                        .appsink_last_buffer_running_time_ns
+                        .clone(),
+                },
                 pipeline.clone(),
                 1,
             );
@@ -1329,14 +1344,16 @@ impl Player {
         if let Some(pad) = audio_sink.static_pad("sink") {
             count_appsink_buffers(
                 &pad,
-                pipeline_counters.audio_sink_input.clone(),
-                pipeline_counters.audio_sink_last_buffer_ns.clone(),
-                pipeline_counters.audio_sink_last_pts_ns.clone(),
-                pipeline_counters.audio_sink_last_duration_ns.clone(),
-                pipeline_counters.audio_sink_last_running_time_ns.clone(),
-                pipeline_counters
-                    .audio_sink_last_buffer_running_time_ns
-                    .clone(),
+                SinkBufferCounters {
+                    counter: pipeline_counters.audio_sink_input.clone(),
+                    last_buffer_ns: pipeline_counters.audio_sink_last_buffer_ns.clone(),
+                    last_pts_ns: pipeline_counters.audio_sink_last_pts_ns.clone(),
+                    last_duration_ns: pipeline_counters.audio_sink_last_duration_ns.clone(),
+                    last_running_time_ns: pipeline_counters.audio_sink_last_running_time_ns.clone(),
+                    last_buffer_running_time_ns: pipeline_counters
+                        .audio_sink_last_buffer_running_time_ns
+                        .clone(),
+                },
                 pipeline.clone(),
                 16,
             );

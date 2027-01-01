@@ -124,6 +124,7 @@ The following earlier user requests were compared against the current source. Ke
 - [ ] **Playback acceptance:** verify audio-priority behavior, uninterrupted audio under video decode/render load, A/V sync, packet interruption recovery and stable live playback on DVB-C.
 
 ### Release gate
-- [ ] Run formatting, workspace checks, regression tests, Clippy and optimized build on the current main commit. The 2026-12-31 manual run at `fbed8b6` failed at `cargo fmt --check`; later changes have not yet been verified by CI.
+- [ ] Run formatting, workspace checks, regression tests, Clippy and optimized build on the current main commit. The 2026-12-31 manual run at `fbed8b6` failed at `cargo fmt --check`; later changes have not yet been verified by CI. Local run on 2027-01-01 (Ubuntu 24.04, Rust 1.100, based on `9c2d135`): formatting, workspace check, all regression tests, Clippy and the optimized build pass; CI confirmation and live FRITZ!Box validation remain outstanding.
+- [ ] Replace regression tests that search `app.rs` as text with behavioural tests; text searches break on refactoring and can match the test source itself.
 - [ ] Complete live FRITZ!Box runtime validation before claiming the audited features are complete.
 

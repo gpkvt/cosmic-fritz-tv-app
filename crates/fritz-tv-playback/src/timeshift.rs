@@ -547,7 +547,7 @@ fn segments_for_space(
     segment_bytes: u64,
     reserve_bytes: u64,
 ) -> Result<usize, TimeshiftError> {
-    if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
+    if segment_bytes < TS_PACKET_SIZE || !segment_bytes.is_multiple_of(TS_PACKET_SIZE) {
         return Err(TimeshiftError::InvalidConfig(
             "segment size must be a positive multiple of 188-byte TS packets",
         ));

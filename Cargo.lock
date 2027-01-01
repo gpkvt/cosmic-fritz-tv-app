@@ -1820,7 +1820,6 @@ dependencies = [
  "fritz-tv-playback",
  "fritz-tv-store",
  "futures-util",
- "gstreamer",
  "iced_runtime",
  "image",
  "libcosmic",

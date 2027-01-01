@@ -3573,17 +3573,16 @@ impl cosmic::Application for TvApp {
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
-                                    if self.timeshift_store.is_none() || !reconnecting {
-                                        if let Err(fallback_error) =
+                                    if (self.timeshift_store.is_none() || !reconnecting)
+                                        && let Err(fallback_error) =
                                             configure_mandatory_fallback_timeshift_store(
                                                 &mut self.timeshift_store,
                                             )
-                                        {
-                                            self.timeshift_store = None;
-                                            self.status = format!(
-                                                "Mandatory timeshift fallback unavailable: {fallback_error}"
-                                            );
-                                        }
+                                    {
+                                        self.timeshift_store = None;
+                                        self.status = format!(
+                                            "Mandatory timeshift fallback unavailable: {fallback_error}"
+                                        );
                                     }
                                 } else if !reconnecting {
                                     self.timeshift_extended_runtime_active
@@ -4234,15 +4233,13 @@ impl cosmic::Application for TvApp {
                     self.status = "DVB Teletext is available on DVB-C channels.".into();
                 } else {
                     self.teletext_visible = !self.teletext_visible;
-                    if let Some(player) = &self.player {
-                        if self.teletext_visible {
-                            player.set_teletext_page(
-                                self.teletext_page.parse::<u16>().unwrap_or(100),
-                            );
-                            let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
-                            player.set_teletext_subpage(subpage);
-                            player.set_teletext_transparent(self.teletext_transparent);
-                        }
+                    if let Some(player) = &self.player
+                        && self.teletext_visible
+                    {
+                        player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
+                        let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
+                        player.set_teletext_subpage(subpage);
+                        player.set_teletext_transparent(self.teletext_transparent);
                     }
                     self.status = if self.teletext_visible {
                         if self.player.as_ref().is_some_and(Player::is_plugin_active) {
@@ -7346,7 +7343,8 @@ impl TvApp {
                 .push(widget::text::body("Enable extended pause and rewind timeshift"))
                 .spacing(8).align_y(Alignment::Center))
             .push(if self.timeshift_extended_enabled {
-                let storage = widget::column::with_capacity(7)
+
+                widget::column::with_capacity(7)
                     .push(widget::row::with_capacity(2)
                         .push(widget::checkbox(!self.timeshift_ram).on_toggle(|enabled| Message::SetTimeshiftRam(!enabled)))
                         .push(widget::text::body("Enable disk-backed timeshift"))
@@ -7375,8 +7373,7 @@ impl TvApp {
                     }))
                     .push(widget::button::text("Apply timeshift storage settings")
                         .on_press(Message::ApplyTimeshiftSettings))
-                    .push(widget::text::caption("Extended retention settings apply on the next channel tune. The mandatory 3-second playback delay remains active."));
-                storage
+                    .push(widget::text::caption("Extended retention settings apply on the next channel tune. The mandatory 3-second playback delay remains active."))
             } else {
                 widget::column::with_capacity(2)
                     .push(widget::text::caption("Extended pause/rewind retention is off. DVB-C still uses the mandatory 3-second delayed playback path with a small bounded RAM buffer."))
@@ -7647,7 +7644,7 @@ fn video_uniform_bytes(
         0.0_f32,
     ];
     let mut bytes = [0u8; 32];
-    for (chunk, value) in bytes.chunks_exact_mut(4).zip(values) {
+    for (chunk, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
         chunk.copy_from_slice(&value.to_ne_bytes());
     }
     bytes
@@ -9581,7 +9578,7 @@ mod stream_recovery_decision_tests {
         assert!(
             stream_recovery_decision(
                 Duration::from_secs(4),
-                Some(Duration::from_secs(5)),
+                Some(Duration::from_secs(4)),
                 Some(Duration::from_secs(20)),
                 None
             )
@@ -9670,7 +9667,7 @@ mod stream_recovery_decision_tests {
         assert!(
             stream_recovery_decision(
                 Duration::from_secs(1),
-                Some(Duration::from_secs(10)),
+                Some(Duration::from_secs(1)),
                 Some(Duration::from_secs(20)),
                 None
             )
@@ -11731,8 +11728,10 @@ mod video_adjustment_tests {
         let bytes = video_uniform_bytes(1.25, 1.777, true, adjustments);
         assert_eq!(bytes.len(), 32);
         let values: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_ne_bytes(*chunk))
             .collect();
         assert_eq!(values, vec![1.25, 1.777, 1.0, 1.5, 0.1, 1.2, 0.9, 0.0]);
     }
@@ -11793,28 +11792,34 @@ mod shared_tab_video_regression_tests {
 mod optional_timeshift_retention_regression_tests {
     const APP_SOURCE: &str = include_str!("app.rs");
 
+    /// Compare source structure without depending on rustfmt line breaks.
+    fn compact(source: &str) -> String {
+        source
+            .split_whitespace()
+            .collect::<String>()
+            .replace(",)", ")")
+    }
+
     #[test]
     fn mandatory_playback_store_is_available_when_extended_retention_is_disabled() {
         let init = APP_SOURCE
             .split("let timeshift_store = if timeshift_extended_enabled")
             .nth(1)
             .expect("timeshift startup must select its store");
-        assert!(init.contains("open_mandatory_fallback_timeshift_store().ok()"));
+        assert!(compact(init).contains(&compact("open_mandatory_fallback_timeshift_store().ok()")));
 
         let tune = APP_SOURCE
-            .split("let timeshift_configuration = if reconnecting")
+            .split("let timeshift_configuration =")
             .nth(1)
             .expect("channel tune must respect the extended-retention setting")
             .split("let mut timeshift_store = self.timeshift_store.clone();")
             .next()
             .expect("timeshift configuration block must be delimited");
-        assert!(tune.contains("else if self.timeshift_extended_active"));
-        assert!(
-            tune.contains(
-                "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
-            )
-        );
-        assert!(tune.contains("Ok(())"));
+        assert!(compact(tune).contains(&compact("else if self.timeshift_extended_active")));
+        assert!(compact(tune).contains(&compact(
+            "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
+        )));
+        assert!(compact(tune).contains(&compact("Ok(())")));
     }
 
     #[test]
@@ -11826,9 +11831,9 @@ mod optional_timeshift_retention_regression_tests {
             .split("match start_result")
             .next()
             .expect("engine startup selection must be delimited");
-        assert!(start.contains("TimeshiftCursor::at_oldest(store.clone())"));
-        assert!(start.contains("player.play_timeshift_vlc"));
-        assert!(start.contains("player.play_timeshift_gstreamer"));
+        assert!(compact(start).contains(&compact("TimeshiftCursor::at_oldest(store.clone())")));
+        assert!(compact(start).contains(&compact("player.play_timeshift_vlc")));
+        assert!(compact(start).contains(&compact("player.play_timeshift_gstreamer")));
     }
 
     #[test]
@@ -11840,30 +11845,28 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n            Message::")
             .next()
             .expect("timeshift apply handler must be delimited");
-        assert!(
-            apply.contains(
-                "self.timeshift_extended_pending = Some(self.timeshift_extended_enabled)"
-            )
-        );
+        assert!(compact(apply).contains(&compact(
+            "self.timeshift_extended_pending = Some(self.timeshift_extended_enabled)"
+        )));
 
         let tune = APP_SOURCE
             .split("if !reconnecting\n                                    && let Some(enabled) = self.timeshift_extended_pending.take()")
             .nth(1)
             .expect("pending timeshift settings must be applied on a new channel tune");
-        assert!(tune.contains("self.timeshift_extended_active = enabled;"));
+        assert!(compact(tune).contains(&compact("self.timeshift_extended_active = enabled;")));
     }
 
     #[test]
     fn reconnect_preserves_the_active_timeshift_store_until_a_real_channel_tune() {
         let tune = APP_SOURCE
-            .split("let timeshift_configuration = if reconnecting")
+            .split("let timeshift_configuration =")
             .nth(1)
             .expect("reconnect path must preserve the active timeshift store")
             .split("if let Err(error) = timeshift_configuration")
             .next()
             .expect("timeshift configuration block must be delimited");
-        assert!(tune.contains("&& self.timeshift_store.is_some()"));
-        assert!(tune.contains("even if the user has staged new settings"));
+        assert!(compact(tune).contains(&compact("&& self.timeshift_store.is_some()")));
+        assert!(compact(tune).contains(&compact("even if the user has staged new settings")));
     }
 
     #[test]
@@ -11872,19 +11875,23 @@ mod optional_timeshift_retention_regression_tests {
             .split("if writer.capture_stopped()")
             .nth(1)
             .expect("runtime writer failure must be detected")
-            .split("\n                }")
+            .split("for ts_packet in transport_stream")
             .next()
             .expect("runtime writer recovery block must be delimited");
-        assert!(monitor.contains("writer.storage_failed()"));
-        assert!(monitor.contains("stale_writer_session = true"));
-        assert!(monitor.contains("if stale_writer_session"));
-        assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
-        assert!(monitor.contains("store.reconfigure_detached("));
-        assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"));
-        assert!(
-            monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)")
-        );
-        assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
+        assert!(compact(monitor).contains(&compact("writer.storage_failed()")));
+        assert!(compact(monitor).contains(&compact("stale_writer_session = true")));
+        assert!(compact(monitor).contains(&compact("if stale_writer_session")));
+        assert!(compact(monitor).contains(&compact(
+            "timeshift_extended_runtime_active.load(Ordering::Acquire)"
+        )));
+        assert!(compact(monitor).contains(&compact("store.reconfigure_detached(")));
+        assert!(compact(monitor).contains(&compact(
+            "TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"
+        )));
+        assert!(compact(monitor).contains(&compact(
+            "timeshift_extended_runtime_active.store(false, Ordering::Release)"
+        )));
+        assert!(compact(monitor).contains(&compact("Mandatory 3-second timeshift writer stopped")));
     }
 
     #[test]
@@ -11896,14 +11903,16 @@ mod optional_timeshift_retention_regression_tests {
             .split("// DVB-C always uses the delayed MPEG-TS timeshift path.")
             .next()
             .expect("writer fallback block must be delimited");
+        assert!(compact(fallback).contains(&compact(
+            "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
+        )));
         assert!(
-            fallback.contains(
-                "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
-            )
+            compact(fallback).contains(&compact("TimeshiftWriter::spawn(store.clone(), 2048)"))
         );
-        assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
-        assert!(fallback.contains("self.timeshift_extended_active = false"));
-        assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
+        assert!(compact(fallback).contains(&compact("self.timeshift_extended_active = false")));
+        assert!(
+            compact(fallback).contains(&compact("self.timeshift_extended_pending = Some(true)"))
+        );
     }
 
     #[test]
@@ -11913,7 +11922,7 @@ mod optional_timeshift_retention_regression_tests {
             .next()
             .expect("playback UI source must be available");
         assert_eq!(
-            playback_ui.matches("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()").count(),
+            compact(playback_ui).matches(&compact("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()")).count(),
             2,
             "both playback bars must allow resuming after extended storage fallback",
         );
@@ -11924,14 +11933,18 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n            Message::")
             .next()
             .expect("playback pause handler must be delimited");
-        assert!(pause.contains("&& !self.playback_paused"));
+        assert!(compact(pause).contains(&compact("&& !self.playback_paused")));
     }
 
     #[test]
     fn extended_retention_is_explicitly_optional_in_settings() {
-        assert!(APP_SOURCE.contains("Enable extended pause and rewind timeshift"));
-        assert!(APP_SOURCE.contains("Mandatory 3-second delayed playback is always active"));
-        assert!(APP_SOURCE.contains("Extended pause/rewind retention is off"));
+        assert!(
+            compact(APP_SOURCE).contains(&compact("Enable extended pause and rewind timeshift"))
+        );
+        assert!(compact(APP_SOURCE).contains(&compact(
+            "Mandatory 3-second delayed playback is always active"
+        )));
+        assert!(compact(APP_SOURCE).contains(&compact("Extended pause/rewind retention is off")));
     }
 
     #[test]
@@ -11943,7 +11956,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift control helper must be delimited");
-        assert!(controls.contains("!self.timeshift_extended_is_active()"));
+        assert!(compact(controls).contains(&compact("!self.timeshift_extended_is_active()")));
 
         let active = APP_SOURCE
             .split("fn timeshift_is_active")
@@ -11952,8 +11965,10 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift activity helper must be delimited");
-        assert!(active.contains("!self.playback_active || self.recording_playback_active"));
-        assert!(!active.contains("timeshift_extended_is_active"));
+        assert!(compact(active).contains(&compact(
+            "!self.playback_active || self.recording_playback_active"
+        )));
+        assert!(!compact(active).contains(&compact("timeshift_extended_is_active")));
         for method in [
             "seek_timeshift(",
             "seek_timeshift_start(",
@@ -11967,9 +11982,11 @@ mod optional_timeshift_retention_regression_tests {
                 .split("\n    fn ")
                 .next()
                 .expect("timeshift seek handler must be delimited");
-            assert!(handler.contains("if !self.timeshift_extended_is_active()"));
+            assert!(compact(handler).contains(&compact("if !self.timeshift_extended_is_active()")));
         }
-        assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
+        assert!(compact(APP_SOURCE).contains(&compact(
+            "Pause and rewind require extended timeshift retention"
+        )));
     }
 
     #[test]
@@ -11981,8 +11998,10 @@ mod optional_timeshift_retention_regression_tests {
             .split("\nfn open_timeshift_store")
             .next()
             .expect("mandatory fallback helper must be delimited");
-        assert!(helper.contains("existing.reconfigure_detached(DIRECTORY, SEGMENT_BYTES, 2)"));
-        assert!(!helper.contains("TimeshiftStore::open(DIRECTORY"));
+        assert!(compact(helper).contains(&compact(
+            "existing.reconfigure_detached(DIRECTORY, SEGMENT_BYTES, 2)"
+        )));
+        assert!(!compact(helper).contains(&compact("TimeshiftStore::open(DIRECTORY")));
     }
 
     #[test]
@@ -12000,8 +12019,8 @@ mod optional_timeshift_retention_regression_tests {
             .split("\nfn open_timeshift_store")
             .next()
             .expect("fallback store function must be delimited");
-        assert!(fallback.contains("188 * 70_000"));
-        assert!(fallback.contains("\n        2,"));
-        assert!(!fallback.contains("validate_timeshift_disk_capacity"));
+        assert!(compact(fallback).contains(&compact("188 * 70_000")));
+        assert!(compact(fallback).contains(&compact("188 * 70_000, 2)")));
+        assert!(!compact(fallback).contains(&compact("validate_timeshift_disk_capacity")));
     }
 }

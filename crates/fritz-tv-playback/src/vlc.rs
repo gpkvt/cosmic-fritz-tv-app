@@ -1052,9 +1052,7 @@ impl VlcPlayer {
             let Ok(stream) = stream.try_lock() else {
                 return None;
             };
-            let Some(capture_started_at) = stream.capture_started_at else {
-                return None;
-            };
+            let capture_started_at = stream.capture_started_at?;
             let window = stream.cursor.window().ok()?;
             let bitrate = stream
                 .bitrate_bits_per_second
@@ -1669,34 +1667,33 @@ unsafe extern "C" fn video_lock(opaque: *mut c_void, planes: *mut *mut c_void) -
     // Prefer a free UI-facing buffer. The published-frame lock prevents a
     // concurrent snapshot from retaining the current frame between the
     // refcount check and acquisition of its write lock.
-    if let Ok(published) = shared.published.try_lock() {
-        if let Ok(buffers) = shared.buffers.try_lock() {
-            let latest = published.latest.as_ref().map(|frame| &frame.pixels);
-            for buffer in buffers.iter() {
-                if latest.is_some_and(|latest| Arc::ptr_eq(latest, buffer))
-                    || !callback_buffer_reusable(buffer)
-                {
-                    continue;
-                }
-                let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> = match buffer.try_write()
-                {
-                    Ok(guard) => guard,
-                    Err(_) => continue,
-                };
-                // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
-                let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
-                    unsafe { std::mem::transmute(guard) };
-                unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
-                return Box::into_raw(Box::new(CallbackFrame {
-                    buffer: buffer.clone(),
-                    _guard: guard,
-                    width,
-                    height,
-                    stride,
-                    publish: true,
-                }))
-                .cast();
+    if let Ok(published) = shared.published.try_lock()
+        && let Ok(buffers) = shared.buffers.try_lock()
+    {
+        let latest = published.latest.as_ref().map(|frame| &frame.pixels);
+        for buffer in buffers.iter() {
+            if latest.is_some_and(|latest| Arc::ptr_eq(latest, buffer))
+                || !callback_buffer_reusable(buffer)
+            {
+                continue;
             }
+            let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> = match buffer.try_write() {
+                Ok(guard) => guard,
+                Err(_) => continue,
+            };
+            // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
+            let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
+                unsafe { std::mem::transmute(guard) };
+            unsafe { *planes = guard.as_mut_ptr() as *mut c_void };
+            return Box::into_raw(Box::new(CallbackFrame {
+                buffer: buffer.clone(),
+                _guard: guard,
+                width,
+                height,
+                stride,
+                publish: true,
+            }))
+            .cast();
         }
     }
 

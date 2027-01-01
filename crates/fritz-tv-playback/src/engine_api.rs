@@ -178,6 +178,9 @@ pub trait EngineProcessorSession: Send {
     fn stop(&mut self);
 }
 
+/// Input sink and lifecycle handle of a started processing stage.
+pub type StartedProcessor = (Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>);
+
 /// A processing plugin accepts selected media types and publishes zero or
 /// more output types to the next graph stage. The returned input sink must
 /// publish nonblocking; expensive work belongs on a bounded worker queue.
@@ -190,7 +193,7 @@ pub trait EngineProcessorPlugin: Send + Sync {
         &self,
         output: Arc<dyn EngineOutputSink>,
         cancelled: Arc<AtomicBool>,
-    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError>;
+    ) -> Result<StartedProcessor, PlaybackError>;
 }
 
 pub fn cancellation_requested(cancelled: &AtomicBool) -> bool {
@@ -209,6 +212,8 @@ impl EngineOutput {
     }
 }
 
+type OutputTarget = (EngineOutputKind, Arc<dyn EngineOutputSink>);
+
 /// A nonblocking fan-out router for composed engine pipelines.
 ///
 /// Multiple consumers can subscribe to the same output kind, so one decoded
@@ -217,7 +222,7 @@ impl EngineOutput {
 /// Each target is responsible for bounded queues and dropping stale work.
 #[derive(Default)]
 pub struct EngineOutputRouter {
-    targets: std::sync::Mutex<Arc<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>>,
+    targets: std::sync::Mutex<Arc<Vec<OutputTarget>>>,
 }
 
 impl EngineOutputRouter {
