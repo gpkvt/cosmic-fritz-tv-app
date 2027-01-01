@@ -1016,6 +1016,44 @@ mod tests {
     }
 
     #[test]
+    fn writer_starts_a_new_range_after_a_queue_discontinuity() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
+        let writer = TimeshiftWriter::spawn(store.clone(), 8).unwrap();
+        assert!(writer.try_append(1, &[1; 188]).unwrap());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while store.window().unwrap().live_offset < 188
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let before = store.window().unwrap().live_offset;
+        assert_eq!(before, 188);
+
+        assert!(writer.queue.try_push_latest(TimeshiftChunk {
+            bytes: vec![2; 188],
+            discontinuity_before: true,
+        }).unwrap());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while store.window().unwrap().live_offset < before + 188
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, before);
+        assert_eq!(window.live_offset, before + 188);
+        let mut output = vec![0; 188];
+        store.read_at(before, &mut output).unwrap();
+        assert_eq!(output, vec![2; 188]);
+
+        drop(writer);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn writer_gap_resets_retained_range_without_resetting_absolute_offsets() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
