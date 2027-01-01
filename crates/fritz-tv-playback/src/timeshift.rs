@@ -103,9 +103,9 @@ impl TimeshiftStore {
         }
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
-        if unlimited {
-            remove_segment_files(&directory)?;
-        }
+        // A newly opened store starts with an empty in-memory segment map;
+        // old segment files cannot be resumed and would only consume capacity.
+        remove_segment_files(&directory)?;
         let state = State {
             directory,
             segment_bytes,
@@ -868,21 +868,13 @@ impl TimeshiftWriter {
                     }
 
                     batch.clear();
+                    let mut reset_before_batch = false;
                     while batch.len() < BATCH_BYTES {
                         let Some(chunk) = chunks.pop_front() else {
                             break;
                         };
                         if batch.is_empty() {
-                            if chunk.discontinuity_before {
-                                if let Err(error) = store.reset_after_writer_gap() {
-                                    if let Ok(mut slot) = worker_error.lock() {
-                                        *slot = Some(format!("timeshift reset after queue loss failed: {error}"));
-                                    }
-                                    worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
-                                    worker_stopped.store(true, std::sync::atomic::Ordering::Release);
-                                    return;
-                                }
-                            }
+                            reset_before_batch = chunk.discontinuity_before;
                         } else if chunk.discontinuity_before {
                             chunks.push_front(chunk);
                             break;
@@ -890,6 +882,20 @@ impl TimeshiftWriter {
                         batch.extend_from_slice(&chunk.bytes);
                     }
                     drop(chunks);
+
+                    // Filesystem cleanup must not hold the producer queue lock:
+                    // RTP reception uses try_lock and would otherwise discard
+                    // every packet arriving during a slow directory operation.
+                    if reset_before_batch
+                        && let Err(error) = store.reset_after_writer_gap()
+                    {
+                        if let Ok(mut slot) = worker_error.lock() {
+                            *slot = Some(format!("timeshift reset after queue loss failed: {error}"));
+                        }
+                        worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
+                        worker_stopped.store(true, std::sync::atomic::Ordering::Release);
+                        return;
+                    }
 
                     match store.append_for_generation(generation, &batch) {
                         Ok(_) => {
@@ -974,6 +980,22 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("fritz-tv-timeshift-{id}"))
+    }
+
+    #[test]
+    fn opening_store_removes_unresumable_segment_files_from_previous_runs() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(segment_path(&dir, 0), [1; 188]).unwrap();
+        fs::write(segment_path(&dir, 511), [2; 188]).unwrap();
+        fs::write(dir.join("keep.txt"), b"diagnostic").unwrap();
+
+        let _store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
+
+        assert!(!segment_path(&dir, 0).exists());
+        assert!(!segment_path(&dir, 511).exists());
+        assert!(dir.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
