@@ -251,7 +251,7 @@ fn count_appsink_buffers(
     let sample_every = sample_every.max(1);
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
         let count = counter.fetch_add(1, Ordering::Relaxed);
-        if count % sample_every != 0 {
+        if !count.is_multiple_of(sample_every) {
             return gst::PadProbeReturn::Ok;
         }
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
@@ -1549,8 +1549,10 @@ impl Player {
             return;
         }
         if self.using_vlc {
-            if let Some(session) = &self.vlc_session {
-                if let Ok(mut session) = session.lock() { let _ = session.set_volume(volume); }
+            if let Some(session) = &self.vlc_session
+                && let Ok(mut session) = session.lock()
+            {
+                let _ = session.set_volume(volume);
             }
             return;
         }
@@ -1568,8 +1570,10 @@ impl Player {
             return;
         }
         if self.using_vlc {
-            if let Some(session) = &self.vlc_session {
-                if let Ok(mut session) = session.lock() { let _ = session.set_muted(muted); }
+            if let Some(session) = &self.vlc_session
+                && let Ok(mut session) = session.lock()
+            {
+                let _ = session.set_muted(muted);
             }
             return;
         }
@@ -1804,8 +1808,10 @@ impl Player {
             return;
         }
         if self.using_vlc {
-            if let Some(session) = &self.vlc_session {
-                if let Ok(mut session) = session.lock() { session.set_teletext_page(page); }
+            if let Some(session) = &self.vlc_session
+                && let Ok(mut session) = session.lock()
+            {
+                session.set_teletext_page(page);
             }
             return;
         }
