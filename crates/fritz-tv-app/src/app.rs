@@ -9574,7 +9574,7 @@ fn open_mandatory_fallback_timeshift_store() -> Result<TimeshiftStore, String> {
     // independent of optional extended pause/rewind retention.
     TimeshiftStore::open(
         "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
-        188 * 360_000,
+        188 * 70_000,
         2,
     )
     .map_err(|error| error.to_string())
@@ -11267,7 +11267,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\nfn open_timeshift_store")
             .next()
             .expect("fallback store function must be delimited");
-        assert!(fallback.contains("188 * 360_000"));
+        assert!(fallback.contains("188 * 70_000"));
         assert!(fallback.contains("\n        2,"));
         assert!(!fallback.contains("validate_timeshift_disk_capacity"));
     }
