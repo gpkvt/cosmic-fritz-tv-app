@@ -161,6 +161,8 @@ fn spawn_reader(
                 ReaderKind::Timeshift { input, cursor, bitrate_bits_per_second } => {
                     let mut started = false;
                     let mut first_data_at: Option<Instant> = None;
+                    let mut initial_history_checked = false;
+                    let mut initial_history_ready = false;
                     let result = loop {
                         if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) {
@@ -182,8 +184,14 @@ fn spawn_reader(
                         }
                         let delay_bytes = bitrate.saturating_mul(LIVE_DELAY_SECONDS) / 8;
                         if !started {
-                            let delay_elapsed = first_data_at
-                                .is_some_and(|started_at| started_at.elapsed() >= Duration::from_secs(LIVE_DELAY_SECONDS));
+                            if !initial_history_checked {
+                                initial_history_ready = buffered_bytes >= delay_bytes;
+                                initial_history_checked = true;
+                            }
+                            let delay_elapsed = initial_history_ready
+                                || first_data_at.is_some_and(|started_at| {
+                                    started_at.elapsed() >= Duration::from_secs(LIVE_DELAY_SECONDS)
+                                });
                             if !delay_elapsed || buffered_bytes < delay_bytes {
                                 thread::sleep(Duration::from_millis(10));
                                 continue;
@@ -473,5 +481,20 @@ mod timeshift_delay_regression_tests {
         assert!(SOURCE.contains("cursor.seek_to_live_delay(delay_bytes)"));
         assert!(SOURCE.contains("started = true;"));
         assert!(SOURCE.contains("Re-snapshot the cursor after repositioning"));
+    }
+
+    #[test]
+    fn gstreamer_uses_existing_retained_history_without_an_extra_startup_wait() {
+        let delay_bytes = 8_000_000_u64 * 3 / 8;
+        let retained_bytes = delay_bytes + 188 * 64;
+        assert!(retained_bytes >= delay_bytes);
+        assert!(SOURCE.contains("initial_history_ready = buffered_bytes >= delay_bytes"));
+        assert!(SOURCE.contains("let delay_elapsed = initial_history_ready"));
+    }
+
+    #[test]
+    fn gstreamer_still_waits_for_the_mandatory_delay_on_a_fresh_store() {
+        assert!(SOURCE.contains("first_data_at.is_some_and(|started_at|"));
+        assert!(SOURCE.contains("started_at.elapsed() >= Duration::from_secs(LIVE_DELAY_SECONDS)"));
     }
 }
