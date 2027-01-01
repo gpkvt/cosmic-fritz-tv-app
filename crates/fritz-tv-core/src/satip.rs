@@ -719,6 +719,9 @@ pub struct TunerPool {
     server: SocketAddr,
     timeout: Duration,
     permits: Arc<Semaphore>,
+    // Serializes permit acquisition so secondary leases cannot race a primary tune
+    // for the final reserved frontend.
+    allocation: Arc<tokio::sync::Mutex<()>>,
     available_ports: Arc<Mutex<Vec<u16>>>,
     capacity: usize,
 }
@@ -759,6 +762,7 @@ impl TunerPool {
             server,
             timeout: Duration::from_secs(5),
             permits: Arc::new(Semaphore::new(max_tuners)),
+            allocation: Arc::new(tokio::sync::Mutex::new(())),
             available_ports: Arc::new(Mutex::new(ports)),
             capacity: max_tuners,
         })
@@ -775,6 +779,7 @@ impl TunerPool {
     }
 
     pub async fn tune(&self, params: &DvbCParams) -> Result<TunerLease, SatIpError> {
+        let allocation = self.allocation.lock().await;
         let permit = self
             .permits
             .clone()
@@ -791,6 +796,7 @@ impl TunerPool {
         // cancelled (for example, by a rapid channel change), Drop returns the
         // port instead of permanently shrinking the pool.
         let reservation = PortReservation::new(port, self.available_ports.clone());
+        drop(allocation);
 
         let mut target = SatIpTarget::new(self.server, port);
         target.timeout = self.timeout;
@@ -804,9 +810,14 @@ impl TunerPool {
         })
     }
 
-    /// Acquire a tuner only when one is immediately idle. Background tasks use
-    /// this so they never queue ahead of, or interrupt, interactive playback.
+    /// Acquire a tuner for secondary/background work only when immediately idle,
+    /// always leaving one frontend available for primary live playback.
+    /// The allocation lock makes the spare-slot check atomic with primary acquisition.
     pub async fn try_tune(&self, params: &DvbCParams) -> Result<Option<TunerLease>, SatIpError> {
+        let allocation = self.allocation.lock().await;
+        if self.permits.available_permits() <= 1 {
+            return Ok(None);
+        }
         let permit = match self.permits.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(tokio::sync::TryAcquireError::NoPermits) => return Ok(None),
@@ -821,6 +832,7 @@ impl TunerPool {
             .pop()
             .ok_or_else(|| SatIpError::Protocol("tuner port allocator is empty".into()))?;
         let reservation = PortReservation::new(port, self.available_ports.clone());
+        drop(allocation);
         let mut target = SatIpTarget::new(self.server, port);
         target.timeout = self.timeout;
         let session = RtspSession::tune(target, params).await?;
