@@ -1857,6 +1857,28 @@ impl Player {
         if let Some(session) = &self.gstreamer_session {
             return session.lock().map(|session| session.engine_diagnostics()).unwrap_or_default();
         }
+        if self.using_vlc {
+            let report_due = self
+                .last_pipeline_report
+                .lock()
+                .map(|mut last| {
+                    if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
+                        *last = Some(Instant::now());
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if !report_due {
+                return Vec::new();
+            }
+            return self.vlc_session
+                .as_ref()
+                .and_then(|session| session.lock().ok())
+                .map(|session| session.engine_diagnostics())
+                .unwrap_or_default();
+        }
         let mut entries = self
             .diagnostics
             .lock()
