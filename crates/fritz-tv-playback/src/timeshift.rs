@@ -822,8 +822,8 @@ impl TimeshiftWriter {
         self.stopped.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// True only when the writer stopped because the backing store returned
-    /// an I/O error. Stale generations are normal during channel replacement.
+    /// True only when the backing store failed with an I/O or lock error.
+    /// Stale generations are normal during channel replacement.
     pub fn storage_failed(&self) -> bool {
         self.storage_failed.load(std::sync::atomic::Ordering::Acquire)
     }
