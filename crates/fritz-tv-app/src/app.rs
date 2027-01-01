@@ -10438,6 +10438,7 @@ async fn run_satip_stream(
                 // missing chunks remain local discontinuities and do not erase
                 // previously captured rewind history.
                 let mut stopped_writer_error = None;
+                let mut stale_writer_session = false;
                 if let Some(writer) = &timeshift_writer {
                     // Store the MPEG-TS payloads in RTP sequence order rather
                     // than UDP arrival order. A gap drops only missing payloads;
@@ -10489,14 +10490,24 @@ async fn run_satip_stream(
                     // a failed optional writer is switched to RAM immediately
                     // instead of waiting for the two-second diagnostics interval.
                     if writer.capture_stopped() {
-                        stopped_writer_error = Some(
-                            writer
-                                .last_error()
-                                .ok()
-                                .flatten()
-                                .unwrap_or_else(|| "writer stopped unexpectedly".into())
-                        );
+                        if writer.io_failed() {
+                            stopped_writer_error = Some(
+                                writer
+                                    .last_error()
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_else(|| "writer stopped after an I/O error".into())
+                            );
+                        } else {
+                            // A stale generation is expected when a channel
+                            // session is being replaced; it must not trigger a
+                            // fallback that would disrupt the new writer.
+                            stale_writer_session = true;
+                        }
                     }
+                }
+                if stale_writer_session {
+                    return Ok(());
                 }
                 if let Some(reason) = stopped_writer_error {
                     if timeshift_extended_runtime_active.load(Ordering::Acquire) {
@@ -11304,6 +11315,9 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n                }")
             .next()
             .expect("runtime writer recovery block must be delimited");
+        assert!(monitor.contains("writer.io_failed()"));
+        assert!(monitor.contains("stale_writer_session = true"));
+        assert!(monitor.contains("if stale_writer_session"));
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
         assert!(monitor.contains("store.reconfigure_detached("));
         assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"));
