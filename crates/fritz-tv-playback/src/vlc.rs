@@ -1374,7 +1374,7 @@ fn timeshift_seek_target(
         // Demuxers may probe/seek to byte zero immediately after opening the
         // stream, before the initial three-second window has accumulated.
         // Accept only that initial position; timeshift_read still blocks until
-        // both the wall-clock age and byte-distance requirements are met.
+        // the capture has aged three seconds and the delayed byte edge is readable.
         return (logical_offset == 0).then_some(stream_start_offset.max(oldest_offset));
     };
     let target = requested.max(oldest_offset).min(delayed_live_edge);
