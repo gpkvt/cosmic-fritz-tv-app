@@ -12,8 +12,6 @@ pub enum StoreError {
     Metadata(#[from] serde_json::Error),
     #[error("invalid stored channel URL: {0}")]
     Url(#[from] url::ParseError),
-    #[error("invalid saved layout: {0}")]
-    InvalidLayout(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,70 +38,6 @@ pub struct ScheduledRecording {
     pub status: String,
     pub recording_path: Option<String>,
     pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedLayout {
-    pub id: i64,
-    pub name: String,
-    /// Versioned JSON owned by the application layer; the store preserves it verbatim.
-    pub layout_json: String,
-    pub updated_at: i64,
-}
-
-/// Version 1 of the persisted 1–4 channel multiview layout format.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiViewLayout {
-    pub channel_ids: Vec<String>,
-}
-
-impl MultiViewLayout {
-    pub const VERSION: u64 = 1;
-    pub const MAX_CHANNELS: usize = 4;
-
-    pub fn new(channel_ids: Vec<String>) -> Result<Self, StoreError> {
-        if channel_ids.is_empty()
-            || channel_ids.len() > Self::MAX_CHANNELS
-            || channel_ids.iter().any(|id| id.trim().is_empty())
-        {
-            return Err(StoreError::InvalidLayout(
-                "a multiview layout must contain one to four non-empty channel IDs".into(),
-            ));
-        }
-        let mut unique = std::collections::HashSet::with_capacity(channel_ids.len());
-        if channel_ids.iter().any(|id| !unique.insert(id)) {
-            return Err(StoreError::InvalidLayout(
-                "a channel may appear only once in a multiview layout".into(),
-            ));
-        }
-        Ok(Self { channel_ids })
-    }
-
-    fn to_json(&self) -> Result<String, StoreError> {
-        Ok(serde_json::json!({
-            "version": Self::VERSION,
-            "channel_ids": &self.channel_ids,
-        }).to_string())
-    }
-
-    fn from_json(json: &str) -> Result<Self, StoreError> {
-        let value: serde_json::Value = serde_json::from_str(json)?;
-        if value.get("version").and_then(serde_json::Value::as_u64) != Some(Self::VERSION) {
-            return Err(StoreError::InvalidLayout("unsupported multiview layout version".into()));
-        }
-        let channel_ids = value
-            .get("channel_ids")
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| StoreError::InvalidLayout("missing channel_ids array".into()))?
-            .iter()
-            .map(|value| {
-                value.as_str().map(str::to_owned).ok_or_else(|| {
-                    StoreError::InvalidLayout("channel IDs must be strings".into())
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Self::new(channel_ids)
-    }
 }
 
 pub struct Store {
@@ -195,12 +129,7 @@ impl Store {
                  created_at INTEGER NOT NULL DEFAULT (unixepoch())
              );
              CREATE INDEX IF NOT EXISTS scheduled_recordings_due ON scheduled_recordings(status, starts_at);
-             CREATE TABLE IF NOT EXISTS layouts (
-                 id INTEGER PRIMARY KEY,
-                 name TEXT NOT NULL UNIQUE,
-                 layout_json TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-             );"
+             ;"
         )?;
         let has_options: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('channels') WHERE name='options_json'",
@@ -858,92 +787,7 @@ impl Store {
         Ok(())
     }
 
-    /// Save a named layout, replacing its contents when the name already exists.
-    /// The application layer owns the versioned layout schema; validate JSON here
-    /// so corrupt state can never be written to the persistent layout table.
-    pub fn save_layout(&self, name: &str, layout_json: &str) -> Result<(), StoreError> {
-        let _: serde_json::Value = serde_json::from_str(layout_json)?;
-        self.connection.execute(
-            "INSERT INTO layouts(name, layout_json, updated_at)
-             VALUES (?1, ?2, unixepoch())
-             ON CONFLICT(name) DO UPDATE SET
-                 layout_json=excluded.layout_json,
-                 updated_at=unixepoch()",
-            params![name, layout_json],
-        )?;
-        Ok(())
-    }
 
-    /// Load saved layouts in stable alphabetical order.
-    pub fn load_layouts(&self) -> Result<Vec<SavedLayout>, StoreError> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, name, layout_json, updated_at FROM layouts ORDER BY name COLLATE NOCASE, id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(SavedLayout {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                layout_json: row.get(2)?,
-                updated_at: row.get(3)?,
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
-    }
-
-    /// Load one saved layout by its unique name.
-    pub fn load_layout(&self, name: &str) -> Result<Option<SavedLayout>, StoreError> {
-        self.connection
-            .query_row(
-                "SELECT id, name, layout_json, updated_at FROM layouts WHERE name=?1",
-                [name],
-                |row| {
-                    Ok(SavedLayout {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                        layout_json: row.get(2)?,
-                        updated_at: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(StoreError::from)
-    }
-
-    /// Rename a saved layout without changing its stable database ID or contents.
-    pub fn rename_layout(&self, old_name: &str, new_name: &str) -> Result<bool, StoreError> {
-        let changed = self.connection.execute(
-            "UPDATE layouts SET name=?2, updated_at=unixepoch() WHERE name=?1",
-            params![old_name, new_name],
-        )?;
-        Ok(changed != 0)
-    }
-
-    /// Delete a saved layout by name.
-    pub fn delete_layout(&self, name: &str) -> Result<bool, StoreError> {
-        let deleted = self
-            .connection
-            .execute("DELETE FROM layouts WHERE name=?1", [name])?;
-        Ok(deleted != 0)
-    }
-
-    /// Persist a validated 1–4 channel multiview layout using the current schema.
-    pub fn save_multiview_layout(
-        &self,
-        name: &str,
-        layout: &MultiViewLayout,
-    ) -> Result<(), StoreError> {
-        self.save_layout(name, &layout.to_json()?)
-    }
-
-    /// Load and validate a saved multiview layout before it can be restored.
-    pub fn load_multiview_layout(
-        &self,
-        name: &str,
-    ) -> Result<Option<MultiViewLayout>, StoreError> {
-        self.load_layout(name)?
-            .map(|saved| MultiViewLayout::from_json(&saved.layout_json))
-            .transpose()
-    }
 }
 
 fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
@@ -1012,65 +856,6 @@ mod tests {
         assert_eq!(store.channel_count().unwrap(), 0);
     }
 
-    #[test]
-    fn saved_layouts_can_be_created_loaded_renamed_and_deleted() {
-        let store = Store::in_memory().unwrap();
-        let first = r#"{"version":1,"channels":["news","sports"]}"#;
-
-        store.save_layout("Evening", first).unwrap();
-        let saved = store.load_layout("Evening").unwrap().unwrap();
-        assert_eq!(saved.name, "Evening");
-        assert_eq!(saved.layout_json, first);
-        let stable_id = saved.id;
-
-        let replacement = r#"{"version":1,"channels":["news","weather"]}"#;
-        store.save_layout("Evening", replacement).unwrap();
-        let updated = store.load_layout("Evening").unwrap().unwrap();
-        assert_eq!(updated.id, stable_id);
-        assert_eq!(updated.layout_json, replacement);
-        assert_eq!(store.load_layouts().unwrap().len(), 1);
-
-        assert!(store.rename_layout("Evening", "News").unwrap());
-        let renamed = store.load_layout("News").unwrap().unwrap();
-        assert_eq!(renamed.id, stable_id);
-        assert_eq!(renamed.layout_json, replacement);
-        assert!(store.delete_layout("News").unwrap());
-        assert!(store.load_layout("News").unwrap().is_none());
-        assert!(!store.delete_layout("News").unwrap());
-    }
-
-    #[test]
-    fn saved_layouts_reject_invalid_json() {
-        let store = Store::in_memory().unwrap();
-        assert!(store.save_layout("Broken", "{").is_err());
-        assert!(store.load_layouts().unwrap().is_empty());
-    }
-
-    #[test]
-    fn multiview_layouts_round_trip_one_through_four_channels() {
-        let store = Store::in_memory().unwrap();
-        for count in 1..=MultiViewLayout::MAX_CHANNELS {
-            let ids = (0..count).map(|index| format!("channel-{index}")).collect();
-            let layout = MultiViewLayout::new(ids).unwrap();
-            let name = format!("{count} channels");
-            store.save_multiview_layout(&name, &layout).unwrap();
-            assert_eq!(store.load_multiview_layout(&name).unwrap(), Some(layout));
-        }
-    }
-
-    #[test]
-    fn multiview_layouts_reject_invalid_channel_sets_and_versions() {
-        assert!(MultiViewLayout::new(vec![]).is_err());
-        assert!(MultiViewLayout::new(vec!["one".into(); 5]).is_err());
-        assert!(MultiViewLayout::new(vec!["one".into(), "one".into()]).is_err());
-        assert!(MultiViewLayout::new(vec!["  ".into()]).is_err());
-
-        let store = Store::in_memory().unwrap();
-        store.save_layout("Future", r#"{"version":2,"channel_ids":["one"]}"#).unwrap();
-        assert!(store.load_multiview_layout("Future").is_err());
-        store.save_layout("Malformed", r#"{"version":1,"channel_ids":[1]}"#).unwrap();
-        assert!(store.load_multiview_layout("Malformed").is_err());
-    }
 
     #[test]
     fn imports_and_reloads_playlist_channels() {
