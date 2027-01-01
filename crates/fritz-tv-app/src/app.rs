@@ -2300,9 +2300,8 @@ impl cosmic::Application for TvApp {
                                 }
                             }
                         } else {
-                            match open_mandatory_fallback_timeshift_store() {
-                                Ok(store) => {
-                                    self.timeshift_store = Some(store);
+                            match configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store) {
+                                Ok(()) => {
                                     self.status = "Extended timeshift is disabled. Mandatory 3-second delayed playback remains active with a small bounded RAM buffer.".into();
                                 }
                                 Err(error) => {
@@ -3413,9 +3412,7 @@ impl cosmic::Application for TvApp {
                                         self.timeshift_reserve_enabled,
                                     )
                                 } else {
-                                    open_mandatory_fallback_timeshift_store().map(|store| {
-                                        self.timeshift_store = Some(store);
-                                    })
+                                    configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)
                                 };
                                 if let Err(error) = timeshift_configuration {
                                     // The configured capacity is optional extended
@@ -3427,13 +3424,13 @@ impl cosmic::Application for TvApp {
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
                                     if self.timeshift_store.is_none() || !reconnecting {
-                                        match open_mandatory_fallback_timeshift_store() {
-                                            Ok(store) => self.timeshift_store = Some(store),
-                                            Err(fallback_error) => {
-                                                self.status = format!(
-                                                    "Mandatory timeshift fallback unavailable: {fallback_error}"
-                                                );
-                                            }
+                                        if let Err(fallback_error) =
+                                            configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)
+                                        {
+                                            self.timeshift_store = None;
+                                            self.status = format!(
+                                                "Mandatory timeshift fallback unavailable: {fallback_error}"
+                                            );
                                         }
                                     }
                                 }
@@ -3459,11 +3456,18 @@ impl cosmic::Application for TvApp {
                                     // with the small bounded RAM store.
                                     self.timeshift_extended_active = false;
                                     self.timeshift_extended_pending = Some(true);
-                                    match open_mandatory_fallback_timeshift_store() {
-                                        Ok(store) => {
-                                            self.timeshift_store = Some(store.clone());
-                                            timeshift_store = Some(store.clone());
-                                            match TimeshiftWriter::spawn(store, 2048) {
+                                    match configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store) {
+                                        Ok(()) => {
+                                            timeshift_store = self.timeshift_store.clone();
+                                            let fallback_store = timeshift_store.clone();
+                                            let writer_result = fallback_store
+                                                .as_ref()
+                                                .ok_or_else(|| "mandatory fallback store is missing".to_owned())
+                                                .and_then(|store| {
+                                                    TimeshiftWriter::spawn(store.clone(), 2048)
+                                                        .map_err(|error| error.to_string())
+                                                });
+                                            match writer_result {
                                                 Ok(writer) => {
                                                     timeshift_writer = Some(writer);
                                                     self.status = format!(
@@ -3483,7 +3487,7 @@ impl cosmic::Application for TvApp {
                                             self.timeshift_store = None;
                                             timeshift_store = None;
                                             self.status = format!(
-                                                "Extended timeshift writer unavailable ({}); mandatory RAM buffer could not be opened: {error}",
+                                                "Extended timeshift writer unavailable ({}); mandatory RAM buffer could not be configured: {error}",
                                                 writer_error.as_deref().unwrap_or("unknown error")
                                             );
                                         }
@@ -9579,6 +9583,21 @@ fn open_mandatory_fallback_timeshift_store() -> Result<TimeshiftStore, String> {
         2,
     )
     .map_err(|error| error.to_string())
+}
+
+fn configure_mandatory_fallback_timeshift_store(
+    store: &mut Option<TimeshiftStore>,
+) -> Result<(), String> {
+    const DIRECTORY: &str = "/dev/shm/cosmic-fritz-tv-timeshift-mandatory";
+    const SEGMENT_BYTES: u64 = 188 * 70_000;
+    if let Some(existing) = store.as_ref() {
+        existing
+            .reconfigure(DIRECTORY, SEGMENT_BYTES, 2)
+            .map_err(|error| error.to_string())
+    } else {
+        *store = Some(open_mandatory_fallback_timeshift_store()?);
+        Ok(())
+    }
 }
 
 fn open_timeshift_store(
