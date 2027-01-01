@@ -9479,10 +9479,8 @@ fn configure_timeshift_store(
 }
 
 fn open_mandatory_fallback_timeshift_store() -> Result<TimeshiftStore, String> {
-    // This small, bounded tmpfs ring exists only to preserve the mandatory
-    // delayed-playback path when optional disk retention cannot be provisioned.
-    // The normal configured store remains responsible for longer pause/rewind.
-    const SEGMENT_BYTES: u64 = 188 * 1_430_000;
+    // This bounded tmpfs ring is sized for the mandatory delay only. It remains
+    // independent of optional extended pause/rewind retention.
     TimeshiftStore::open(
         "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
         188 * 360_000,
@@ -11056,6 +11054,51 @@ mod shared_tab_video_regression_tests {
         assert!(!select_page.contains("self.selected_channel = None"));
         assert!(!select_page.contains("stop_recording_playback"));
         assert!(!select_page.contains("Message::StopPlayback"));
+    }
+}
+
+#[cfg(test)]
+mod optional_timeshift_retention_regression_tests {
+    const APP_SOURCE: &str = include_str!("app.rs");
+
+    #[test]
+    fn mandatory_playback_store_is_available_when_extended_retention_is_disabled() {
+        let init = APP_SOURCE
+            .split("let timeshift_store = if timeshift_extended_enabled")
+            .nth(1)
+            .expect("timeshift startup must select its store");
+        assert!(init.contains("open_mandatory_fallback_timeshift_store().ok()"));
+
+        let tune = APP_SOURCE
+            .split("let timeshift_configuration = if self.timeshift_extended_enabled")
+            .nth(1)
+            .expect("channel tune must respect the extended-retention setting")
+            .split("let timeshift_store = self.timeshift_store.clone();")
+            .next()
+            .expect("timeshift configuration block must be delimited");
+        assert!(tune.contains("open_mandatory_fallback_timeshift_store()"));
+        assert!(tune.contains("else {\n                                    Ok(())"));
+    }
+
+    #[test]
+    fn extended_retention_is_explicitly_optional_in_settings() {
+        assert!(APP_SOURCE.contains("Enable extended pause and rewind timeshift"));
+        assert!(APP_SOURCE.contains("Mandatory 3-second delayed playback is always active"));
+        assert!(APP_SOURCE.contains("Extended pause/rewind retention is off"));
+    }
+
+    #[test]
+    fn mandatory_fallback_is_bounded_and_independent_of_disk_capacity() {
+        let fallback = APP_SOURCE
+            .split("fn open_mandatory_fallback_timeshift_store")
+            .nth(1)
+            .expect("mandatory fallback store must exist")
+            .split("\nfn open_timeshift_store")
+            .next()
+            .expect("fallback store function must be delimited");
+        assert!(fallback.contains("188 * 360_000"));
+        assert!(fallback.contains("\n        2,"));
+        assert!(!fallback.contains("validate_timeshift_disk_capacity"));
     }
 }
 
