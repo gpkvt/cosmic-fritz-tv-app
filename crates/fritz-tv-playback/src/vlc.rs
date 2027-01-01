@@ -979,7 +979,11 @@ impl VlcPlayer {
                 return None;
             }
             let shared = unsafe { &*self.callback_state };
-            if shared.published.try_lock().ok()?.sequence == 0 {
+            // A callback may be active while every frame is intentionally
+            // discarded because the UI still holds its bounded frame pool.
+            // That is not a decoder-start failure and must not suppress the
+            // stopped-player check.
+            if shared.decoded_frames.load(Ordering::Relaxed) == 0 {
                 return None;
             }
         }
@@ -1071,7 +1075,8 @@ impl VlcPlayer {
             )
         }).unwrap_or_else(|_| "busy".into());
         vec![format!(
-            "libVLC vmem callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}"
+            "libVLC playing={}, vmem-callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}",
+            self.is_playing()
         )]
     }
 
