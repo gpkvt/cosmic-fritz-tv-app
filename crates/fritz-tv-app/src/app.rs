@@ -3461,10 +3461,10 @@ impl cosmic::Application for TvApp {
                                     self.timeshift_extended_pending = Some(true);
                                     match open_mandatory_fallback_timeshift_store() {
                                         Ok(store) => {
-                                            match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                            self.timeshift_store = Some(store.clone());
+                                            timeshift_store = Some(store.clone());
+                                            match TimeshiftWriter::spawn(store, 2048) {
                                                 Ok(writer) => {
-                                                    self.timeshift_store = Some(store.clone());
-                                                    timeshift_store = Some(store);
                                                     timeshift_writer = Some(writer);
                                                     self.status = format!(
                                                         "Extended timeshift writer unavailable ({}); continuing with mandatory delayed playback in RAM.",
@@ -3480,6 +3480,8 @@ impl cosmic::Application for TvApp {
                                             }
                                         }
                                         Err(error) => {
+                                            self.timeshift_store = None;
+                                            timeshift_store = None;
                                             self.status = format!(
                                                 "Extended timeshift writer unavailable ({}); mandatory RAM buffer could not be opened: {error}",
                                                 writer_error.as_deref().unwrap_or("unknown error")
