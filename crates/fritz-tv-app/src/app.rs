@@ -11125,6 +11125,24 @@ mod optional_timeshift_retention_regression_tests {
     }
 
     #[test]
+    fn staged_extended_timeshift_setting_applies_only_after_apply_and_channel_tune() {
+        let apply = APP_SOURCE
+            .split("Message::ApplyTimeshiftSettings => {")
+            .nth(1)
+            .expect("timeshift apply handler must exist")
+            .split("\n            Message::")
+            .next()
+            .expect("timeshift apply handler must be delimited");
+        assert!(apply.contains("self.timeshift_extended_pending = Some(self.timeshift_extended_enabled)"));
+
+        let tune = APP_SOURCE
+            .split("if !reconnecting\n                                    && let Some(enabled) = self.timeshift_extended_pending.take()")
+            .nth(1)
+            .expect("pending timeshift settings must be applied on a new channel tune");
+        assert!(tune.contains("self.timeshift_extended_active = enabled;"));
+    }
+
+    #[test]
     fn reconnect_preserves_the_active_timeshift_store_until_a_real_channel_tune() {
         let tune = APP_SOURCE
             .split("let timeshift_configuration = if reconnecting")
