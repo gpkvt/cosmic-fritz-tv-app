@@ -306,6 +306,8 @@ mod callback_diagnostics_tests {
         assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.published_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 0);
+        assert!(shared.published.lock().unwrap().last_callback_at.is_some());
+        assert!(shared.published.lock().unwrap().last_frame_at.is_some());
     }
 
     #[test]
@@ -323,6 +325,8 @@ mod callback_diagnostics_tests {
         assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.published_frames.load(Ordering::Relaxed), 0);
         assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 1);
+        assert!(shared.published.lock().unwrap().last_callback_at.is_some());
+        assert!(shared.published.lock().unwrap().last_frame_at.is_none());
         drop(retained);
     }
 }
