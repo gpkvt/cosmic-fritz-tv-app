@@ -82,7 +82,7 @@ impl MultiViewLayout {
     fn to_json(&self) -> Result<String, StoreError> {
         Ok(serde_json::json!({
             "version": Self::VERSION,
-            "channel_ids": self.channel_ids,
+            "channel_ids": &self.channel_ids,
         }).to_string())
     }
 
