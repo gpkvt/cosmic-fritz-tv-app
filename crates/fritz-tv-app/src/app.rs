@@ -9334,6 +9334,41 @@ fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn validate_timeshift_disk_capacity(
+    directory: &Path,
+    capacity_gib: u32,
+    reserve_enabled: bool,
+) -> Result<(), String> {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
+    let available = TimeshiftStore::available_bytes_on_filesystem(directory)
+        .map_err(|error| error.to_string())?;
+    // Existing ring files already consume filesystem space, but count toward
+    // the configured capacity. Include them when checking a live reconfigure
+    // or application restart so a nearly-full existing ring is not rejected.
+    let retained = std::fs::read_dir(directory)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("segment-") && name.ends_with(".ts")
+        })
+        .filter_map(|entry| entry.metadata().ok().map(|metadata| metadata.len()))
+        .fold(0_u64, u64::saturating_add);
+    let reserve = if reserve_enabled { FREE_SPACE_RESERVE_BYTES } else { 0 };
+    let usable = available.saturating_add(retained).saturating_sub(reserve);
+    let requested = u64::from(capacity_gib).saturating_mul(GIB);
+    if requested > usable {
+        let maximum_gib = usable / GIB;
+        return Err(format!(
+            "The selected destination can currently support up to {maximum_gib} GiB of timeshift{}; requested {capacity_gib} GiB.",
+            if reserve_enabled { " while keeping 25 GB free" } else { "" }
+        ));
+    }
+    Ok(())
+}
+
 fn reconfigure_timeshift_store(
     store: &TimeshiftStore,
     directory: &str,
@@ -9348,16 +9383,12 @@ fn reconfigure_timeshift_store(
     }
     const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
     const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
-    let reserve_bytes = if reserve_enabled { FREE_SPACE_RESERVE_BYTES } else { 0 };
-    let segment_count = if unlimited && !ram {
-        TimeshiftStore::segments_for_available_space(
-            path,
-            SEGMENT_BYTES,
-            reserve_bytes,
-        )
-        .map_err(|error| error.to_string())?
+    let segment_count = if ram {
+        parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
     } else {
-        parse_timeshift_capacity_gib(capacity_gib, ram)? as usize * 64
+        let capacity = parse_timeshift_capacity_gib(capacity_gib, false)?;
+        validate_timeshift_disk_capacity(path, capacity, reserve_enabled)?;
+        capacity as usize * 64
     };
     store
         .reconfigure(path, SEGMENT_BYTES, segment_count)
@@ -9393,16 +9424,12 @@ fn open_timeshift_store(
     }
     const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
     const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
-    let reserve_bytes = if reserve_enabled { FREE_SPACE_RESERVE_BYTES } else { 0 };
-    let segment_count = if unlimited && !ram {
-        TimeshiftStore::segments_for_available_space(
-            path,
-            SEGMENT_BYTES,
-            reserve_bytes,
-        )
-        .map_err(|error| error.to_string())?
+    let segment_count = if ram {
+        parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
     } else {
-        parse_timeshift_capacity_gib(capacity_gib, ram)? as usize * 64
+        let capacity = parse_timeshift_capacity_gib(capacity_gib, false)?;
+        validate_timeshift_disk_capacity(path, capacity, reserve_enabled)?;
+        capacity as usize * 64
     };
     TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
@@ -10789,9 +10816,10 @@ mod timeshift_ram_capacity_regression_tests {
     }
 
     #[test]
-    fn disk_timeshift_keeps_sixteen_gib_limit() {
-        assert_eq!(parse_timeshift_capacity_gib("16", false), Ok(16));
-        assert!(parse_timeshift_capacity_gib("17", false).is_err());
+    fn disk_timeshift_starts_at_eight_gib_and_accepts_larger_capacities() {
+        assert_eq!(parse_timeshift_capacity_gib("8", false), Ok(8));
+        assert_eq!(parse_timeshift_capacity_gib("64", false), Ok(64));
+        assert!(parse_timeshift_capacity_gib("7", false).is_err());
     }
 }
 
