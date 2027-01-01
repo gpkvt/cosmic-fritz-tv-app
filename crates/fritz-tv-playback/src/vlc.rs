@@ -474,7 +474,6 @@ struct TimeshiftStream {
     pending: Vec<u8>,
     pending_offset: usize,
     stop: Arc<AtomicBool>,
-    last_delivery: Instant,
     capture_started_at: Option<Instant>,
     initial_history_ready: bool,
 }
@@ -650,7 +649,6 @@ impl VlcPlayer {
             pending: Vec::new(),
             pending_offset: 0,
             stop: stop.clone(),
-            last_delivery: Instant::now(),
             capture_started_at: None,
             initial_history_ready,
         }));
@@ -814,7 +812,6 @@ impl VlcPlayer {
         }
         stream.pending.clear();
         stream.pending_offset = 0;
-        stream.last_delivery = Instant::now();
         Ok(position)
     }
 
@@ -837,7 +834,6 @@ impl VlcPlayer {
         }
         stream.pending.clear();
         stream.pending_offset = 0;
-        stream.last_delivery = Instant::now();
         Ok(position)
     }
 
@@ -1299,13 +1295,11 @@ unsafe extern "C" fn timeshift_read(
         );
         let aligned_readable = readable_bytes / 188 * 188;
 
-        // Rate-limit data delivered to VLC to the measured transport bitrate.
-        // This keeps VLC's own demux queues from consuming the mandatory
-        // three-second delay in a burst, while leaving SAT>IP capture independent.
-        let elapsed = stream.last_delivery.elapsed().as_secs_f64();
-        let rate_budget = (elapsed * (bitrate as f64 / 8.0)) as usize;
-        let aligned_budget = rate_budget / 188 * 188;
-        if !capture_age_ready || aligned_readable == 0 || aligned_budget == 0 {
+        // No bitrate pacing on this pull path. The delayed readable edge alone
+        // enforces the three-second lag. A second rate cap derived from a
+        // two-second bitrate estimate only adds read-side stalls and bursts
+        // that libVLC's PCR-driven demux clock then has to absorb.
+        if !capture_age_ready || aligned_readable == 0 {
             // Never hold the cursor mutex while waiting; seek/stop callbacks
             // must remain able to proceed.
             drop(stream);
@@ -1316,14 +1310,11 @@ unsafe extern "C" fn timeshift_read(
             };
             continue;
         }
-        let read_limit = (64 * 1024)
-            .min(aligned_readable as usize)
-            .min(aligned_budget);
+        let read_limit = (64 * 1024).min(aligned_readable as usize);
         match stream.cursor.read_next(read_limit) {
             Ok(Some(bytes)) => {
                 stream.pending = bytes;
                 stream.pending_offset = 0;
-                stream.last_delivery = Instant::now();
             }
             Ok(None) => {
                 drop(stream);
@@ -1487,7 +1478,6 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
         Ok(position) if window.live_offset.saturating_sub(position) >= mandatory_delay => {
             stream.pending.clear();
             stream.pending_offset = 0;
-            stream.last_delivery = Instant::now();
             0
         }
         Ok(_) | Err(_) => -1,

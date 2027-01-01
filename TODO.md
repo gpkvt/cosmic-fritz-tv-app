@@ -25,7 +25,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 - [x] Add an embedded libVLC backend loaded dynamically at runtime; VLC is the default and GStreamer remains selectable without requiring libVLC to be installed.
 - [x] Add persistent GStreamer / VLC / Automatic selection. VLC is the default; Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C. Explicit VLC uses the timeshift ring for DVB-C and recordings.
-- [x] Feed VLC DVB-C from the same independently captured bounded timeshift store. Enforce both a three-second capture-age gate and a bitrate-derived delayed live edge; pace callback reads using the measured SAT>IP bitrate.
+- [x] Feed VLC DVB-C from the same independently captured bounded timeshift store. Enforce both a three-second capture-age gate and a bitrate-derived delayed live edge; pace callback reads using the measured SAT>IP bitrate. (Read pacing was later removed; see the playback audit section.)
 - [x] Share the COSMIC video-frame surface between engines. VLC publishes through a bounded reusable frame pool, uses source dimensions and pixel aspect ratio, and drops stale frames rather than blocking decoder callbacks. Audio remains on libVLC's native output.
 - [x] Route pause, volume, mute, teletext page, timeshift seek, recording seek and live-edge controls to VLC.
 - [x] Support growing recording playback through custom libVLC stream callbacks; seeking and live-edge jumps reposition the recording cursor without stopping capture.
@@ -122,6 +122,14 @@ The following earlier user requests were compared against the current source. Ke
 - [ ] **Recording runtime acceptance:** verify scheduled capture really starts at programme start minus five minutes and stops at programme end plus ten minutes, including restart/recovery and overlapping schedules.
 - [ ] **EPG runtime acceptance:** verify XMLTV import, background DVB EIT scanning, normalized service-name matching, persistent guide data and one-shot reminder notifications against the FRITZ!Box.
 - [ ] **Playback acceptance:** verify audio-priority behavior, uninterrupted audio under video decode/render load, A/V sync, packet interruption recovery and stable live playback on DVB-C.
+
+## Playback audit — audio priority
+
+- [x] VLC DVB-C timeshift reads no longer pace themselves to the two-second measured bitrate. The three-second delay is still enforced by the delayed readable edge, and libVLC's PCR-driven demux clock now sees unthrottled input, matching the GStreamer timeshift reader. Supersedes the read-pacing part of the earlier "Feed VLC DVB-C" item. Builds and unit tests pass; runtime audio continuity on DVB-C is unverified.
+- [x] GStreamer RTP appsrc handoff raised from 128 datagrams / 256 KiB (about 170 ms at 8 Mbit/s) to 4096 datagrams / 4 MiB. A decoder or UI stall no longer drops RTP datagrams, while steady-state latency is unchanged because the queue normally stays empty. Runtime verification with the jitterbuffer loss and late counters is pending.
+- [ ] VLC video uses vmem RGBA, so libVLC converts every decoded frame on the CPU and the UI then uploads full RGBA frames to the GPU. Evaluate I420 vmem with YUV-to-RGB in the shader, measuring CPU use and dropped-frame counters on a live 1080i50 service first.
+- [ ] GStreamer deinterlaces and converts to RGBA on the CPU for every frame. Compare hardware-decoder availability and CPU load on the target machine before changing the deinterlace or conversion path.
+- [ ] **Audio-first acceptance:** with the 3-second delay kept, measure audio underruns and A/V drift for both engines under a DVB-C channel switch, a long session and a UI redraw-heavy interaction such as opening the guide.
 
 ### Release gate
 - [ ] Run formatting, workspace checks, regression tests, Clippy and optimized build on the current main commit. The 2026-12-31 manual run at `fbed8b6` failed at `cargo fmt --check`; later changes have not yet been verified by CI.
