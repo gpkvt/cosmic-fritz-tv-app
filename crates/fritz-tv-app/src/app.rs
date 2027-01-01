@@ -11204,6 +11204,21 @@ mod optional_timeshift_retention_regression_tests {
     }
 
     #[test]
+    fn extended_writer_failure_retries_mandatory_ram_writer() {
+        let fallback = APP_SOURCE
+            .split("if timeshift_writer.is_none() && self.timeshift_extended_active")
+            .nth(1)
+            .expect("extended writer failure must trigger mandatory fallback")
+            .split("// DVB-C always uses the delayed MPEG-TS timeshift path.")
+            .next()
+            .expect("writer fallback block must be delimited");
+        assert!(fallback.contains("open_mandatory_fallback_timeshift_store()"));
+        assert!(fallback.contains("TimeshiftWriter::spawn(store, 2048)"));
+        assert!(fallback.contains("self.timeshift_extended_active = false"));
+        assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
+    }
+
+    #[test]
     fn extended_retention_is_explicitly_optional_in_settings() {
         assert!(APP_SOURCE.contains("Enable extended pause and rewind timeshift"));
         assert!(APP_SOURCE.contains("Mandatory 3-second delayed playback is always active"));
