@@ -48,6 +48,7 @@ struct PublishedFrame {
     latest: Option<VlcVideoFrame>,
     sequence: u64,
     last_frame_at: Option<Instant>,
+    last_callback_at: Option<Instant>,
 }
 
 struct SharedVideo {
@@ -1028,25 +1029,28 @@ impl VlcPlayer {
         par
     }
 
-    /// Monotonic age of the last frame published by libVLC's video callback.
-    /// This is used by the app watchdog instead of GStreamer-only appsink data.
+    /// Age of the last libVLC vmem display callback, independent of whether
+    /// the UI-facing frame pool accepted that frame.
     pub fn video_age(&self) -> Option<Duration> {
         let shared = unsafe { &*self.callback_state };
         let published = shared.published.try_lock().ok()?;
-        published.last_frame_at.map(|at| at.elapsed())
+        published.last_callback_at.map(|at| at.elapsed())
     }
 
     pub fn diagnostics(&self) -> Vec<String> {
         let shared = unsafe { &*self.callback_state };
-        let decoded = shared.decoded_frames.load(Ordering::Relaxed);
-        let published = shared.published_frames.load(Ordering::Relaxed);
+        let callbacks = shared.decoded_frames.load(Ordering::Relaxed);
+        let published_count = shared.published_frames.load(Ordering::Relaxed);
         let dropped = shared.dropped_frames.load(Ordering::Relaxed);
-        let age = self.video_age().map_or_else(
-            || "n/a".to_owned(),
-            |age| format!("{:.1}s", age.as_secs_f64()),
-        );
+        let (callback_age, published_age) = shared.published.try_lock().map(|state| {
+            let format_age = |at: Option<Instant>| at.map_or_else(
+                || "n/a".to_owned(),
+                |at| format!("{:.1}s", at.elapsed().as_secs_f64()),
+            );
+            (format_age(state.last_callback_at), format_age(state.last_frame_at))
+        }).unwrap_or_else(|_| ("busy".into(), "busy".into()));
         vec![format!(
-            "libVLC video callbacks: decoded={decoded}, published={published}, dropped={dropped}, last-frame-age={age}"
+            "libVLC vmem callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}"
         )]
     }
 
@@ -1590,6 +1594,9 @@ unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
         if !opaque.is_null() {
             let shared = unsafe { &*(opaque as *const SharedVideo) };
             shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut published) = shared.published.try_lock() {
+                published.last_callback_at = Some(Instant::now());
+            }
         }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.
