@@ -1509,24 +1509,27 @@ impl cosmic::Application for TvApp {
                     })
                     .into()
             };
-            let page_surface = cosmic::iced::widget::Stack::new()
-                .push(video_background)
+            // Keep the live picture attached to the complete tab workspace,
+            // including the tab bar. Switching tabs changes only the glass
+            // content above this persistent video surface.
+            let right_content = widget::column::with_capacity(2)
+                .push(toolbar)
                 .push(
                     widget::container(main)
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .padding(12)
                         .style(|_| {
-                            widget::container::Style::default().background(glass_background(0.50))
+                            widget::container::Style::default().background(glass_background(0.32))
                         })
                         .align_y(Alignment::Start),
                 )
-                .width(Length::Fill)
-                .height(Length::Fill);
-            let right = widget::column::with_capacity(2)
-                .push(toolbar)
-                .push(page_surface)
                 .spacing(0)
+                .height(Length::Fill);
+            let right_surface = cosmic::iced::widget::Stack::new()
+                .push(video_background)
+                .push(right_content)
+                .width(Length::Fill)
                 .height(Length::Fill);
             let workspace: Element<'_, Message> = widget::row::with_capacity(2)
                 .push(
@@ -1535,7 +1538,7 @@ impl cosmic::Application for TvApp {
                         .height(Length::Fill),
                 )
                 .push(
-                    widget::container(right)
+                    widget::container(right_surface)
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .padding([0, 0, 0, 12]),
@@ -10962,6 +10965,57 @@ mod video_adjustment_tests {
             .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
             .collect();
         assert_eq!(values, vec![1.25, 1.777, 1.0, 1.5, 0.1, 1.2, 0.9, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod shared_tab_video_regression_tests {
+    const APP_SOURCE: &str = include_str!("app.rs");
+
+    #[test]
+    fn live_video_is_the_background_of_the_entire_non_tv_tab_workspace() {
+        let view = APP_SOURCE
+            .split("fn view(&self)")
+            .nth(1)
+            .expect("application view must exist")
+            .split("\n    fn ")
+            .next()
+            .expect("application view body must be delimited");
+        let non_tv = view
+            .split("let content: Element<'_, Message> = if self.page == Page::Tv")
+            .nth(1)
+            .expect("non-TV workspace branch must exist");
+
+        assert!(
+            non_tv.contains(".push(video_background)\n                .push(right_content)"),
+            "the video surface must sit behind the toolbar and active tab content"
+        );
+        assert!(
+            non_tv.contains("let right_content = widget::column::with_capacity(2)\n                .push(toolbar)"),
+            "the tab bar must remain inside the shared video workspace"
+        );
+        assert!(
+            non_tv.contains("background(glass_background(0.32))"),
+            "tab content must remain translucent so the live picture is visible"
+        );
+    }
+
+    #[test]
+    fn switching_tabs_does_not_stop_or_reset_live_playback() {
+        let select_page = APP_SOURCE
+            .split("Message::SelectPage(page) => {")
+            .nth(1)
+            .expect("tab selection handler must exist")
+            .split("\n            Message::")
+            .next()
+            .expect("tab selection handler must be delimited");
+
+        assert!(select_page.contains("self.page = page;"));
+        assert!(!select_page.contains("self.playback_active = false"));
+        assert!(!select_page.contains("self.video_frame = None"));
+        assert!(!select_page.contains("self.selected_channel = None"));
+        assert!(!select_page.contains("stop_recording_playback"));
+        assert!(!select_page.contains("Message::StopPlayback"));
     }
 }
 
