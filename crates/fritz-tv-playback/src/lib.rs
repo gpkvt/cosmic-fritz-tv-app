@@ -122,6 +122,12 @@ struct PipelineCounters {
     appsink_last_duration_ns: Arc<AtomicU64>,
     appsink_last_running_time_ns: Arc<AtomicU64>,
     appsink_last_buffer_running_time_ns: Arc<AtomicU64>,
+    audio_sink_input: Arc<AtomicU64>,
+    audio_sink_last_buffer_ns: Arc<AtomicU64>,
+    audio_sink_last_pts_ns: Arc<AtomicU64>,
+    audio_sink_last_duration_ns: Arc<AtomicU64>,
+    audio_sink_last_running_time_ns: Arc<AtomicU64>,
+    audio_sink_last_buffer_running_time_ns: Arc<AtomicU64>,
 }
 
 /// Lock-free RFC 3550 interarrival-jitter estimator for the single SAT>IP
@@ -1253,6 +1259,21 @@ impl Player {
                 pipeline.clone(),
             );
         }
+        // Sample the audio sink at the same pipeline-clock boundary as video.
+        // This is observation-only: the probe performs relaxed atomic stores and
+        // never waits, logs, or changes the audio streaming path.
+        if let Some(pad) = audio_sink.static_pad("sink") {
+            count_appsink_buffers(
+                &pad,
+                pipeline_counters.audio_sink_input.clone(),
+                pipeline_counters.audio_sink_last_buffer_ns.clone(),
+                pipeline_counters.audio_sink_last_pts_ns.clone(),
+                pipeline_counters.audio_sink_last_duration_ns.clone(),
+                pipeline_counters.audio_sink_last_running_time_ns.clone(),
+                pipeline_counters.audio_sink_last_buffer_running_time_ns.clone(),
+                pipeline.clone(),
+            );
+        }
 
         let video_target = video_decode_queue
             .static_pad("sink")
@@ -1886,8 +1907,24 @@ impl Player {
                     }
                     _ => "none".to_owned(),
                 };
+                let audio_pts = format_time(c.audio_sink_last_pts_ns.load(Ordering::Relaxed));
+                let audio_buffer_running_time = format_time(
+                    c.audio_sink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                );
+                let audio_running_time = format_time(
+                    c.audio_sink_last_running_time_ns.load(Ordering::Relaxed),
+                );
+                let audio_sink_delta = match (
+                    c.audio_sink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                    c.audio_sink_last_running_time_ns.load(Ordering::Relaxed),
+                ) {
+                    (buffer, clock) if buffer != u64::MAX && clock != u64::MAX => {
+                        format!("{:+.3}ms", (buffer as i128 - clock as i128) as f64 / 1_000_000.0)
+                    }
+                    _ => "none".to_owned(),
+                };
                 entries.push(format!(
-                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, appsink in={}; last sink PTS={}; duration={}; buffer running-time={}; pipeline running-time={}; sink delta={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, video sink in={}; video PTS={}; duration={}; video buffer running-time={}; pipeline running-time={}; video sink delta={}; audio sink in={}; audio PTS={}; audio buffer running-time={}; audio pipeline running-time={}; audio sink delta={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     counts[0],
                     counts[1],
                     counts[2],
@@ -1908,6 +1945,11 @@ impl Player {
                     buffer_running_time,
                     last_running_time,
                     sink_delta,
+                    c.audio_sink_input.load(Ordering::Relaxed),
+                    audio_pts,
+                    audio_buffer_running_time,
+                    audio_running_time,
+                    audio_sink_delta,
                     stats.as_ref().map(|s| s.input_buffer_buffers),
                     stats.as_ref().map_or(0, |s| s.prebuffer_queue_bytes),
                     stats.as_ref().map_or(0, |s| s.video_queue_ns),
