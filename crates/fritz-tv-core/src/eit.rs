@@ -248,7 +248,7 @@ impl EitEvent {
                 transport_stream_id: tsid,
                 original_network_id: onid,
                 programme: Programme {
-                    id: format!("{service}:{event_id}:{start}"),
+                    id: format!("{onid}:{tsid}:{service}:{event_id}:{start}"),
                     channel_id: service.to_string(),
                     title,
                     subtitle: None,
@@ -511,6 +511,15 @@ mod tests {
         assert_eq!(events[0].programme.title, "News");
         assert_eq!(events[0].programme.description.as_deref(), Some("Now"));
         assert_eq!(events[0].programme.duration_seconds(), 3600);
+
+        // DVB event IDs are scoped to a service, and service IDs are scoped
+        // to a transport stream/network. The programme key must retain all
+        // three identity fields so equal event IDs on different multiplexes
+        // cannot collide in the shared EIT queue.
+        let mut other_multiplex = section;
+        other_multiplex[8] = 0x02; // transport_stream_id
+        let other_events = EitEvent::parse_section(&other_multiplex).unwrap();
+        assert_ne!(events[0].programme.id, other_events[0].programme.id);
     }
 
     #[test]
