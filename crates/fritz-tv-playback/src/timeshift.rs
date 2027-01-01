@@ -698,7 +698,6 @@ impl TimeshiftCursor {
 }
 
 struct TimeshiftChunk {
-    sequence: u64,
     bytes: Vec<u8>,
     discontinuity_before: bool,
 }
@@ -888,7 +887,6 @@ impl TimeshiftWriter {
                             chunks.push_front(chunk);
                             break;
                         }
-                        let _sequence = chunk.sequence;
                         batch.extend_from_slice(&chunk.bytes);
                     }
                     drop(chunks);
@@ -926,7 +924,7 @@ impl TimeshiftWriter {
     #[allow(clippy::manual_is_multiple_of)]
     pub fn try_append(
         &self,
-        sequence: u64,
+        _sequence: u64,
         transport_bytes: &[u8],
     ) -> Result<bool, TimeshiftError> {
         if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
@@ -938,7 +936,6 @@ impl TimeshiftWriter {
             ));
         }
         self.queue.try_push_latest(TimeshiftChunk {
-            sequence,
             bytes: transport_bytes.to_vec(),
             discontinuity_before: false,
         })
@@ -984,13 +981,11 @@ mod tests {
         let queue = WriterQueue::new(2);
         for sequence in 1..=2 {
             assert!(queue.try_push_latest(TimeshiftChunk {
-                sequence,
                 bytes: vec![sequence as u8; 188],
                 discontinuity_before: false,
             }).unwrap());
         }
         assert!(queue.try_push_latest(TimeshiftChunk {
-            sequence: 3,
             bytes: vec![3; 188],
             discontinuity_before: false,
         }).unwrap());
@@ -998,10 +993,8 @@ mod tests {
 
         let chunks = queue.chunks.lock().unwrap();
         assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0].sequence, 2);
         assert_eq!(chunks[0].bytes[0], 2);
         assert!(chunks[0].discontinuity_before);
-        assert_eq!(chunks[1].sequence, 3);
         assert_eq!(chunks[1].bytes[0], 3);
     }
 
@@ -1010,14 +1003,12 @@ mod tests {
         let queue = WriterQueue::new(2);
         let held = queue.chunks.lock().unwrap();
         assert!(!queue.try_push_latest(TimeshiftChunk {
-            sequence: 1,
             bytes: vec![1; 188],
             discontinuity_before: false,
         }).unwrap());
         assert_eq!(queue.dropped_chunks(), 1);
         drop(held);
         assert!(queue.try_push_latest(TimeshiftChunk {
-            sequence: 2,
             bytes: vec![2; 188],
             discontinuity_before: false,
         }).unwrap());
