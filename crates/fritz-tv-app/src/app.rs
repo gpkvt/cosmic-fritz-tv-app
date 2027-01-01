@@ -9612,7 +9612,7 @@ fn configure_mandatory_fallback_timeshift_store(
     const SEGMENT_BYTES: u64 = 188 * 70_000;
     if let Some(existing) = store.as_ref() {
         existing
-            .reconfigure(DIRECTORY, SEGMENT_BYTES, 2)
+            .reconfigure_detached(DIRECTORY, SEGMENT_BYTES, 2)
             .map_err(|error| error.to_string())
     } else {
         *store = Some(open_mandatory_fallback_timeshift_store()?);
@@ -10482,7 +10482,7 @@ async fn run_satip_stream(
                         if writer.capture_stopped() {
                             let reason = current_error.unwrap_or_else(|| "writer stopped unexpectedly".into());
                             if timeshift_extended_runtime_active.load(Ordering::Acquire) {
-                                match store.reconfigure(
+                                match store.reconfigure_detached(
                                     "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
                                     188 * 70_000,
                                     2,
@@ -11275,7 +11275,7 @@ mod optional_timeshift_retention_regression_tests {
             .next()
             .expect("runtime writer recovery block must be delimited");
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
-        assert!(monitor.contains("store.reconfigure("));
+        assert!(monitor.contains("store.reconfigure_detached("));
         assert!(monitor.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
         assert!(monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)"));
         assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
@@ -11345,7 +11345,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\nfn open_timeshift_store")
             .next()
             .expect("mandatory fallback helper must be delimited");
-        assert!(helper.contains("existing.reconfigure(DIRECTORY, SEGMENT_BYTES, 2)"));
+        assert!(helper.contains("existing.reconfigure_detached(DIRECTORY, SEGMENT_BYTES, 2)"));
         assert!(!helper.contains("TimeshiftStore::open(DIRECTORY"));
     }
 
