@@ -4091,7 +4091,9 @@ impl cosmic::Application for TvApp {
                     }
                     if playlist_selected && self.playlist_restart_attempts >= 3 {
                         self.playback_active = false;
-                        self.status = "Automatic playback restart limit reached; select the channel again to retry.".into();
+                        self.status =
+                            "Automatic playback restart limit reached; select the channel again to retry."
+                                .into();
                     }
                 }
                 if let Some((_, url, started)) = self.favorite_right_press.clone()
@@ -4334,7 +4336,10 @@ impl cosmic::Application for TvApp {
                         && !self.recording_playback_active
                         && !self.satip_engine_failed
                         && self.selected_channel_page == Some(Page::Tv)
-                        && self.player.as_ref().is_some_and(|player| !player.is_plugin_active())
+                        && self
+                            .player
+                            .as_ref()
+                            .is_some_and(|player| !player.is_plugin_active())
                         && playlist_restart_cooldown_ready(
                             self.playlist_restart_attempts,
                             self.last_recovery_attempt.map(|at| at.elapsed()),
@@ -4348,10 +4353,14 @@ impl cosmic::Application for TvApp {
                     } else {
                         self.playlist_restart_attempts = self.playlist_restart_attempts.saturating_add(1);
                         let attempt = self.playlist_restart_attempts;
-                        let channel_name = self.tv_channels.get(index)
+                        let channel_name = self
+                            .tv_channels
+                            .get(index)
                             .map(|channel| channel.name.as_str())
                             .unwrap_or("selected channel");
-                        self.status = format!("Playlist playback stopped; restarting {channel_name} (attempt {attempt}/3)…");
+                        self.status = format!(
+                            "Playlist playback stopped; restarting {channel_name} (attempt {attempt}/3)…"
+                        );
                         self.log_entries.push(format!(
                             "{}  Playlist playback restart {attempt}/3 for channel {channel_name}.",
                             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
