@@ -4819,6 +4819,9 @@ impl TvApp {
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
+        if !self.timeshift_extended_active {
+            return;
+        }
         let bitrate = self.current_timeshift_bitrate();
         let minimum_live_delay = bitrate.saturating_mul(3) / 8;
         // Serialize the flush + reposition with the reader so no old bytes
@@ -4864,6 +4867,9 @@ impl TvApp {
     }
 
     fn seek_timeshift_start(&mut self) {
+        if !self.timeshift_extended_active {
+            return;
+        }
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
             let cursor = slot.as_mut()?;
             if let Some(player) = &self.player
@@ -4898,6 +4904,9 @@ impl TvApp {
     }
 
     fn seek_timeshift_live(&mut self) {
+        if !self.timeshift_extended_active {
+            return;
+        }
         let bitrate = self.current_timeshift_bitrate();
         let live_delay_bytes = bitrate.saturating_mul(3) / 8;
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
@@ -11180,6 +11189,16 @@ mod optional_timeshift_retention_regression_tests {
             .next()
             .expect("timeshift activity helper must be delimited");
         assert!(active.contains("!self.timeshift_extended_active"));
+        for method in ["seek_timeshift(", "seek_timeshift_start(", "seek_timeshift_live("] {
+            let handler = APP_SOURCE
+                .split(&format!("fn {method}"))
+                .nth(1)
+                .expect("timeshift seek handler must exist")
+                .split("\n    fn ")
+                .next()
+                .expect("timeshift seek handler must be delimited");
+            assert!(handler.contains("if !self.timeshift_extended_active"));
+        }
         assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
     }
 
