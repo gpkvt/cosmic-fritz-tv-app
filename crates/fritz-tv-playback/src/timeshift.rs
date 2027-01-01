@@ -935,6 +935,7 @@ mod tests {
         assert!(queue.try_push_latest((1, vec![1; 188])).unwrap());
         assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
         assert!(queue.try_push_latest((3, vec![3; 188])).unwrap());
+        assert_eq!(queue.dropped_chunks(), 1);
 
         let chunks = queue.chunks.lock().unwrap();
         assert_eq!(chunks.len(), 2);
@@ -949,6 +950,7 @@ mod tests {
         let queue = WriterQueue::new(2);
         let held = queue.chunks.lock().unwrap();
         assert!(!queue.try_push_latest((1, vec![1; 188])).unwrap());
+        assert_eq!(queue.dropped_chunks(), 1);
         drop(held);
         assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
     }
