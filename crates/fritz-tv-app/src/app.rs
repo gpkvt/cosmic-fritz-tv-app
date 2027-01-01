@@ -2233,15 +2233,11 @@ impl cosmic::Application for TvApp {
                                 self.timeshift_reserve_enabled,
                             ) {
                                 Ok(()) => {
-                                    self.status = if unlimited {
-                                        "Mandatory timeshift configured with unlimited HDD retention and a 3-second live delay. Disk timeshift uses a rolling ring sized from available space minus the 25 GB reserve.".into()
-                                    } else {
-                                        format!(
-                                            "Mandatory timeshift configured using {} with a {} GiB circular limit and 3-second live delay.",
-                                            if self.timeshift_ram { "RAM" } else { "disk" },
-                                            capacity.expect("validated capacity")
-                                        )
-                                    };
+                                    self.status = format!(
+                                        "Mandatory 3-second delayed playback configured with {} timeshift retention of {} GiB.",
+                                        if self.timeshift_ram { "RAM" } else { "disk" },
+                                        capacity.expect("validated capacity")
+                                    );
                                 }
                                 Err(error) => {
                                     self.status = format!(
@@ -9325,8 +9321,8 @@ fn parse_timeshift_capacity_gib(value: &str, ram: bool) -> Result<u32, String> {
 }
 
 fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
-    if gib < 8 {
-        return Err("Disk timeshift capacity must be at least 8 GiB.".into());
+    if gib == 0 {
+        return Err("Timeshift capacity must be at least 1 GiB.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
