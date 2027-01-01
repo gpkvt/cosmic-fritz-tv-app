@@ -191,6 +191,10 @@ impl EngineSession for VlcEngineSession {
         self.player.try_lock().ok()?.latest_frame()
     }
 
+    fn frame_summary(&self) -> Option<String> {
+        self.player.try_lock().ok().map(|player| player.frame_summary())
+    }
+
     fn set_teletext_page(&mut self, page: u16) {
         if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
     }

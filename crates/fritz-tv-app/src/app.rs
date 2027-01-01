@@ -1091,7 +1091,7 @@ impl cosmic::Application for TvApp {
                         .unwrap_or_else(|| "Buffer: n/a".to_owned());
                     let frame_detail = stats.as_ref()
                         .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
-                        .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                        .unwrap_or_else(|| self.fallback_frame_detail());
                     let status_text = self.status.clone();
                     let bitrate = self.playback_bitrate.clone()
                         .unwrap_or_else(|| "Unavailable".to_owned());
@@ -1489,7 +1489,7 @@ impl cosmic::Application for TvApp {
             let frame_detail = stats
                 .as_ref()
                 .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
-                .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                .unwrap_or_else(|| self.fallback_frame_detail());
             let status_text = self.status.clone();
             let bitrate = self
                 .playback_bitrate
@@ -1716,7 +1716,7 @@ impl cosmic::Application for TvApp {
                 let frame_detail = stats
                     .as_ref()
                     .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
-                    .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                    .unwrap_or_else(|| self.fallback_frame_detail());
                 let bitrate = self
                     .playback_bitrate
                     .as_deref()
@@ -1755,7 +1755,7 @@ impl cosmic::Application for TvApp {
                 let frame_detail = stats
                     .as_ref()
                     .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
-                    .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                    .unwrap_or_else(|| self.fallback_frame_detail());
                 let bitrate = self
                     .playback_bitrate
                     .as_deref()
@@ -4661,6 +4661,14 @@ impl TvApp {
     /// VLC has no GStreamer appsink counters, so relying only on
     /// last_video_decode_progress_at leaves its initial buffering state
     /// invisible to the UI.
+    /// Frame-counter readout when the engine reports no GStreamer-style stats.
+    fn fallback_frame_detail(&self) -> String {
+        match self.player.as_ref().and_then(Player::frame_summary) {
+            Some(summary) => format!("{summary} · rebuffers {}", self.rebuffer_count),
+            None => format!("Rebuffers {}", self.rebuffer_count),
+        }
+    }
+
     fn playback_buffering_for(&self, threshold: Duration) -> bool {
         if !self.playback_active || self.playback_paused {
             return false;

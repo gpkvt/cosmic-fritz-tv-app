@@ -1647,6 +1647,14 @@ impl Player {
         (last != 0).then(|| Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last)))
     }
 
+    /// Compact libVLC frame counters for the on-screen readout (VLC only).
+    pub fn frame_summary(&self) -> Option<String> {
+        if self.using_vlc {
+            return self.vlc_session.as_ref()?.lock().ok()?.frame_summary();
+        }
+        None
+    }
+
     pub fn poll_vlc_error(&self) -> Option<String> {
         if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.poll_error(); }
         if !self.using_vlc { return None; }
