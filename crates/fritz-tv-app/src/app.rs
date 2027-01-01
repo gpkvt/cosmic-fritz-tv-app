@@ -3422,9 +3422,7 @@ impl cosmic::Application for TvApp {
                                     // retention. Never let its free-space validation
                                     // disable the mandatory delayed-playback path.
                                     self.timeshift_extended_active = false;
-                                    if !reconnecting {
-                                        self.timeshift_extended_pending = Some(true);
-                                    }
+                                    self.timeshift_extended_pending = Some(true);
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
