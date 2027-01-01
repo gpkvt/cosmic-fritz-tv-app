@@ -24,7 +24,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 ## Playback engine parity
 
 - [x] Add an embedded libVLC backend loaded dynamically at runtime; GStreamer remains the default and does not require libVLC to be installed.
-- [x] Add persistent GStreamer / VLC / Automatic selection. Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C; explicit VLC uses the timeshift ring for DVB-C and recordings.
+- [x] Add persistent GStreamer / VLC / Automatic selection. VLC is the default; Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C. Explicit VLC uses the timeshift ring for DVB-C and recordings.
 - [x] Feed VLC DVB-C from the same independently captured bounded timeshift store. Enforce both a three-second capture-age gate and a bitrate-derived delayed live edge; pace callback reads using the measured SAT>IP bitrate.
 - [x] Share the COSMIC video-frame surface between engines. VLC publishes through a bounded reusable frame pool, uses source dimensions and pixel aspect ratio, and drops stale frames rather than blocking decoder callbacks. Audio remains on libVLC's native output.
 - [x] Route pause, volume, mute, teletext page, timeshift seek, recording seek and live-edge controls to VLC.
