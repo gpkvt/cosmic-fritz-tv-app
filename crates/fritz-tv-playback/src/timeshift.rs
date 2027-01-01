@@ -1029,6 +1029,25 @@ mod tests {
     }
 
     #[test]
+    fn preserving_writer_keeps_logical_offset_after_detached_fallback() {
+        let first_dir = temp_dir();
+        let fallback_dir = temp_dir();
+        let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
+        store.append(&[1; 188 * 3]).unwrap();
+        let logical_live = store.window().unwrap().live_offset;
+
+        store
+            .reconfigure_detached(&fallback_dir, 188 * 70_000, 2)
+            .unwrap();
+        let writer = TimeshiftWriter::spawn_preserving_history(store.clone(), 2).unwrap();
+
+        assert_eq!(store.window().unwrap().live_offset, logical_live);
+        drop(writer);
+        let _ = fs::remove_dir_all(first_dir);
+        let _ = fs::remove_dir_all(fallback_dir);
+    }
+
+    #[test]
     fn reconfigure_invalidates_old_generation_and_changes_capacity() {
         let first_dir = temp_dir();
         let second_dir = temp_dir();
