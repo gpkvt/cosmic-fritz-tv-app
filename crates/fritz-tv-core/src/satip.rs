@@ -1179,8 +1179,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn background_tune_skips_when_all_tuners_are_in_use() {
-        let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 1, 15000).unwrap();
+    async fn secondary_tune_preserves_one_tuner_for_primary_playback() {
+        let pool = TunerPool::new("192.168.42.1:554".parse().unwrap(), 2, 15000).unwrap();
         let occupied = pool.permits.clone().acquire_owned().await.unwrap();
         let params = DvbCParams {
             source: 1,
@@ -1190,10 +1190,13 @@ mod tests {
             pids: "0,18".into(),
             parameters: Vec::new(),
         };
+        // One occupied frontend plus one free frontend still means no
+        // secondary lease: the free frontend is reserved for primary playback.
         assert!(pool.try_tune(&params).await.unwrap().is_none());
         drop(occupied);
-        // Once the permit is released, the non-blocking path can proceed to
-        // RTSP negotiation (which would require a live SAT>IP server).
-        assert_eq!(pool.permits.available_permits(), 1);
+        assert_eq!(pool.permits.available_permits(), 2);
+
+        let single = TunerPool::new("192.168.42.1:554".parse().unwrap(), 1, 15000).unwrap();
+        assert!(single.try_tune(&params).await.unwrap().is_none());
     }
 }
