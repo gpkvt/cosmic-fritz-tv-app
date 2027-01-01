@@ -203,6 +203,9 @@ fn spawn_reader(
                                 break Err(error);
                             }
                             started = true;
+                            // Re-snapshot the cursor after repositioning before
+                            // deciding whether any bytes may be delivered.
+                            continue;
                         }
                         // Maintain the mandatory decoder pre-roll without
                         // draining the rolling store or accumulating stale appsrc data.
