@@ -867,7 +867,7 @@ impl TimeshiftWriter {
                             }
                         }
                     }
-                 }
+                }
             })
             .map_err(TimeshiftError::Io)?;
         Ok(Self { queue, handles, last_error, stopped, storage_failed })
