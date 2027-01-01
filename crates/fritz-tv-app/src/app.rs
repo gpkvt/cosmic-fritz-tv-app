@@ -1625,7 +1625,9 @@ impl cosmic::Application for TvApp {
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
             }
-            controls = controls.push(playbar_tooltip(
+            // Info and fullscreen stay pinned at the right edge, in the same
+            // place as in fullscreen; the other controls scroll on the left.
+            let info_button = playbar_tooltip(
                 widget::button::text(if self.programme_info_visible {
                     "ⓘ"
                 } else {
@@ -1633,13 +1635,30 @@ impl cosmic::Application for TvApp {
                 })
                 .on_press(Message::ToggleProgrammeInfo),
                 "Programme information",
-            ));
-            controls = controls
-                .push(playbar_tooltip(
-                    widget::button::text("⛶").on_press(Message::EnterFullscreen),
-                    "Enter fullscreen",
-                ))
-                .spacing(6)
+            );
+            let fullscreen_button = playbar_tooltip(
+                widget::button::text("⛶").on_press(Message::EnterFullscreen),
+                "Enter fullscreen",
+            );
+            let right = widget::row::with_capacity(2)
+                .push(info_button)
+                .push(fullscreen_button)
+                .spacing(8)
+                .width(Length::Shrink);
+            let left = widget::scrollable(
+                controls
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(
+                cosmic::iced::widget::scrollable::Scrollbar::new(),
+            ))
+            .width(Length::Fill);
+            let controls = widget::row::with_capacity(2)
+                .push(left)
+                .push(right)
+                .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill);
             let channel_logo: Element<'_, Message> = selected_channel
