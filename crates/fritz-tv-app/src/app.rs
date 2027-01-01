@@ -7128,13 +7128,13 @@ impl TvApp {
                         .push(widget::text::body("Use RAM-backed timeshift (/dev/shm, up to 8 GiB)"))
                         .spacing(8).align_y(Alignment::Center))
                     .push(if self.timeshift_ram {
-                        widget::text::caption("RAM capacity: 1–8 GiB.").into()
+                        widget::row::with_capacity(1)
+                            .push(widget::text::caption("RAM capacity: 1–8 GiB."))
                     } else {
                         widget::row::with_capacity(2)
                             .push(widget::checkbox(self.timeshift_reserve_enabled).on_toggle(Message::SetTimeshiftReserve))
                             .push(widget::text::body("Keep 25 GB free for the system and other applications"))
                             .spacing(8).align_y(Alignment::Center)
-                            .into()
                     })
                     .push(widget::row::with_capacity(2)
                         .push(timeshift_location)
@@ -11310,7 +11310,7 @@ mod timeshift_ram_capacity_regression_tests {
         assert_eq!(timeshift_segments_for_capacity(8).unwrap(), 32);
 
         for capacity_gib in 1..=8 {
-            let allocated = u128::from(timeshift_segments_for_capacity(capacity_gib).unwrap())
+            let allocated = (timeshift_segments_for_capacity(capacity_gib).unwrap() as u128)
                 * SEGMENT_BYTES;
             let requested = u128::from(capacity_gib) * GIB;
             assert!(allocated <= requested);
