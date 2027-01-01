@@ -1242,14 +1242,14 @@ impl VlcPlayer {
         let dropped = shared.dropped_frames.load(Ordering::Relaxed);
         let age = self
             .video_age()
-            .map_or_else(|| "n/a".to_owned(), |age| format!("{} ms", age.as_millis()));
+            .map_or_else(|| "n/a".to_owned(), |age| ms_field(age.as_millis()));
         let input = self.timeshift_delivered_bytes().map_or_else(
             || "n/a".to_owned(),
             |bytes| format!("{:.1} MB", bytes as f64 / 1_000_000.0),
         );
         let worst = shared.frame_gaps.try_lock().ok().map_or_else(
             || "busy".to_owned(),
-            |gaps| format!("{} ms", gaps.worst_ns(monotonic_ns()) / 1_000_000),
+            |gaps| ms_field(u128::from(gaps.worst_ns(monotonic_ns()) / 1_000_000)),
         );
         format!(
             "decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age} · worst gap {worst} (last 10 s)"
@@ -1879,5 +1879,25 @@ mod frame_gap_tests {
         let mut gaps = FrameGaps::default();
         gaps.record_frame(S);
         assert_eq!(gaps.worst_ns(6 * S), 5 * S);
+    }
+}
+
+/// Fixed-width millisecond field for the readout. Zero-padding keeps the text
+/// width constant while the value changes, so the row does not jump.
+fn ms_field(ms: u128) -> String {
+    format!("{:05} ms", ms.min(99_999))
+}
+
+#[cfg(test)]
+mod ms_field_tests {
+    use super::ms_field;
+
+    #[test]
+    fn the_width_does_not_change_with_the_value() {
+        let width = ms_field(0).len();
+        for value in [1, 9, 10, 99, 120, 999, 12_345, 99_999, 500_000] {
+            assert_eq!(ms_field(value).len(), width, "value {value}");
+        }
+        assert_eq!(ms_field(40), "00040 ms");
     }
 }
