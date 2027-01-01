@@ -164,6 +164,7 @@ mod recording_callback_tests {
 #[cfg(test)]
 mod video_format_tests {
     use super::{SharedVideo, PublishedFrame, video_setup};
+    use crate::AlignedBuffer;
     use std::ffi::{c_char, c_void};
     use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
