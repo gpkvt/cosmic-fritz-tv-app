@@ -10497,7 +10497,7 @@ async fn run_satip_stream(
                             188 * 70_000,
                             2,
                         ) {
-                            Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                            Ok(()) => match TimeshiftWriter::spawn_preserving_history(store.clone(), 2048) {
                                 Ok(fallback_writer) => {
                                     timeshift_writer = Some(fallback_writer);
                                     timeshift_extended_runtime_active.store(false, Ordering::Release);
@@ -11298,7 +11298,7 @@ mod optional_timeshift_retention_regression_tests {
             .expect("runtime writer recovery block must be delimited");
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
         assert!(monitor.contains("store.reconfigure_detached("));
-        assert!(monitor.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
+        assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"));
         assert!(monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)"));
         assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
     }
