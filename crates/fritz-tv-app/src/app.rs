@@ -3365,7 +3365,7 @@ impl cosmic::Application for TvApp {
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
-                                    if self.timeshift_store.is_none() {
+                                    if self.timeshift_store.is_none() || !reconnecting {
                                         match open_mandatory_fallback_timeshift_store() {
                                             Ok(store) => self.timeshift_store = Some(store),
                                             Err(fallback_error) => {
