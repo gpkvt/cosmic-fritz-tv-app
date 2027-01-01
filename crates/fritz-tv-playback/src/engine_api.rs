@@ -302,7 +302,6 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
 pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
     sender: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<EngineOutput>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
-    fallback: Arc<dyn EngineOutputSink>,
     accepted: &'static [EngineOutputKind],
     _processor: Arc<P>,
 }
@@ -338,7 +337,6 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
         Ok(Self {
             sender: std::sync::Mutex::new(Some(sender)),
             cancelled,
-            fallback: output,
             accepted,
             _processor: processor,
         })
