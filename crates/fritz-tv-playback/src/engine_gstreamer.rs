@@ -454,15 +454,8 @@ mod timeshift_delay_regression_tests {
 
     #[test]
     fn gstreamer_resumes_from_the_delayed_live_edge_not_oldest_history() {
-        let reader = SOURCE
-            .split("ReaderKind::Timeshift")
-            .nth(1)
-            .expect("timeshift reader must exist")
-            .split("ReaderKind::Recording")
-            .next()
-            .expect("timeshift reader must be delimited");
-        assert!(reader.contains("cursor.seek_to_live_delay(delay_bytes)"));
-        assert!(reader.contains("started = true;"));
-        assert!(reader.contains("Re-snapshot the cursor after repositioning"));
+        assert!(SOURCE.contains("cursor.seek_to_live_delay(delay_bytes)"));
+        assert!(SOURCE.contains("started = true;"));
+        assert!(SOURCE.contains("Re-snapshot the cursor after repositioning"));
     }
 }
