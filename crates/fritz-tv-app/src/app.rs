@@ -9609,14 +9609,6 @@ fn save_recording_retention_days(days: u32) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn load_timeshift_unlimited() -> bool {
-    app_data_dir()
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-unlimited")).ok())
-        .map(|value| value.trim() == "true")
-        .unwrap_or(false)
-}
-
 fn save_timeshift_unlimited(enabled: bool) -> Result<(), String> {
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
