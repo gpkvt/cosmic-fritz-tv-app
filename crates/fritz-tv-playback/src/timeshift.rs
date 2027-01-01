@@ -11,10 +11,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        mpsc::{SyncSender, TrySendError, sync_channel},
-    },
+    sync::{Arc, Condvar, Mutex, TryLockError},
 };
 use thiserror::Error;
 
@@ -686,18 +683,69 @@ impl TimeshiftCursor {
     }
 }
 
+type TimeshiftChunk = (u64, Vec<u8>);
+
+/// Bounded queue shared by the SAT>IP receiver and the disk writer.
+/// The producer only uses try_lock(), so queue contention never stalls RTP.
+struct WriterQueue {
+    chunks: Mutex<VecDeque<TimeshiftChunk>>,
+    ready: Condvar,
+    capacity: usize,
+    shutdown: std::sync::atomic::AtomicBool,
+}
+
+impl WriterQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            chunks: Mutex::new(VecDeque::with_capacity(capacity)),
+            ready: Condvar::new(),
+            capacity,
+            shutdown: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Keep the newest bounded window. Returns false only when the queue lock
+    /// is contended; when full, the oldest not-yet-written chunk is evicted.
+    fn try_push_latest(&self, chunk: TimeshiftChunk) -> Result<bool, TimeshiftError> {
+        let mut chunks = match self.chunks.try_lock() {
+            Ok(chunks) => chunks,
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Poisoned(_)) => return Err(TimeshiftError::Poisoned),
+        };
+        if self.shutdown.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(false);
+        }
+        if chunks.len() == self.capacity {
+            chunks.pop_front();
+        }
+        chunks.push_back(chunk);
+        drop(chunks);
+        self.ready.notify_one();
+        Ok(true)
+    }
+}
+
 /// Bounded asynchronous disk writer for the SAT>IP receive loop.
 ///
-/// The receive loop uses try_append(), which never waits for disk I/O or queue
-/// capacity. A full queue drops only the incoming chunk; already-retained rewind
-/// history is preserved. Sequence numbers remain attached to queued chunks for
-/// diagnostic correlation and do not trigger a ring reset.
+/// The receive loop never waits for disk I/O, queue capacity, or a contended
+/// queue lock. If the writer falls behind, stale queued chunks are evicted so
+/// the retained queue always favours the newest transport data.
 #[derive(Clone)]
 pub struct TimeshiftWriter {
-    sender: SyncSender<(u64, Vec<u8>)>,
+    queue: Arc<WriterQueue>,
+    handles: Arc<()>,
     last_error: Arc<Mutex<Option<String>>>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     storage_failed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for TimeshiftWriter {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.handles) == 1 {
+            self.queue.shutdown.store(true, std::sync::atomic::Ordering::Release);
+            self.queue.ready.notify_one();
+        }
+    }
 }
 
 impl TimeshiftWriter {
@@ -731,7 +779,9 @@ impl TimeshiftWriter {
         } else {
             store.advance_session_preserving_history()?
         };
-        let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
+        let queue = Arc::new(WriterQueue::new(queue_capacity));
+        let worker_queue = queue.clone();
+        let handles = Arc::new(());
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -747,22 +797,44 @@ impl TimeshiftWriter {
                 const BATCH_BYTES: usize = 256 * 1024;
                 let mut batch = Vec::with_capacity(BATCH_BYTES);
                 loop {
-                    let Ok((_sequence, first)) = receiver.recv() else {
-                        break;
-                    };
-                    batch.clear();
-                    batch.extend_from_slice(&first);
-                    let mut disconnected = false;
-                    while batch.len() < BATCH_BYTES {
-                        match receiver.try_recv() {
-                            Ok((_sequence, bytes)) => batch.extend_from_slice(&bytes),
-                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                disconnected = true;
-                                break;
+                    let mut chunks = match worker_queue.chunks.lock() {
+                        Ok(chunks) => chunks,
+                        Err(_) => {
+                            worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
+                            worker_stopped.store(true, std::sync::atomic::Ordering::Release);
+                            if let Ok(mut slot) = worker_error.lock() {
+                                *slot = Some("timeshift writer queue lock was poisoned".into());
                             }
+                            break;
                         }
+                    };
+                    while chunks.is_empty()
+                        && !worker_queue.shutdown.load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        chunks = match worker_queue.ready.wait(chunks) {
+                            Ok(chunks) => chunks,
+                            Err(_) => {
+                                worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
+                                worker_stopped.store(true, std::sync::atomic::Ordering::Release);
+                                if let Ok(mut slot) = worker_error.lock() {
+                                    *slot = Some("timeshift writer queue lock was poisoned".into());
+                                }
+                                return;
+                            }
+                        };
                     }
+                    if chunks.is_empty() {
+                        break;
+                    }
+
+                    batch.clear();
+                    while batch.len() < BATCH_BYTES {
+                        let Some((_sequence, bytes)) = chunks.pop_front() else {
+                            break;
+                        };
+                        batch.extend_from_slice(&bytes);
+                    }
+                    drop(chunks);
 
                     match store.append_for_generation(generation, &batch) {
                         Ok(_) => {
@@ -785,13 +857,10 @@ impl TimeshiftWriter {
                             }
                         }
                     }
-                    if disconnected {
-                        break;
-                    }
-                }
+                 }
             })
             .map_err(TimeshiftError::Io)?;
-        Ok(Self { sender, last_error, stopped, storage_failed })
+        Ok(Self { queue, handles, last_error, stopped, storage_failed })
     }
 
     /// Queue a TS payload without blocking the network receiver.
@@ -811,11 +880,8 @@ impl TimeshiftWriter {
                 "writer input must contain complete 188-byte TS packets",
             ));
         }
-        match self.sender.try_send((sequence, transport_bytes.to_vec())) {
-            Ok(()) => Ok(true),
-            Err(TrySendError::Full(_)) => Ok(false),
-            Err(TrySendError::Disconnected(_)) => Err(TimeshiftError::WriterStopped),
-        }
+        self.queue
+            .try_push_latest((sequence, transport_bytes.to_vec()))
     }
 
     pub fn capture_stopped(&self) -> bool {
