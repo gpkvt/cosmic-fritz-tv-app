@@ -32,12 +32,13 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Run `cargo fmt --check`, workspace tests, Clippy and optimized build at the next manual CI checkpoint. No build or test result has yet been confirmed for the VLC integration.
 - [ ] Runtime-verify VLC with the distribution `libvlc5` package on Pop!_OS: M3U streams, DVB-C channels, audio/video sync, interlaced MPEG-2, teletext pages, completed/growing recordings, pause/seek/Go Live and channel-switch recovery.
 - [ ] Verify libVLC hardware-decoding and deinterlacing behavior against the FRITZ!Box stream; tune only from measured playback results.
-- [x] Add VLC-specific decoded/published/dropped frame counters and bounded automatic restart for failed playlist playback (three attempts, five-second cooldown). Runtime verification remains pending.
+- [x] Add VLC vmem-callback, UI-publication and frame-drop counters, separate callback/publication ages, and VLC playing-state diagnostics. The watchdog uses lock-free callback activity rather than UI publication age, so intentional frame-pool drops do not look like decoder stalls.
+- [x] Add bounded automatic restart for failed playlist playback (three attempts, five-second cooldown); recover initial playlist engine-start failures too, and reset the retry budget after 60 seconds of stable playback. Runtime verification remains pending.
 - [ ] VLC teletext subpage selection and independent teletext zoom are not exposed by the current integration; GStreamer retains those controls. VLC page selection and transparency are implemented.
 ## Playback follow-up (deferred; investigate only if symptoms occur)
 
-- [ ] **Watchdog reliability:** Verify appsink-based progress tracking does not trigger unnecessary reconnects while decoded video is still flowing.
-- [ ] **Freeze recovery:** When a genuine playback stall occurs, verify recovery is prompt and playback resumes without restarting the application.
+- [ ] **Watchdog reliability:** Verify GStreamer appsink and VLC callback-based progress tracking do not trigger unnecessary reconnects while decoded video is still flowing, including under intentional frame drops.
+- [ ] **Freeze recovery:** Verify VLC and GStreamer recover genuine playlist stalls within the configured thresholds, resume playback without restarting the application, and stop after the bounded retry budget when recovery repeatedly fails.
 - [ ] **MPEG-TS continuity warnings:** If continuity warnings recur, trace their source through packet ingress and transport handling before changing buffering or timeout parameters.
 
 ## In progress
