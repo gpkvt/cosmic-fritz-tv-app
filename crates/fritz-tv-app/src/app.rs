@@ -4399,6 +4399,9 @@ impl cosmic::Application for TvApp {
                             entry
                         ));
                     }
+                    if self.log_entries.len() > 500 {
+                        self.log_entries.drain(..self.log_entries.len() - 500);
+                    }
                     if let Some(error) = player.poll_error() {
                         self.status = format!("Playback error: {error}");
                         self.log_entries.push(format!(
