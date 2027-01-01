@@ -25,6 +25,39 @@ use std::{
 use tokio::sync::oneshot;
 use url::Url;
 
+const FAVORITE_RIGHT_HOLD_DURATION: Duration = Duration::from_millis(550);
+
+fn release_favorite_right_hold(
+    pending: &mut Option<(Page, String, Instant)>,
+    page: Page,
+    url: &str,
+    now: Instant,
+) -> Option<String> {
+    let (pressed_page, pressed_url, started) = pending.take()?;
+    (pressed_page == page
+        && pressed_url == url
+        && now.saturating_duration_since(started) >= FAVORITE_RIGHT_HOLD_DURATION)
+        .then_some(pressed_url)
+}
+
+fn complete_favorite_right_hold(
+    pending: &mut Option<(Page, String, Instant)>,
+    page: Page,
+    url: &str,
+    started: Instant,
+    now: Instant,
+) -> Option<String> {
+    let matches_press = pending.as_ref().is_some_and(
+        |(pressed_page, pressed_url, pressed_started)| {
+            *pressed_page == page && pressed_url == url && *pressed_started == started
+        },
+    );
+    if !matches_press || now.saturating_duration_since(started) < FAVORITE_RIGHT_HOLD_DURATION {
+        return None;
+    }
+    pending.take().map(|(_, pressed_url, _)| pressed_url)
+}
+
 fn glass_background(alpha: f32) -> cosmic::iced::Background {
     // Flat, neutral glass: let the live picture show through without
     // decorative borders, gradients, or rounded-card styling.
@@ -141,6 +174,7 @@ pub enum Message {
     HoverChannelDrop(Page, usize),
     FavoriteRightPress(Page, String),
     FavoriteRightRelease(Page, String),
+    FavoriteRightHoldElapsed(Page, String, Instant),
     ToggleFavoritesOnly,
     EnterFullscreen,
     ExitFullscreen,
@@ -1627,12 +1661,6 @@ impl cosmic::Application for TvApp {
                     .map(|_| Message::ChannelLogoProgressTick),
             );
         }
-        // Time long right-clicks even when no stream is playing.
-        if self.favorite_right_press.is_some() {
-            subscriptions.push(
-                cosmic::iced::time::every(Duration::from_millis(50)).map(|_| Message::FrameTick),
-            );
-        }
         if self.playback_active && !self.playback_paused {
             // Present at the source cadence up to 30 fps. Higher-rate DVB
             // output is decoded continuously, but the UI only needs >24 fps;
@@ -2413,14 +2441,31 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::FavoriteRightPress(page, url) => {
-                self.favorite_right_press = Some((page, url, Instant::now()));
+                let started = Instant::now();
+                self.favorite_right_press = Some((page, url.clone(), started));
+                return cosmic::task::future(async move {
+                    tokio::time::sleep(FAVORITE_RIGHT_HOLD_DURATION).await;
+                    Message::FavoriteRightHoldElapsed(page, url, started)
+                });
             }
             Message::FavoriteRightRelease(page, url) => {
-                if let Some((pressed_page, pressed_url, started)) = self.favorite_right_press.take()
-                    && pressed_page == page
-                    && pressed_url == url
-                    && started.elapsed() >= Duration::from_millis(550)
-                {
+                if let Some(url) = release_favorite_right_hold(
+                    &mut self.favorite_right_press,
+                    page,
+                    &url,
+                    Instant::now(),
+                ) {
+                    self.toggle_favorite_url(&url);
+                }
+            }
+            Message::FavoriteRightHoldElapsed(page, url, started) => {
+                if let Some(url) = complete_favorite_right_hold(
+                    &mut self.favorite_right_press,
+                    page,
+                    &url,
+                    started,
+                    Instant::now(),
+                ) {
                     self.toggle_favorite_url(&url);
                 }
             }
@@ -4260,12 +4305,6 @@ impl cosmic::Application for TvApp {
                             "Automatic playback restart limit reached; select the channel again to retry."
                                 .into();
                     }
-                }
-                if let Some((_, url, started)) = self.favorite_right_press.clone()
-                    && started.elapsed() >= Duration::from_millis(550)
-                {
-                    self.favorite_right_press = None;
-                    self.toggle_favorite_url(&url);
                 }
                 if self
                     .recording_task
@@ -8992,6 +9031,130 @@ fn normalize_xmltv_declaration(text: &mut String) {
     };
     let content_end = content_start + content_end_relative;
     text.replace_range(content_start..content_end, "UTF-8");
+}
+
+#[cfg(test)]
+mod favorite_right_hold_regression_tests {
+    use super::{
+        FAVORITE_RIGHT_HOLD_DURATION, Page, complete_favorite_right_hold,
+        release_favorite_right_hold,
+    };
+    use std::time::{Duration, Instant};
+
+    fn pending_hold(
+        page: Page,
+        url: &str,
+        started: Instant,
+    ) -> Option<(Page, String, Instant)> {
+        Some((page, url.to_owned(), started))
+    }
+
+    #[test]
+    fn right_hold_completes_at_the_threshold_without_waiting_for_release() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+
+        let completed = complete_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started,
+            started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+
+        assert_eq!(completed.as_deref(), Some("https://example.com/channel"));
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn right_hold_does_not_complete_before_the_threshold() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+
+        let completed = complete_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started,
+            started + FAVORITE_RIGHT_HOLD_DURATION - Duration::from_millis(1),
+        );
+
+        assert!(completed.is_none());
+        assert!(pending.is_some());
+    }
+
+    #[test]
+    fn short_right_release_cancels_the_pending_favourite() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+
+        let completed = release_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started + FAVORITE_RIGHT_HOLD_DURATION - Duration::from_millis(1),
+        );
+
+        assert!(completed.is_none());
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn long_right_release_completes_the_favourite() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+
+        let completed = release_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+
+        assert_eq!(completed.as_deref(), Some("https://example.com/channel"));
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn stale_hold_timer_cannot_complete_a_newer_press_on_the_same_channel() {
+        let old_started = Instant::now();
+        let new_started = old_started + Duration::from_secs(1);
+        let mut pending = pending_hold(
+            Page::Tv,
+            "https://example.com/channel",
+            new_started,
+        );
+
+        let completed = complete_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            old_started,
+            new_started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+
+        assert!(completed.is_none());
+        assert_eq!(
+            pending.as_ref().map(|(_, url, started)| (url.as_str(), *started)),
+            Some(("https://example.com/channel", new_started)),
+        );
+    }
+
+    #[test]
+    fn release_for_another_channel_cancels_without_favouriting_either_channel() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel-a", started);
+
+        let completed = release_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel-b",
+            started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+
+        assert!(completed.is_none());
+        assert!(pending.is_none());
+    }
 }
 
 #[cfg(test)]
