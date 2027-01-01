@@ -3252,11 +3252,8 @@ impl cosmic::Application for TvApp {
                 let watch_ready = Arc::new(AtomicBool::new(false));
                 let generation_counter = Arc::new(AtomicU64::new(1));
                 let error_slot = Arc::new(Mutex::new(None));
-                let channel_names: HashMap<String, String> = self
-                    .tv_channels
-                    .iter()
-                    .map(|entry| (normalize_epg_channel_name(&entry.name), entry.name.clone()))
-                    .collect();
+                let channel_names: HashMap<String, String> =
+                    unique_epg_channel_names(&self.tv_channels);
                 let eit_queue = self.eit_queue.clone();
                 let satip_log = self.satip_log.clone();
                 let tuner_pools = self.tuner_pools.clone();
@@ -3559,16 +3556,8 @@ impl cosmic::Application for TvApp {
                                         let satip_log = self.satip_log.clone();
                                         let eit_queue = self.eit_queue.clone();
                                         let tuner_pools = self.tuner_pools.clone();
-                                        let channel_names: HashMap<String, String> = self
-                                            .tv_channels
-                                            .iter()
-                                            .map(|entry| {
-                                                (
-                                                    normalize_epg_channel_name(&entry.name),
-                                                    entry.name.clone(),
-                                                )
-                                            })
-                                            .collect();
+                                        let channel_names: HashMap<String, String> =
+                                            unique_epg_channel_names(&self.tv_channels);
                                         if let Ok(mut slot) = progress.lock() {
                                             *slot = Some("Connecting to DVB-C tuner…".into());
                                         }
@@ -8281,6 +8270,26 @@ fn channel_variant_suffix(name: &str) -> Option<(&str, bool)> {
         }
     }
     None
+}
+
+/// Build a normalized SDT-name lookup only for unambiguous playlist
+/// identities. A plain HashMap collect silently picked the last channel when
+/// two entries normalized to the same name, attaching EIT to the wrong one.
+fn unique_epg_channel_names(channels: &[ChannelEntry]) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    let mut ambiguous = std::collections::HashSet::new();
+    for channel in channels {
+        let key = normalize_epg_channel_name(&channel.name);
+        if key.is_empty() || ambiguous.contains(&key) {
+            continue;
+        }
+        if names.remove(&key).is_some() {
+            ambiguous.insert(key);
+        } else {
+            names.insert(key, channel.name.clone());
+        }
+    }
+    names
 }
 
 fn normalize_epg_channel_name(name: &str) -> String {
