@@ -50,6 +50,49 @@ struct PublishedFrame {
     last_frame_at: Option<Instant>,
 }
 
+const GAP_WINDOW_SECS: u64 = 10;
+
+#[derive(Clone, Copy, Default)]
+struct GapBucket {
+    second: u64,
+    max_ns: u64,
+}
+
+/// Longest interval between consecutive libVLC display callbacks, kept per
+/// second over the last `GAP_WINDOW_SECS`. Ring buckets keep the window exact
+/// to one second without storing every frame.
+#[derive(Default)]
+struct FrameGaps {
+    last_ns: u64,
+    buckets: [GapBucket; GAP_WINDOW_SECS as usize],
+}
+
+impl FrameGaps {
+    fn record_frame(&mut self, now_ns: u64) {
+        if self.last_ns != 0 {
+            let gap = now_ns.saturating_sub(self.last_ns);
+            let second = now_ns / 1_000_000_000;
+            let bucket = &mut self.buckets[(second % GAP_WINDOW_SECS) as usize];
+            if bucket.second != second {
+                *bucket = GapBucket { second, max_ns: 0 };
+            }
+            bucket.max_ns = bucket.max_ns.max(gap);
+        }
+        self.last_ns = now_ns;
+    }
+
+    /// Worst gap in the window, including a stall still in progress now.
+    fn worst_ns(&self, now_ns: u64) -> u64 {
+        let now_second = now_ns / 1_000_000_000;
+        let pending = if self.last_ns == 0 { 0 } else { now_ns.saturating_sub(self.last_ns) };
+        self.buckets
+            .iter()
+            .filter(|bucket| now_second.saturating_sub(bucket.second) < GAP_WINDOW_SECS)
+            .map(|bucket| bucket.max_ns)
+            .fold(pending, u64::max)
+    }
+}
+
 struct SharedVideo {
     buffers: Mutex<Vec<Arc<std::sync::RwLock<AlignedBuffer>>>>,
     // vmem's Prepare() copies pixels even when the lock callback returns
@@ -64,6 +107,7 @@ struct SharedVideo {
     published_frames: AtomicU64,
     dropped_frames: AtomicU64,
     last_callback_ns: AtomicU64,
+    frame_gaps: Mutex<FrameGaps>,
 }
 
 struct CallbackFrame {
@@ -181,6 +225,7 @@ mod video_format_tests {
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
             last_callback_ns: AtomicU64::new(0),
+            frame_gaps: Mutex::default(),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -225,6 +270,7 @@ mod video_format_tests {
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
             last_callback_ns: AtomicU64::new(0),
+            frame_gaps: Mutex::default(),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -301,6 +347,7 @@ mod callback_diagnostics_tests {
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
             last_callback_ns: AtomicU64::new(0),
+            frame_gaps: Mutex::default(),
         })
     }
 
@@ -539,6 +586,7 @@ impl VlcPlayer {
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
             last_callback_ns: AtomicU64::new(0),
+            frame_gaps: Mutex::default(),
         });
         let callback_state = Arc::into_raw(shared);
         unsafe {
@@ -724,6 +772,9 @@ impl VlcPlayer {
         if let Ok(mut published) = shared.published.lock() {
             published.latest = None;
             published.last_frame_at = None;
+        }
+        if let Ok(mut gaps) = shared.frame_gaps.lock() {
+            *gaps = FrameGaps::default();
         }
         self.player = player;
         if unsafe { (self.api.player_play)(self.player) } != 0 {
@@ -1109,7 +1160,12 @@ impl VlcPlayer {
         let input = self
             .timeshift_delivered_bytes()
             .map_or_else(|| "n/a".to_owned(), |bytes| format!("{:.1} MB", bytes as f64 / 1_000_000.0));
-        format!("decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age}")
+        let worst = shared
+            .frame_gaps
+            .try_lock()
+            .ok()
+            .map_or_else(|| "busy".to_owned(), |gaps| format!("{:.1}s", gaps.worst_ns(monotonic_ns()) as f64 / 1_000_000_000.0));
+        format!("decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age} · worst gap {worst} (10 s)")
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
@@ -1695,10 +1751,51 @@ unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
         if !opaque.is_null() {
             let shared = unsafe { &*(opaque as *const SharedVideo) };
             shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
-            shared.last_callback_ns.store(monotonic_ns().max(1), Ordering::Relaxed);
+            let now = monotonic_ns().max(1);
+            shared.last_callback_ns.store(now, Ordering::Relaxed);
+            if let Ok(mut gaps) = shared.frame_gaps.try_lock() {
+                gaps.record_frame(now);
+            }
         }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.
         drop(unsafe { Box::from_raw(picture as *mut CallbackFrame) });
+    }
+}
+#[cfg(test)]
+mod frame_gap_tests {
+    use super::FrameGaps;
+
+    const S: u64 = 1_000_000_000;
+
+    #[test]
+    fn worst_gap_reports_the_longest_interval_in_the_window() {
+        let mut gaps = FrameGaps::default();
+        gaps.record_frame(5 * S);
+        gaps.record_frame(5 * S + S / 25);
+        gaps.record_frame(7 * S);
+        assert_eq!(gaps.worst_ns(7 * S), 2 * S - S / 25);
+    }
+
+    #[test]
+    fn gaps_older_than_the_window_are_forgotten() {
+        let mut gaps = FrameGaps::default();
+        gaps.record_frame(S);
+        gaps.record_frame(4 * S);
+        gaps.record_frame(5 * S);
+        assert_eq!(gaps.worst_ns(5 * S), 3 * S);
+        assert_eq!(gaps.worst_ns(20 * S), 15 * S);
+        gaps.record_frame(20 * S);
+        assert_eq!(gaps.worst_ns(20 * S), 15 * S);
+        // The 15 s gap was in second 20; once that second leaves the window
+        // only the still-running gap since the frame at 20 s remains.
+        assert_eq!(gaps.worst_ns(31 * S), 11 * S);
+    }
+
+    #[test]
+    fn a_stall_in_progress_counts_before_the_next_frame() {
+        let mut gaps = FrameGaps::default();
+        gaps.record_frame(S);
+        assert_eq!(gaps.worst_ns(6 * S), 5 * S);
     }
 }
