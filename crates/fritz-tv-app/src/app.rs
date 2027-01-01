@@ -3278,6 +3278,7 @@ impl cosmic::Application for TvApp {
                         watch_ready,
                         generation_counter,
                         1,
+                        true,
                         pip_writer,
                         pip_store,
                         cursor,
@@ -9918,6 +9919,7 @@ async fn run_satip_stream(
     watch_ready: Arc<AtomicBool>,
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
+    secondary_stream: bool,
     timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
@@ -9942,13 +9944,29 @@ async fn run_satip_stream(
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut slot) = progress.lock() {
-        *slot = Some("Waiting for an available DVB-C tuner…".into());
+        *slot = Some(if secondary_stream {
+            "Checking for a spare DVB-C tuner…".into()
+        } else {
+            "Waiting for an available DVB-C tuner…".into()
+        });
     }
-    // A channel can be superseded while the tuner pool is acquiring an idle
-    // slot. Keep this phase cancellable too, otherwise rapid selections can
-    // leave obsolete tune requests queued behind an earlier session.
+    // Secondary views are strictly opportunistic: they never wait for a tuner
+    // and the pool reserves one frontend for primary live playback.
+    // Primary channel selection may wait for a released lease, but secondary
+    // work cannot occupy that final slot.
     let lease = tokio::select! {
-        result = pool.tune(&params) => result.map_err(|error| format!("DVB-C tune failed: {error}"))?,
+        result = async {
+            if secondary_stream {
+                pool.try_tune(&params)
+                    .await
+                    .map_err(|error| format!("DVB-C tune failed: {error}"))?
+                    .ok_or_else(|| "No spare DVB-C tuner is available; primary playback has priority.".to_owned())
+            } else {
+                pool.tune(&params)
+                    .await
+                    .map_err(|error| format!("DVB-C tune failed: {error}"))
+            }
+        } => result?,
         _ = &mut stop => return Ok(()),
     };
     if let Ok(mut entries) = satip_log.lock() {
