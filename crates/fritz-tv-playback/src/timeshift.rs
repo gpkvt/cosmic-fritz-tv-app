@@ -697,6 +697,7 @@ pub struct TimeshiftWriter {
     sender: SyncSender<(u64, Vec<u8>)>,
     last_error: Arc<Mutex<Option<String>>>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
+    io_failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TimeshiftWriter {
@@ -735,6 +736,8 @@ impl TimeshiftWriter {
         let worker_error = last_error.clone();
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_stopped = stopped.clone();
+        let io_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_io_failed = io_failed.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
@@ -768,10 +771,11 @@ impl TimeshiftWriter {
                             }
                         }
                         Err(error) => {
-                            let terminal = matches!(
-                                error,
-                                TimeshiftError::StaleSession | TimeshiftError::Io(_)
-                            );
+                            let io_error = matches!(&error, TimeshiftError::Io(_));
+                            let terminal = io_error || matches!(error, TimeshiftError::StaleSession);
+                            if io_error {
+                                worker_io_failed.store(true, std::sync::atomic::Ordering::Release);
+                            }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk capture stopped: {error}"));
                             }
@@ -787,7 +791,7 @@ impl TimeshiftWriter {
                 }
             })
             .map_err(TimeshiftError::Io)?;
-        Ok(Self { sender, last_error, stopped })
+        Ok(Self { sender, last_error, stopped, io_failed })
     }
 
     /// Queue a TS payload without blocking the network receiver.
@@ -816,6 +820,12 @@ impl TimeshiftWriter {
 
     pub fn capture_stopped(&self) -> bool {
         self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// True only when the writer stopped because the backing store returned
+    /// an I/O error. Stale generations are normal during channel replacement.
+    pub fn io_failed(&self) -> bool {
+        self.io_failed.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn last_error(&self) -> Result<Option<String>, TimeshiftError> {
