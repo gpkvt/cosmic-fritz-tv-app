@@ -6885,7 +6885,7 @@ impl TvApp {
                 .into()
         };
         let timeshift_limit: Element<'_, Message> = widget::text_input(
-            if self.timeshift_ram { "8" } else { "8" },
+            "8",
             &self.timeshift_capacity_gib,
         )
         .on_input(Message::TimeshiftCapacityChanged)
@@ -9302,7 +9302,7 @@ fn load_timeshift_capacity_gib() -> String {
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-capacity-gib")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|gib| *gib >= 8)
+        .filter(|gib| *gib >= 1)
         .unwrap_or(8)
         .to_string()
 }
@@ -9373,7 +9373,7 @@ fn reconfigure_timeshift_store(
     store: &TimeshiftStore,
     directory: &str,
     capacity_gib: &str,
-    unlimited: bool,
+    _unlimited: bool,
     ram: bool,
     reserve_enabled: bool,
 ) -> Result<(), String> {
@@ -9382,7 +9382,6 @@ fn reconfigure_timeshift_store(
         return Err("Timeshift directory must be an absolute path.".into());
     }
     const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
-    const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
     let segment_count = if ram {
         parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
     } else {
@@ -9414,7 +9413,7 @@ fn configure_timeshift_store(
 fn open_timeshift_store(
     directory: &str,
     capacity_gib: &str,
-    unlimited: bool,
+    _unlimited: bool,
     ram: bool,
     reserve_enabled: bool,
 ) -> Result<TimeshiftStore, String> {
@@ -9423,7 +9422,6 @@ fn open_timeshift_store(
         return Err("Timeshift directory must be an absolute path.".into());
     }
     const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
-    const FREE_SPACE_RESERVE_BYTES: u64 = 25_000_000_000;
     let segment_count = if ram {
         parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
     } else {
