@@ -1615,8 +1615,12 @@ impl cosmic::Application for TvApp {
             // Info and fullscreen stay pinned at the right edge, in the same
             // place as in fullscreen; the other controls scroll on the left.
             let info_button = playbar_tooltip(
-                widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
-                    .on_press(Message::ToggleProgrammeInfo),
+                widget::button::text(if self.programme_info_visible {
+                    "ⓘ"
+                } else {
+                    "ℹ"
+                })
+                .on_press(Message::ToggleProgrammeInfo),
                 "Programme information",
             );
             let fullscreen_button = playbar_tooltip(
