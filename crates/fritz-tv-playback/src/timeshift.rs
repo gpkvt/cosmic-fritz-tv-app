@@ -697,7 +697,7 @@ pub struct TimeshiftWriter {
     sender: SyncSender<(u64, Vec<u8>)>,
     last_error: Arc<Mutex<Option<String>>>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
-    io_failed: Arc<std::sync::atomic::AtomicBool>,
+    storage_failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TimeshiftWriter {
@@ -736,8 +736,8 @@ impl TimeshiftWriter {
         let worker_error = last_error.clone();
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_stopped = stopped.clone();
-        let io_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let worker_io_failed = io_failed.clone();
+        let storage_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_storage_failed = storage_failed.clone();
         std::thread::Builder::new()
             .name("fritz-tv-timeshift-writer".into())
             .spawn(move || {
@@ -771,10 +771,10 @@ impl TimeshiftWriter {
                             }
                         }
                         Err(error) => {
-                            let io_error = matches!(&error, TimeshiftError::Io(_));
-                            let terminal = io_error || matches!(error, TimeshiftError::StaleSession);
-                            if io_error {
-                                worker_io_failed.store(true, std::sync::atomic::Ordering::Release);
+                            let storage_error = matches!(&error, TimeshiftError::Io(_) | TimeshiftError::Poisoned);
+                            let terminal = storage_error || matches!(error, TimeshiftError::StaleSession);
+                            if storage_error {
+                                worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
                             }
                             if let Ok(mut slot) = worker_error.lock() {
                                 *slot = Some(format!("timeshift disk capture stopped: {error}"));
@@ -791,7 +791,7 @@ impl TimeshiftWriter {
                 }
             })
             .map_err(TimeshiftError::Io)?;
-        Ok(Self { sender, last_error, stopped, io_failed })
+        Ok(Self { sender, last_error, stopped, storage_failed })
     }
 
     /// Queue a TS payload without blocking the network receiver.
@@ -824,8 +824,8 @@ impl TimeshiftWriter {
 
     /// True only when the writer stopped because the backing store returned
     /// an I/O error. Stale generations are normal during channel replacement.
-    pub fn io_failed(&self) -> bool {
-        self.io_failed.load(std::sync::atomic::Ordering::Acquire)
+    pub fn storage_failed(&self) -> bool {
+        self.storage_failed.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn last_error(&self) -> Result<Option<String>, TimeshiftError> {
@@ -1100,7 +1100,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(writer.capture_stopped());
-        assert!(!writer.io_failed());
+        assert!(!writer.storage_failed());
         drop(writer);
         let _ = fs::remove_dir_all(dir);
     }
@@ -1115,13 +1115,13 @@ mod tests {
         writer.try_append(1, &[1; 188]).unwrap();
 
         for _ in 0..100 {
-            if writer.io_failed() {
+            if writer.storage_failed() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(writer.capture_stopped());
-        assert!(writer.io_failed());
+        assert!(writer.storage_failed());
         drop(writer);
         let _ = fs::remove_file(dir);
     }
