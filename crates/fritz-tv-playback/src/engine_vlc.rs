@@ -190,7 +190,10 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn diagnostics(&self) -> Vec<String> {
-        self.player.try_lock().map(|player| player.diagnostics()).unwrap_or_default()
+        self.player
+            .try_lock()
+            .map(|player| player.diagnostics())
+            .unwrap_or_default()
     }
 }
 
