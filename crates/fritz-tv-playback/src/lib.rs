@@ -1915,6 +1915,13 @@ impl Player {
                     _ => "none".to_owned(),
                 };
                 let audio_pts = format_time(c.audio_sink_last_pts_ns.load(Ordering::Relaxed));
+                let audio_duration = format_time(
+                    c.audio_sink_last_duration_ns.load(Ordering::Relaxed),
+                );
+                let audio_age = match c.audio_sink_last_buffer_ns.load(Ordering::Relaxed) {
+                    0 => "none".to_owned(),
+                    last => format_time(monotonic_arrival_ns().saturating_sub(last)),
+                };
                 let audio_buffer_running_time = format_time(
                     c.audio_sink_last_buffer_running_time_ns.load(Ordering::Relaxed),
                 );
@@ -1931,7 +1938,7 @@ impl Player {
                     _ => "none".to_owned(),
                 };
                 entries.push(format!(
-                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, video sink in={}; video PTS={}; duration={}; video buffer running-time={}; pipeline running-time={}; video sink delta={}; audio sink in={}; audio PTS={}; audio buffer running-time={}; audio pipeline running-time={}; audio sink delta={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
+                    "Pipeline diagnostic ({label}): state={state:?}; RTP accepted={}; appsrc out={}; jitter out={}; depay out={}; demux video={}; encoded queue out={}; decoder in={}; decoded out={}; decoded-queue overrun events={}; output-queue overrun events={}; deinterlace in/out={}/{}, videoconvert in/out={}/{}, video sink in={}; video PTS={}; duration={}; video buffer running-time={}; pipeline running-time={}; video sink delta={}; audio sink in={}; audio age={}; audio PTS={}; audio duration={}; audio buffer running-time={}; audio pipeline running-time={}; audio sink delta={}; queues appsrc={:?}, prebuffer={} bytes, encoded-video={} ns.",
                     counts[0],
                     counts[1],
                     counts[2],
@@ -1953,7 +1960,9 @@ impl Player {
                     last_running_time,
                     sink_delta,
                     c.audio_sink_input.load(Ordering::Relaxed),
+                    audio_age,
                     audio_pts,
+                    audio_duration,
                     audio_buffer_running_time,
                     audio_running_time,
                     audio_sink_delta,
