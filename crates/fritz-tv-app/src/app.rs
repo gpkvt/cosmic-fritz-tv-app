@@ -286,6 +286,7 @@ pub struct TvApp {
     timeshift_ram: bool,
     timeshift_extended_enabled: bool,
     timeshift_extended_active: bool,
+    timeshift_extended_runtime_active: Arc<AtomicBool>,
     timeshift_extended_pending: Option<bool>,
     timeshift_unlimited: bool,
     timeshift_reserve_enabled: bool,
@@ -556,6 +557,7 @@ impl cosmic::Application for TvApp {
             timeshift_ram,
             timeshift_extended_enabled,
             timeshift_extended_active: timeshift_extended_enabled,
+            timeshift_extended_runtime_active: Arc::new(AtomicBool::new(timeshift_extended_enabled)),
             timeshift_extended_pending: None,
             timeshift_unlimited,
             timeshift_reserve_enabled,
@@ -940,7 +942,7 @@ impl cosmic::Application for TvApp {
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_active).then_some(Message::TogglePlaybackPause)),
+                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
                         if self.playback_paused {
                             "Resume playback"
                         } else {
@@ -1880,7 +1882,7 @@ impl cosmic::Application for TvApp {
             Message::TogglePlaybackPause => {
                 if self.playback_active
                     && !self.recording_playback_active
-                    && !self.timeshift_extended_active
+                    && !self.timeshift_extended_is_active()
                 {
                     self.status = "Pause and rewind require extended timeshift retention. The mandatory 3-second live delay remains active.".into();
                 } else if self.playback_active {
@@ -2276,6 +2278,7 @@ impl cosmic::Application for TvApp {
                     }
                     Ok(()) => {
                         self.timeshift_extended_active = self.timeshift_extended_enabled;
+                        self.timeshift_extended_runtime_active.store(self.timeshift_extended_enabled, Ordering::Release);
                         self.timeshift_extended_pending = None;
                         if self.timeshift_extended_active {
                             match configure_timeshift_store(
@@ -2295,6 +2298,7 @@ impl cosmic::Application for TvApp {
                                 }
                                 Err(error) => {
                                     self.timeshift_extended_active = false;
+                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
                                     self.status = format!("Could not apply extended timeshift: {error}");
                                 }
@@ -3394,6 +3398,7 @@ impl cosmic::Application for TvApp {
                                     && let Some(enabled) = self.timeshift_extended_pending.take()
                                 {
                                     self.timeshift_extended_active = enabled;
+                                    self.timeshift_extended_runtime_active.store(enabled, Ordering::Release);
                                 }
                                 let timeshift_configuration = if reconnecting
                                     && self.timeshift_store.is_some()
@@ -3419,6 +3424,7 @@ impl cosmic::Application for TvApp {
                                     // retention. Never let its free-space validation
                                     // disable the mandatory delayed-playback path.
                                     self.timeshift_extended_active = false;
+                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
@@ -3455,6 +3461,7 @@ impl cosmic::Application for TvApp {
                                     // cannot start, retry the mandatory delayed path
                                     // with the small bounded RAM store.
                                     self.timeshift_extended_active = false;
+                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
                                     match configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store) {
                                         Ok(()) => {
@@ -3470,6 +3477,7 @@ impl cosmic::Application for TvApp {
                                             match writer_result {
                                                 Ok(writer) => {
                                                     timeshift_writer = Some(writer);
+                                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
                                                     self.status = format!(
                                                         "Extended timeshift writer unavailable ({}); continuing with mandatory delayed playback in RAM.",
                                                         writer_error.as_deref().unwrap_or("unknown error")
@@ -3559,6 +3567,7 @@ impl cosmic::Application for TvApp {
                                         let (stop_sender, stop_receiver) = oneshot::channel();
                                         self.satip_stop = Some(stop_sender);
                                         let timeshift_cursor = self.timeshift_cursor.clone();
+                                        let timeshift_extended_runtime_active = self.timeshift_extended_runtime_active.clone();
                                         let timeshift_bitrate_bps = timeshift_bitrate_bps.clone();
                                         self.satip_task = Some(tokio::spawn(async move {
                                             let result = run_satip_stream(
@@ -3581,6 +3590,7 @@ impl cosmic::Application for TvApp {
                                                 timeshift_writer,
                                                 timeshift_store,
                                                 timeshift_cursor,
+                                                timeshift_extended_runtime_active,
                                             )
                                             .await;
                                             if let Err(error) = result
@@ -4641,8 +4651,13 @@ impl TvApp {
             .unwrap_or(8_000_000)
     }
 
+    fn timeshift_extended_is_active(&self) -> bool {
+        self.timeshift_extended_active
+            && self.timeshift_extended_runtime_active.load(Ordering::Acquire)
+    }
+
     fn timeshift_controls_available(&self) -> bool {
-        if !self.timeshift_extended_active || !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_is_active() || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
@@ -4863,7 +4878,7 @@ impl TvApp {
     }
 
     fn seek_timeshift(&mut self, seconds: i64) {
-        if !self.timeshift_extended_active {
+        if !self.timeshift_extended_is_active() {
             return;
         }
         let bitrate = self.current_timeshift_bitrate();
