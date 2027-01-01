@@ -25,6 +25,60 @@ use std::{
 use tokio::sync::oneshot;
 use url::Url;
 
+/// Timing of the first channel tune after the app starts. Each milestone is
+/// the time from the click until the UI first observed it.
+#[derive(Clone, Copy, Debug)]
+struct FirstTuneTiming {
+    started: Instant,
+    rtp: Option<Duration>,
+    timeshift: Option<Duration>,
+    frame: Option<Duration>,
+}
+
+const FIRST_TUNE_TIMING_LIMIT: Duration = Duration::from_secs(60);
+
+/// Record each first-tune milestone once. Returns the updated timing, the log
+/// lines to append, and whether timing is finished.
+fn advance_first_tune_timing(
+    timing: FirstTuneTiming,
+    now: Instant,
+    rtp_at: Option<Instant>,
+    timeshift_written: bool,
+    frame_shown: bool,
+) -> (FirstTuneTiming, Vec<String>, bool) {
+    let mut timing = timing;
+    let mut lines = Vec::new();
+    let since = now.saturating_duration_since(timing.started);
+    let ms = |duration: Duration| format!("{:.0} ms", duration.as_secs_f64() * 1000.0);
+    if timing.rtp.is_none()
+        && let Some(at) = rtp_at.filter(|at| *at >= timing.started)
+    {
+        let elapsed = at.saturating_duration_since(timing.started);
+        timing.rtp = Some(elapsed);
+        lines.push(format!("First tune: first RTP packet after {}", ms(elapsed)));
+    }
+    if timing.timeshift.is_none() && timeshift_written {
+        timing.timeshift = Some(since);
+        lines.push(format!("First tune: first timeshift write observed after {}", ms(since)));
+    }
+    if timing.frame.is_none() && frame_shown {
+        timing.frame = Some(since);
+        lines.push(format!("First tune: first video frame observed after {}", ms(since)));
+    }
+    let complete = timing.rtp.is_some() && timing.timeshift.is_some() && timing.frame.is_some();
+    let expired = !complete && since >= FIRST_TUNE_TIMING_LIMIT;
+    if expired {
+        let show = |value: Option<Duration>| value.map_or_else(|| "not seen".to_owned(), ms);
+        lines.push(format!(
+            "First tune: timing stopped after 60 s (RTP {}, timeshift write {}, first frame {})",
+            show(timing.rtp),
+            show(timing.timeshift),
+            show(timing.frame),
+        ));
+    }
+    (timing, lines, complete || expired)
+}
+
 /// Which channels the list shows. Cycled from the toolbar button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ChannelFilter {
@@ -346,6 +400,8 @@ pub struct TvApp {
     video_crop: fritz_tv_playback::CropPixels,
     video_crop_tracker: fritz_tv_playback::BorderTracker,
     video_crop_sampled_at: Option<Instant>,
+    first_tune_pending: bool,
+    first_tune_timing: Option<FirstTuneTiming>,
     video_aspect_ratio: String,
     teletext_page: String,
     teletext_subpage: String,
@@ -625,6 +681,8 @@ impl cosmic::Application for TvApp {
             video_crop: Default::default(),
             video_crop_tracker: Default::default(),
             video_crop_sampled_at: None,
+            first_tune_pending: true,
+            first_tune_timing: None,
             video_aspect_ratio: load_video_aspect_ratio(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
@@ -3363,6 +3421,20 @@ impl cosmic::Application for TvApp {
                             self.log_entries.drain(..self.log_entries.len() - 500);
                         }
                     }
+                    if !reconnecting && self.first_tune_pending {
+                        self.first_tune_pending = false;
+                        self.first_tune_timing = Some(FirstTuneTiming {
+                            started: Instant::now(),
+                            rtp: None,
+                            timeshift: None,
+                            frame: None,
+                        });
+                        self.log_entries.push(format!(
+                            "{}  First tune: timing started for {}",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                            channel.name
+                        ));
+                    }
                     self.playback_bitrate = None;
                     self.selected_channel_page = Some(target_page);
                     let now = chrono::Utc::now().timestamp();
@@ -4256,6 +4328,7 @@ impl cosmic::Application for TvApp {
                 self.status = "Showing all available Teletext subpages.".into();
             }
             Message::VideoFrameTick => {
+                self.poll_first_tune_timing();
                 // Publish only the newest decoded frame. This path runs at
                 // presentation cadence even when the TV workspace is hidden.
                 if self.playback_active
@@ -6286,6 +6359,32 @@ impl TvApp {
 
     fn apply_saved_channel_order(&mut self) {
         apply_channel_order(&mut self.tv_channels);
+    }
+
+    /// Log first-tune milestones as the UI observes them, until timing finishes.
+    fn poll_first_tune_timing(&mut self) {
+        let Some(timing) = self.first_tune_timing else {
+            return;
+        };
+        let rtp_at = self.satip_rtp_activity.lock().ok().and_then(|activity| *activity);
+        let timeshift_written = self
+            .timeshift_store
+            .as_ref()
+            .and_then(|store| store.window().ok())
+            .is_some_and(|window| window.live_offset > 0);
+        let frame_shown = self.video_frame.is_some();
+        let (timing, lines, finished) = advance_first_tune_timing(
+            timing,
+            Instant::now(),
+            rtp_at,
+            timeshift_written,
+            frame_shown,
+        );
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        for line in lines {
+            self.log_entries.push(format!("{stamp}  {line}"));
+        }
+        self.first_tune_timing = if finished { None } else { Some(timing) };
     }
 
     fn channel_visible(&self, url: &str) -> bool {
@@ -11695,5 +11794,54 @@ mod startup_video_grace_tests {
             true,
             Some(Duration::from_secs(8)),
         ));
+    }
+}
+
+#[cfg(test)]
+mod first_tune_timing_tests {
+    use super::{FirstTuneTiming, advance_first_tune_timing};
+    use std::time::{Duration, Instant};
+
+    fn fresh(started: Instant) -> FirstTuneTiming {
+        FirstTuneTiming { started, rtp: None, timeshift: None, frame: None }
+    }
+
+    #[test]
+    fn milestones_are_recorded_once_and_timing_finishes_with_the_last_one() {
+        let start = Instant::now();
+        let at = |secs: f64| start + Duration::from_secs_f64(secs);
+        let (timing, lines, done) =
+            advance_first_tune_timing(fresh(start), at(1.5), Some(at(1.2)), true, false);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("first RTP packet after 1200 ms"));
+        assert!(lines[1].contains("first timeshift write observed after 1500 ms"));
+        assert!(!done);
+
+        let (timing, lines, done) = advance_first_tune_timing(timing, at(2.0), Some(at(1.9)), true, true);
+        assert!(lines.iter().any(|line| line.contains("first video frame observed after 2000 ms")));
+        assert!(done);
+        assert_eq!(timing.rtp, Some(Duration::from_millis(1200)));
+    }
+
+    #[test]
+    fn rtp_activity_from_before_the_click_is_ignored() {
+        let start = Instant::now();
+        let before = start - Duration::from_secs(5);
+        let (timing, lines, _) =
+            advance_first_tune_timing(fresh(start), start + Duration::from_secs(1), Some(before), false, false);
+        assert!(timing.rtp.is_none());
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn timing_stops_after_the_limit_and_reports_what_was_seen() {
+        let start = Instant::now();
+        let (_, lines, done) =
+            advance_first_tune_timing(fresh(start), start + Duration::from_secs(61), None, false, false);
+        assert!(done);
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("First tune: timing stopped after 60 s (RTP not seen, timeshift write not seen, first frame not seen)")
+        );
     }
 }
