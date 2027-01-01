@@ -127,6 +127,16 @@ impl TimeshiftStore {
         })
     }
 
+    /// Return currently available bytes on the filesystem containing a path.
+    pub fn available_bytes_on_filesystem(
+        directory: impl AsRef<Path>,
+    ) -> Result<u64, TimeshiftError> {
+        let directory = directory.as_ref();
+        fs::create_dir_all(directory)?;
+        available_bytes(directory)
+            .ok_or(TimeshiftError::InvalidConfig("could not determine available disk space"))
+    }
+
     /// Estimate a rolling disk-buffer capacity from available space,
     /// keeping the requested reserve free for the rest of the system.
     pub fn segments_for_available_space(
