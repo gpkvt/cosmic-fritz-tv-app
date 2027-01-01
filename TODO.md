@@ -46,7 +46,8 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [x] Add tests for picture adjustment ranges, aspect-ratio mapping and the eight-float shader uniform layout.
 - [ ] Add tests for page/video layout behavior.
 - [ ] Audit streaming interruptions end-to-end (RTP ingress, jitter/reorder, appsrc, demux, decode, frame handoff and UI rendering). Use stage counters and queue occupancy to identify the cause before tuning. Do not blindly increase buffers, add fixed delays, or discard encoded reference packets.
-- [ ] Use interval counters at deinterlacer input/output and videoconvert input/output to identify where decoded raw-video throughput drops; verify on progressive and interlaced DVB-C channels.
+- [x] Add five-second interval counters for deinterlacer input/output and videoconvert input/output to identify where decoded raw-video throughput drops.
+- [ ] Verify those counters on progressive and interlaced DVB-C channels.
 - [ ] Measure startup/recovery duration on live DVB-C services. Confirm the five-second RTP-silence and eight-second decoder-stall thresholds are stable across transient Wi-Fi/Ethernet jitter before considering further changes.
 - [ ] Review the remaining user-facing SAT>IP labels and update only those describing the tuner/source; retain SAT>IP where it accurately names the protocol.
 - [ ] Validate on the FRITZ!Box and live DVB-C streams: channel changes, packet interruptions, decoder recovery, A/V sync, recording while watching, playback of completed/growing recordings, pause/seek/live-edge and resume live TV.
@@ -101,7 +102,7 @@ Release acceptance:
 - [ ] Bump the SemVer version only when the implemented feature set is coherent, regression-tested and release-ready.
 - [ ] Confirm the displayed version includes unique SemVer build metadata and that the release source revision is recorded.
 
-## Feature audit — 2026-12-31
+## Feature audit — 2027-01-01
 
 The following earlier user requests were compared against the current source. Keep these items here until their acceptance criteria are met; do not describe them as implemented merely because an earlier prototype or database field existed.
 
