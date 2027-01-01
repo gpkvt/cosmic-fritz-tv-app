@@ -25,37 +25,42 @@ use std::{
 use tokio::sync::oneshot;
 use url::Url;
 
-const FAVORITE_RIGHT_HOLD_DURATION: Duration = Duration::from_millis(550);
-
-fn release_favorite_right_hold(
-    pending: &mut Option<(Page, String, Instant)>,
-    page: Page,
-    url: &str,
-    now: Instant,
-) -> Option<String> {
-    let (pressed_page, pressed_url, started) = pending.take()?;
-    (pressed_page == page
-        && pressed_url == url
-        && now.saturating_duration_since(started) >= FAVORITE_RIGHT_HOLD_DURATION)
-        .then_some(pressed_url)
+/// Which channels the list shows. Cycled from the toolbar button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ChannelFilter {
+    #[default]
+    All,
+    Favorites,
+    NotFavorites,
 }
 
-fn complete_favorite_right_hold(
-    pending: &mut Option<(Page, String, Instant)>,
+impl ChannelFilter {
+    fn allows(self, is_favorite: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Favorites => is_favorite,
+            Self::NotFavorites => !is_favorite,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::Favorites,
+            Self::Favorites => Self::NotFavorites,
+            Self::NotFavorites => Self::All,
+        }
+    }
+}
+
+/// A right-click toggles a favourite when the button is released on the same
+/// channel it was pressed on, regardless of how long it was held.
+fn release_favorite_right_click(
+    pending: &mut Option<(Page, String)>,
     page: Page,
     url: &str,
-    started: Instant,
-    now: Instant,
 ) -> Option<String> {
-    let matches_press = pending.as_ref().is_some_and(
-        |(pressed_page, pressed_url, pressed_started)| {
-            *pressed_page == page && pressed_url == url && *pressed_started == started
-        },
-    );
-    if !matches_press || now.saturating_duration_since(started) < FAVORITE_RIGHT_HOLD_DURATION {
-        return None;
-    }
-    pending.take().map(|(_, pressed_url, _)| pressed_url)
+    let (pressed_page, pressed_url) = pending.take()?;
+    (pressed_page == page && pressed_url == url).then_some(pressed_url)
 }
 
 fn glass_background(alpha: f32) -> cosmic::iced::Background {
@@ -174,8 +179,7 @@ pub enum Message {
     HoverChannelDrop(Page, usize),
     FavoriteRightPress(Page, String),
     FavoriteRightRelease(Page, String),
-    FavoriteRightHoldElapsed(Page, String, Instant),
-    ToggleFavoritesOnly,
+    CycleChannelFilter,
     EnterFullscreen,
     ExitFullscreen,
     ToggleFullscreen,
@@ -308,10 +312,10 @@ pub struct TvApp {
     selected_channel_page: Option<Page>,
     tv_channels: Vec<ChannelEntry>,
     favorite_urls: HashSet<String>,
-    favorites_only: bool,
+    channel_filter: ChannelFilter,
     drag_source: Option<(Page, usize)>,
     drag_target: Option<(Page, usize)>,
-    favorite_right_press: Option<(Page, String, Instant)>,
+    favorite_right_press: Option<(Page, String)>,
     player: Option<Player>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
@@ -557,7 +561,11 @@ impl cosmic::Application for TvApp {
             open_mandatory_fallback_timeshift_store().ok()
         };
         let favorite_urls = load_favorite_urls();
-        let favorites_only = !favorite_urls.is_empty();
+        let channel_filter = if favorite_urls.is_empty() {
+            ChannelFilter::All
+        } else {
+            ChannelFilter::Favorites
+        };
         let log_tab_visible = load_log_tab_visible();
         let graphic_eq = load_graphic_eq_plugin();
         let page_tab_model =
@@ -579,7 +587,7 @@ impl cosmic::Application for TvApp {
             selected_channel_page: None,
             tv_channels: Vec::new(),
             favorite_urls,
-            favorites_only,
+            channel_filter,
             drag_source: None,
             drag_target: None,
             favorite_right_press: None,
@@ -1144,20 +1152,19 @@ impl cosmic::Application for TvApp {
         // Native COSMIC segmented navigation keeps the tabs visually joined,
         // with a clear active segment and consistent sizing across workspaces.
         let mut toolbar = widget::row::with_capacity(4).push(widget::text::title3("FRITZ! TV"));
-        let favourites_icon = if self.favorites_only {
-            "starred-symbolic"
-        } else {
-            "non-starred-symbolic"
+        let (filter_icon, filter_tip) = match self.channel_filter {
+            ChannelFilter::All => ("view-list-symbolic", "Show favourites only"),
+            ChannelFilter::Favorites => (
+                "starred-symbolic",
+                "Show channels that are not favourites",
+            ),
+            ChannelFilter::NotFavorites => ("non-starred-symbolic", "Show all channels"),
         };
         toolbar = toolbar.push(widget::tooltip(
-            widget::button::icon(widget::icon::from_name(favourites_icon).size(18))
-                .on_press(Message::ToggleFavoritesOnly)
+            widget::button::icon(widget::icon::from_name(filter_icon).size(18))
+                .on_press(Message::CycleChannelFilter)
                 .padding(8),
-            widget::text::body(if self.favorites_only {
-                "Show all channels"
-            } else {
-                "Show favourites only"
-            }),
+            widget::text::body(filter_tip),
             widget::tooltip::Position::Bottom,
         ));
         let page_tabs = cosmic::widget::segmented_button::horizontal(&self.page_tab_model)
@@ -1975,7 +1982,7 @@ impl cosmic::Application for TvApp {
                     .iter()
                     .enumerate()
                     .filter(|(_, channel)| {
-                        !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                        self.channel_visible(&channel.url)
                     })
                     .map(|(index, _)| index)
                     .collect();
@@ -2003,7 +2010,7 @@ impl cosmic::Application for TvApp {
                 let page = Page::Tv;
                 self.page = page;
                 let channels = &self.tv_channels;
-                if let Some(index) = channels.iter().position(|channel| {                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                if let Some(index) = channels.iter().position(|channel| {                    self.channel_visible(&channel.url)
                 }) {
                     return self.update(Message::SelectChannel(index));
                 }
@@ -2013,7 +2020,7 @@ impl cosmic::Application for TvApp {
                 self.page = page;
                 let channels = &self.tv_channels;
                 if let Some(index) = channels.iter().rposition(|channel| {
-                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                    self.channel_visible(&channel.url)
                 }) {
                     return self.update(Message::SelectChannel(index));
                 }
@@ -2413,8 +2420,8 @@ impl cosmic::Application for TvApp {
                     self.pending_teletext_frame = None;
                 }
             }
-            Message::ToggleFavoritesOnly => {
-                self.favorites_only = !self.favorites_only;
+            Message::CycleChannelFilter => {
+                self.channel_filter = self.channel_filter.next();
             }
             Message::StartChannelDrag(page, index) => {
                 self.drag_source = Some((page, index));
@@ -2441,31 +2448,12 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::FavoriteRightPress(page, url) => {
-                let started = Instant::now();
-                self.favorite_right_press = Some((page, url.clone(), started));
-                return cosmic::task::future(async move {
-                    tokio::time::sleep(FAVORITE_RIGHT_HOLD_DURATION).await;
-                    Message::FavoriteRightHoldElapsed(page, url, started)
-                });
+                self.favorite_right_press = Some((page, url));
             }
             Message::FavoriteRightRelease(page, url) => {
-                if let Some(url) = release_favorite_right_hold(
-                    &mut self.favorite_right_press,
-                    page,
-                    &url,
-                    Instant::now(),
-                ) {
-                    self.toggle_favorite_url(&url);
-                }
-            }
-            Message::FavoriteRightHoldElapsed(page, url, started) => {
-                if let Some(url) = complete_favorite_right_hold(
-                    &mut self.favorite_right_press,
-                    page,
-                    &url,
-                    started,
-                    Instant::now(),
-                ) {
+                if let Some(url) =
+                    release_favorite_right_click(&mut self.favorite_right_press, page, &url)
+                {
                     self.toggle_favorite_url(&url);
                 }
             }
@@ -6231,6 +6219,10 @@ impl TvApp {
         apply_channel_order(&mut self.tv_channels);
     }
 
+    fn channel_visible(&self, url: &str) -> bool {
+        self.channel_filter.allows(self.favorite_urls.contains(url))
+    }
+
     fn toggle_favorite_url(&mut self, url: &str) {
         if !self.favorite_urls.insert(url.to_owned()) {
             self.favorite_urls.remove(url);
@@ -6243,7 +6235,7 @@ impl TvApp {
     }
 
     fn move_channel_to(&mut self, page: Page, from: usize, to: usize) {
-        let favorites_only = self.favorites_only;
+        let filter = self.channel_filter;
         let favorites = &self.favorite_urls;
         if page != Page::Tv {
             return;
@@ -6259,11 +6251,11 @@ impl TvApp {
         } else {
             None
         };
-        if favorites_only {
+        if filter != ChannelFilter::All {
             let slots: Vec<usize> = channels
                 .iter()
                 .enumerate()
-                .filter(|(_, channel)| favorites.contains(&channel.url))
+                .filter(|(_, channel)| filter.allows(favorites.contains(&channel.url)))
                 .map(|(index, _)| index)
                 .collect();
             let Some(from_position) = slots.iter().position(|index| *index == from) else {
@@ -6312,17 +6304,23 @@ impl TvApp {
                 "No channels loaded. Import an M3U or M3U8 playlist to get started.",
             ));
         } else {
-            if self.favorites_only
+            if self.channel_filter == ChannelFilter::Favorites
                 && !channels
                     .iter()
                     .any(|channel| self.favorite_urls.contains(&channel.url))
             {
                 list = list.push(widget::text::body(
-                    "No favourites yet. Right-click and hold a channel logo to add one.",
+                    "No favourites yet. Right-click a channel logo to add one.",
                 ));
+            } else if self.channel_filter == ChannelFilter::NotFavorites
+                && channels
+                    .iter()
+                    .all(|channel| self.favorite_urls.contains(&channel.url))
+            {
+                list = list.push(widget::text::body("Every channel is a favourite."));
             }
             for (index, channel) in channels.iter().enumerate().filter(|(_, channel)| {
-                !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                self.channel_visible(&channel.url)
             }) {
                 let logo: Element<'_, Message> = if let Some(path) = channel.logo.as_deref() {
                     let handle = cosmic::iced::widget::image::Handle::from_path(path.to_owned());
@@ -6394,7 +6392,7 @@ impl TvApp {
                             .push(widget::text::body(channel.name.clone()))
                             .push(widget::text::caption(format!("Show: {current_text}")))
                             .push(widget::text::caption(format!("Next: {next_text}")))
-                            .push(widget::text::caption("Right hold to fav"))
+                            .push(widget::text::caption("Right-click to add or remove a favourite"))
                             .spacing(3),
                     )
                     .padding([6, 9])
@@ -6677,7 +6675,7 @@ impl TvApp {
                 ));
             } else {
                 for (channel_index, channel) in self.tv_channels.iter().enumerate() {
-                    if self.favorites_only && !self.favorite_urls.contains(&channel.url) {
+                    if !self.channel_visible(&channel.url) {
                         continue;
                     }
                     let candidate_indices = self.programme_candidates(channel);
@@ -9046,174 +9044,46 @@ fn normalize_xmltv_declaration(text: &mut String) {
 }
 
 #[cfg(test)]
-mod favorite_right_hold_regression_tests {
-    use super::{
-        FAVORITE_RIGHT_HOLD_DURATION, Page, complete_favorite_right_hold,
-        release_favorite_right_hold,
-    };
-    use std::time::{Duration, Instant};
-
-    fn pending_hold(
-        page: Page,
-        url: &str,
-        started: Instant,
-    ) -> Option<(Page, String, Instant)> {
-        Some((page, url.to_owned(), started))
-    }
+mod favorite_right_click_tests {
+    use super::{ChannelFilter, Page, release_favorite_right_click};
 
     #[test]
-    fn right_hold_completes_at_the_threshold_without_waiting_for_release() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-
-        let completed = complete_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started,
-            started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
-
-        assert_eq!(completed.as_deref(), Some("https://example.com/channel"));
-        assert!(pending.is_none());
-    }
-
-    #[test]
-    fn right_hold_does_not_complete_before_the_threshold() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-
-        let completed = complete_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started,
-            started + FAVORITE_RIGHT_HOLD_DURATION - Duration::from_millis(1),
-        );
-
-        assert!(completed.is_none());
-        assert!(pending.is_some());
-    }
-
-    #[test]
-    fn short_right_release_cancels_the_pending_favourite() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-
-        let completed = release_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started + FAVORITE_RIGHT_HOLD_DURATION - Duration::from_millis(1),
-        );
-
-        assert!(completed.is_none());
-        assert!(pending.is_none());
-    }
-
-    #[test]
-    fn long_right_release_completes_the_favourite() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-
-        let completed = release_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
-
-        assert_eq!(completed.as_deref(), Some("https://example.com/channel"));
-        assert!(pending.is_none());
-    }
-
-    #[test]
-    fn stale_hold_timer_cannot_complete_a_newer_press_on_the_same_channel() {
-        let old_started = Instant::now();
-        let new_started = old_started + Duration::from_secs(1);
-        let mut pending = pending_hold(
-            Page::Tv,
-            "https://example.com/channel",
-            new_started,
-        );
-
-        let completed = complete_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            old_started,
-            new_started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
-
-        assert!(completed.is_none());
+    fn a_right_click_on_the_same_channel_toggles_it() {
+        let mut pending = Some((Page::Tv, "http://a".to_owned()));
         assert_eq!(
-            pending.as_ref().map(|(_, url, started)| (url.as_str(), *started)),
-            Some(("https://example.com/channel", new_started)),
+            release_favorite_right_click(&mut pending, Page::Tv, "http://a"),
+            Some("http://a".to_owned())
         );
-    }
-
-    #[test]
-    fn release_for_another_channel_cancels_without_favouriting_either_channel() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel-a", started);
-
-        let completed = release_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel-b",
-            started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
-
-        assert!(completed.is_none());
         assert!(pending.is_none());
     }
 
     #[test]
-    fn release_after_timer_completion_cannot_toggle_the_same_hold_twice() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-        let completed = complete_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started,
-            started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
-        assert!(completed.is_some());
-
-        let released = release_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started + FAVORITE_RIGHT_HOLD_DURATION + Duration::from_millis(10),
-        );
-
-        assert!(released.is_none());
+    fn a_release_on_another_channel_does_nothing() {
+        let mut pending = Some((Page::Tv, "http://a".to_owned()));
+        assert!(release_favorite_right_click(&mut pending, Page::Tv, "http://b").is_none());
         assert!(pending.is_none());
     }
 
     #[test]
-    fn delayed_timer_after_a_short_release_cannot_toggle_the_cancelled_hold() {
-        let started = Instant::now();
-        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
-        let released = release_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started + Duration::from_millis(100),
-        );
-        assert!(released.is_none());
+    fn a_release_without_a_press_does_nothing() {
+        let mut pending = None;
+        assert!(release_favorite_right_click(&mut pending, Page::Tv, "http://a").is_none());
+    }
 
-        let delayed = complete_favorite_right_hold(
-            &mut pending,
-            Page::Tv,
-            "https://example.com/channel",
-            started,
-            started + FAVORITE_RIGHT_HOLD_DURATION,
-        );
+    #[test]
+    fn the_filter_cycles_through_all_favourites_and_not_favourites() {
+        assert_eq!(ChannelFilter::All.next(), ChannelFilter::Favorites);
+        assert_eq!(ChannelFilter::Favorites.next(), ChannelFilter::NotFavorites);
+        assert_eq!(ChannelFilter::NotFavorites.next(), ChannelFilter::All);
+    }
 
-        assert!(delayed.is_none());
-        assert!(pending.is_none());
+    #[test]
+    fn each_filter_allows_only_its_group() {
+        assert!(ChannelFilter::All.allows(true) && ChannelFilter::All.allows(false));
+        assert!(ChannelFilter::Favorites.allows(true));
+        assert!(!ChannelFilter::Favorites.allows(false));
+        assert!(!ChannelFilter::NotFavorites.allows(true));
+        assert!(ChannelFilter::NotFavorites.allows(false));
     }
 }
 
