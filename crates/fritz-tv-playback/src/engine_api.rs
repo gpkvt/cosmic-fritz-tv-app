@@ -432,3 +432,43 @@ impl<P: EngineOutputProcessor + 'static> EngineProcessorPlugin for QueuedProcess
         Ok((input, Box::new(session)))
     }
 }
+
+#[cfg(test)]
+mod queued_processor_tests {
+    use super::*;
+
+    struct AudioProcessor;
+
+    impl EngineOutputProcessor for AudioProcessor {
+        fn accepts(&self) -> &'static [EngineOutputKind] {
+            &[EngineOutputKind::Audio]
+        }
+
+        fn try_process(
+            &self,
+            _input: EngineOutput,
+            _output: &dyn EngineOutputSink,
+        ) -> PublishResult {
+            PublishResult::Accepted
+        }
+    }
+
+    struct NullSink;
+
+    impl EngineOutputSink for NullSink {
+        fn try_publish(&self, _output: EngineOutput) -> PublishResult {
+            PublishResult::Accepted
+        }
+    }
+
+    #[test]
+    fn queued_processor_rejects_audio_to_preserve_chunk_order() {
+        let result = QueuedProcessorSink::new(
+            Arc::new(AudioProcessor),
+            Arc::new(NullSink),
+            4,
+        );
+
+        assert!(matches!(result, Err(PlaybackError::BackendUnavailable(_))));
+    }
+}
