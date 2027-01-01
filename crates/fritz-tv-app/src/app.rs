@@ -3350,7 +3350,12 @@ impl cosmic::Application for TvApp {
                                 }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = timeshift_store.as_ref().and_then(|store| {
-                                    match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                    let writer = if reconnecting {
+                                        TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)
+                                    } else {
+                                        TimeshiftWriter::spawn(store.clone(), 2048)
+                                    };
+                                    match writer {
                                         Ok(writer) => Some(writer),
                                         Err(error) => {
                                             self.status = format!(
@@ -10239,7 +10244,7 @@ async fn run_satip_stream(
                                     || timeshift_queue_drops.is_multiple_of(100))
                                     && let Ok(mut entries) = satip_log.lock()
                                 {
-                                    entries.push(format!("Timeshift writer queue full; {timeshift_queue_drops} capture chunks dropped. Previously retained rewind history is preserved."));
+                                    entries.push(format!("Timeshift writer queue full or stopped; {timeshift_queue_drops} capture chunks dropped. Previously retained rewind history is preserved."));
                                 }
                             }
                             Err(error) => {
@@ -10247,6 +10252,21 @@ async fn run_satip_stream(
                                     entries.push(format!("Timeshift capture unavailable: {error}"));
                                 }
                             }
+                        }
+                    }
+                    if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
+                        last_timeshift_error_check = Instant::now();
+                        let current_error = writer.last_error().ok().flatten();
+                        if current_error != reported_timeshift_error {
+                            if let Some(error) = &current_error {
+                                if let Ok(mut entries) = satip_log.lock() {
+                                    entries.push(format!("Timeshift writer error: {error}"));
+                                }
+                                if let Ok(mut slot) = progress.lock() {
+                                    *slot = Some(format!("Timeshift storage error: {error}"));
+                                }
+                            }
+                            reported_timeshift_error = current_error;
                         }
                     }
                 }
