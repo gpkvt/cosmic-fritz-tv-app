@@ -11184,11 +11184,11 @@ mod optional_timeshift_retention_regression_tests {
             .split("let timeshift_configuration = if reconnecting")
             .nth(1)
             .expect("channel tune must respect the extended-retention setting")
-            .split("let timeshift_store = self.timeshift_store.clone();")
+            .split("let mut timeshift_store = self.timeshift_store.clone();")
             .next()
             .expect("timeshift configuration block must be delimited");
         assert!(tune.contains("else if self.timeshift_extended_active"));
-        assert!(tune.contains("open_mandatory_fallback_timeshift_store()"));
+        assert!(tune.contains("configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"));
         assert!(tune.contains("Ok(())"));
     }
 
@@ -11232,8 +11232,8 @@ mod optional_timeshift_retention_regression_tests {
             .split("// DVB-C always uses the delayed MPEG-TS timeshift path.")
             .next()
             .expect("writer fallback block must be delimited");
-        assert!(fallback.contains("open_mandatory_fallback_timeshift_store()"));
-        assert!(fallback.contains("TimeshiftWriter::spawn(store, 2048)"));
+        assert!(fallback.contains("configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"));
+        assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
         assert!(fallback.contains("self.timeshift_extended_active = false"));
         assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
     }
@@ -11276,6 +11276,19 @@ mod optional_timeshift_retention_regression_tests {
             assert!(handler.contains("if !self.timeshift_extended_active"));
         }
         assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
+    }
+
+    #[test]
+    fn mandatory_fallback_reconfigures_the_existing_store_handle() {
+        let helper = APP_SOURCE
+            .split("fn configure_mandatory_fallback_timeshift_store")
+            .nth(1)
+            .expect("mandatory fallback reconfiguration helper must exist")
+            .split("\nfn open_timeshift_store")
+            .next()
+            .expect("mandatory fallback helper must be delimited");
+        assert!(helper.contains("existing.reconfigure(DIRECTORY, SEGMENT_BYTES, 2)"));
+        assert!(!helper.contains("TimeshiftStore::open(DIRECTORY"));
     }
 
     #[test]
