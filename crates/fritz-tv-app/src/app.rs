@@ -1018,7 +1018,7 @@ impl cosmic::Application for TvApp {
                     widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
                     "Open Teletext",
                 ));
-                let mut left = if let Some(status) = self.timeshift_status_text() {
+                let left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
                 } else {
                     left
@@ -7148,13 +7148,12 @@ impl TvApp {
                     .push(widget::button::text("Apply timeshift storage settings")
                         .on_press(Message::ApplyTimeshiftSettings))
                     .push(widget::text::caption("Extended retention settings apply on the next channel tune. The mandatory 3-second playback delay remains active."));
-                storage.into()
+                storage
             } else {
                 widget::column::with_capacity(2)
                     .push(widget::text::caption("Extended pause/rewind retention is off. DVB-C still uses the mandatory 3-second delayed playback path with a small bounded RAM buffer."))
                     .push(widget::button::text("Apply timeshift settings")
                         .on_press(Message::ApplyTimeshiftSettings))
-                    .into()
             })
             .spacing(8);
 
@@ -11286,7 +11285,7 @@ mod live_video_top_alignment_regression_tests {
  
 #[cfg(test)]
 mod timeshift_ram_capacity_regression_tests {
-    use super::parse_timeshift_capacity_gib;
+    use super::{parse_timeshift_capacity_gib, timeshift_segments_for_capacity};
 
     #[test]
     fn ram_timeshift_allows_up_to_eight_gib() {
