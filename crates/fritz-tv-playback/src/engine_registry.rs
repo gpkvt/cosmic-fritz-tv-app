@@ -50,7 +50,6 @@ impl EngineRegistry {
     }
 }
 
-
 /// Declarative composition of independently registered plugins. Edges describe
 /// media routing; the graph builder validates compatibility and cycles before
 /// the host starts any plugin or allocates media-path resources.
@@ -116,23 +115,32 @@ impl EnginePipelinePlan {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        EngineInput, EngineOutput, EngineOutputSink, EngineProcessorSession,
-        EngineSession, PlaybackError, PublishResult,
+        EngineInput, EngineOutput, EngineOutputSink, EngineProcessorSession, EngineSession,
+        PlaybackError, PublishResult,
     };
     use std::sync::atomic::AtomicBool;
 
     struct TestPlugin(&'static str, &'static [EngineOutputKind]);
 
     impl EnginePlugin for TestPlugin {
-        fn id(&self) -> &'static str { self.0 }
-        fn display_name(&self) -> &'static str { self.0 }
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn display_name(&self) -> &'static str {
+            self.0
+        }
         fn capabilities(&self) -> EngineCapabilities {
-            EngineCapabilities { outputs: self.1, live_input: true, pause: false, seek: false, audio_only: true }
+            EngineCapabilities {
+                outputs: self.1,
+                live_input: true,
+                pause: false,
+                seek: false,
+                audio_only: true,
+            }
         }
         fn start(
             &self,
@@ -152,7 +160,9 @@ mod tests {
 
     struct TestSink;
     impl EngineOutputSink for TestSink {
-        fn try_publish(&self, _output: EngineOutput) -> PublishResult { PublishResult::Accepted }
+        fn try_publish(&self, _output: EngineOutput) -> PublishResult {
+            PublishResult::Accepted
+        }
     }
 
     struct TestProcessorSession;
@@ -161,29 +171,42 @@ mod tests {
     }
 
     impl EngineProcessorPlugin for TestProcessor {
-        fn id(&self) -> &'static str { self.id }
-        fn display_name(&self) -> &'static str { self.id }
-        fn accepts(&self) -> &'static [EngineOutputKind] { self.accepts }
-        fn outputs(&self) -> &'static [EngineOutputKind] { self.outputs }
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            self.id
+        }
+        fn accepts(&self) -> &'static [EngineOutputKind] {
+            self.accepts
+        }
+        fn outputs(&self) -> &'static [EngineOutputKind] {
+            self.outputs
+        }
         fn start(
             &self,
             _output: Arc<dyn EngineOutputSink>,
             _cancelled: Arc<AtomicBool>,
-        ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError> {
+        ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError>
+        {
             Ok((Arc::new(TestSink), Box::new(TestProcessorSession)))
         }
     }
 
     fn registries() -> (EngineRegistry, EngineProcessorRegistry) {
         let mut engines = EngineRegistry::new();
-        engines.register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio]))).unwrap();
+        engines
+            .register(Arc::new(TestPlugin("source", &[EngineOutputKind::Audio])))
+            .unwrap();
         let mut processors = EngineProcessorRegistry::new();
         for id in ["first", "second"] {
-            processors.register(Arc::new(TestProcessor {
-                id,
-                accepts: &[EngineOutputKind::Audio],
-                outputs: &[EngineOutputKind::Audio],
-            })).unwrap();
+            processors
+                .register(Arc::new(TestProcessor {
+                    id,
+                    accepts: &[EngineOutputKind::Audio],
+                    outputs: &[EngineOutputKind::Audio],
+                }))
+                .unwrap();
         }
         (engines, processors)
     }
@@ -194,7 +217,12 @@ mod tests {
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
         plan.add_plugin("first");
-        plan.connect("source", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
+        plan.connect(
+            "source",
+            EngineOutputKind::Audio,
+            "first",
+            EngineOutputKind::Audio,
+        );
         assert!(plan.validate_with_processors(&engines, &processors).is_ok());
     }
 
@@ -204,8 +232,17 @@ mod tests {
         let mut plan = EnginePipelinePlan::new();
         plan.add_plugin("source");
         plan.add_plugin("first");
-        plan.connect("source", EngineOutputKind::Video, "first", EngineOutputKind::Video);
-        assert!(plan.validate_with_processors(&engines, &processors).unwrap_err().contains("does not produce"));
+        plan.connect(
+            "source",
+            EngineOutputKind::Video,
+            "first",
+            EngineOutputKind::Video,
+        );
+        assert!(
+            plan.validate_with_processors(&engines, &processors)
+                .unwrap_err()
+                .contains("does not produce")
+        );
     }
 
     #[test]
@@ -215,10 +252,29 @@ mod tests {
         plan.add_plugin("source");
         plan.add_plugin("first");
         plan.add_plugin("second");
-        plan.connect("source", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
-        plan.connect("first", EngineOutputKind::Audio, "second", EngineOutputKind::Audio);
-        plan.connect("second", EngineOutputKind::Audio, "first", EngineOutputKind::Audio);
-        assert!(plan.validate_with_processors(&engines, &processors).unwrap_err().contains("cycle"));
+        plan.connect(
+            "source",
+            EngineOutputKind::Audio,
+            "first",
+            EngineOutputKind::Audio,
+        );
+        plan.connect(
+            "first",
+            EngineOutputKind::Audio,
+            "second",
+            EngineOutputKind::Audio,
+        );
+        plan.connect(
+            "second",
+            EngineOutputKind::Audio,
+            "first",
+            EngineOutputKind::Audio,
+        );
+        assert!(
+            plan.validate_with_processors(&engines, &processors)
+                .unwrap_err()
+                .contains("cycle")
+        );
     }
 }
 
@@ -228,7 +284,9 @@ pub struct EngineProcessorRegistry {
 }
 
 impl EngineProcessorRegistry {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn register(&mut self, plugin: Arc<dyn EngineProcessorPlugin>) -> Result<(), &'static str> {
         let id = plugin.id();
@@ -259,31 +317,54 @@ impl EnginePipelinePlan {
         for id in &self.plugins {
             match (engines.get(id), processors.get(id)) {
                 (None, None) => return Err(format!("plugin not registered: {id}")),
-                (Some(_), Some(_)) => return Err(format!("plugin ID is ambiguous across engine and processor registries: {id}")),
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "plugin ID is ambiguous across engine and processor registries: {id}"
+                    ));
+                }
                 _ => {}
             }
         }
         let mut adjacency: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for edge in &self.connections {
             if !self.plugins.contains(&edge.from) || !self.plugins.contains(&edge.to) {
-                return Err(format!("connection references plugin outside pipeline: {} -> {}", edge.from, edge.to));
+                return Err(format!(
+                    "connection references plugin outside pipeline: {} -> {}",
+                    edge.from, edge.to
+                ));
             }
             if edge.output != edge.input {
-                return Err(format!("media type mismatch on {} -> {}: {:?} cannot feed {:?}", edge.from, edge.to, edge.output, edge.input));
+                return Err(format!(
+                    "media type mismatch on {} -> {}: {:?} cannot feed {:?}",
+                    edge.from, edge.to, edge.output, edge.input
+                ));
             }
             let source_outputs = if let Some(engine) = engines.get(&edge.from) {
                 engine.capabilities().outputs.to_vec()
             } else {
-                processors.get(&edge.from).ok_or_else(|| format!("plugin not registered: {}", edge.from))?.outputs().to_vec()
+                processors
+                    .get(&edge.from)
+                    .ok_or_else(|| format!("plugin not registered: {}", edge.from))?
+                    .outputs()
+                    .to_vec()
             };
             if !source_outputs.contains(&edge.output) {
-                return Err(format!("plugin {} does not produce {:?}", edge.from, edge.output));
+                return Err(format!(
+                    "plugin {} does not produce {:?}",
+                    edge.from, edge.output
+                ));
             }
             let target = processors.get(&edge.to).ok_or_else(|| {
-                format!("plugin {} is an engine source and cannot consume graph input", edge.to)
+                format!(
+                    "plugin {} is an engine source and cannot consume graph input",
+                    edge.to
+                )
             })?;
             if !target.accepts().contains(&edge.input) {
-                return Err(format!("processor {} does not accept {:?}", edge.to, edge.input));
+                return Err(format!(
+                    "processor {} does not accept {:?}",
+                    edge.to, edge.input
+                ));
             }
             adjacency.entry(&edge.from).or_default().push(&edge.to);
         }
@@ -296,10 +377,14 @@ impl EnginePipelinePlan {
             if visiting.contains(&node) {
                 return Err(format!("plugin pipeline contains a cycle at {node}"));
             }
-            if visited.contains(&node) { return Ok(()); }
+            if visited.contains(&node) {
+                return Ok(());
+            }
             visiting.push(node);
             if let Some(next) = adjacency.get(node) {
-                for target in next { visit(target, adjacency, visiting, visited)?; }
+                for target in next {
+                    visit(target, adjacency, visiting, visited)?;
+                }
             }
             visiting.pop();
             visited.push(node);
@@ -307,29 +392,45 @@ impl EnginePipelinePlan {
         }
         for id in &self.plugins {
             if processors.get(id).is_some()
-                && !self.connections.iter().any(|edge| edge.to.as_str() == id.as_str())
+                && !self
+                    .connections
+                    .iter()
+                    .any(|edge| edge.to.as_str() == id.as_str())
             {
-                return Err(format!("processor plugin has no incoming media connection: {id}"));
+                return Err(format!(
+                    "processor plugin has no incoming media connection: {id}"
+                ));
             }
         }
         let mut visiting = Vec::new();
         let mut visited = Vec::new();
-        for id in &self.plugins { visit(id, &adjacency, &mut visiting, &mut visited)?; }
+        for id in &self.plugins {
+            visit(id, &adjacency, &mut visiting, &mut visited)?;
+        }
         Ok(())
     }
 
     pub fn topological_order(&self) -> Vec<String> {
         let mut visited = Vec::<String>::new();
         let mut order = Vec::<String>::new();
-        fn visit(node: &str, edges: &[EngineConnection], visited: &mut Vec<String>, order: &mut Vec<String>) {
-            if visited.iter().any(|id| id.as_str() == node) { return; }
+        fn visit(
+            node: &str,
+            edges: &[EngineConnection],
+            visited: &mut Vec<String>,
+            order: &mut Vec<String>,
+        ) {
+            if visited.iter().any(|id| id.as_str() == node) {
+                return;
+            }
             visited.push(node.to_owned());
             for edge in edges.iter().filter(|edge| edge.from.as_str() == node) {
                 visit(&edge.to, edges, visited, order);
             }
             order.push(node.to_owned());
         }
-        for id in &self.plugins { visit(id, &self.connections, &mut visited, &mut order); }
+        for id in &self.plugins {
+            visit(id, &self.connections, &mut visited, &mut order);
+        }
         order
     }
 }
