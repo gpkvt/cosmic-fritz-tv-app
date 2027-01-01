@@ -1000,6 +1000,7 @@ mod tests {
         store
             .append_for_generation(old_generation, &[1; 188])
             .unwrap();
+        let mut existing_cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
         let old_segment = segment_path(&first_dir, 0);
         assert!(old_segment.exists());
 
@@ -1015,7 +1016,10 @@ mod tests {
             Err(TimeshiftError::StaleSession)
         ));
         assert_eq!(store.window().unwrap().live_offset, 188);
+        assert!(existing_cursor.read_next(188).unwrap().is_none());
+        assert_eq!(existing_cursor.offset(), 188);
         store.append(&[2; 188]).unwrap();
+        assert_eq!(existing_cursor.read_next(188).unwrap().unwrap(), vec![2; 188]);
         let mut output = vec![0; 188];
         assert_eq!(store.read_at(188, &mut output).unwrap(), 188);
         assert_eq!(output, vec![2; 188]);
