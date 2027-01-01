@@ -256,6 +256,7 @@ pub enum Message {
     VideoContrastChanged(f32),
     VideoGammaChanged(f32),
     VideoZoomChanged(f32),
+    VideoAutoCropToggled(bool),
     VideoAspectRatioChanged(String),
     TimeshiftDirectoryChanged(String),
     TimeshiftCapacityChanged(String),
@@ -341,6 +342,10 @@ pub struct TvApp {
     video_contrast: f32,
     video_gamma: f32,
     video_zoom: f32,
+    video_auto_crop: bool,
+    video_crop: fritz_tv_playback::CropPixels,
+    video_crop_tracker: fritz_tv_playback::BorderTracker,
+    video_crop_sampled_at: Option<Instant>,
     video_aspect_ratio: String,
     teletext_page: String,
     teletext_subpage: String,
@@ -616,6 +621,10 @@ impl cosmic::Application for TvApp {
             video_contrast: load_f32_preference("video-contrast", 1.0, 0.5, 1.5),
             video_gamma: load_f32_preference("video-gamma", 1.0, 0.5, 2.0),
             video_zoom: load_f32_preference("video-zoom", 1.0, 1.0, 2.0),
+            video_auto_crop: load_bool_preference("video-auto-crop", false),
+            video_crop: Default::default(),
+            video_crop_tracker: Default::default(),
+            video_crop_sampled_at: None,
             video_aspect_ratio: load_video_aspect_ratio(),
             teletext_page: "100".into(),
             teletext_subpage: String::new(),
@@ -2208,6 +2217,15 @@ impl cosmic::Application for TvApp {
                 self.video_gamma = clamp_video_gamma(value);
                 if let Err(error) = save_f32_preference("video-gamma", self.video_gamma) {
                     self.status = format!("Could not save gamma: {error}");
+                }
+            }
+            Message::VideoAutoCropToggled(enabled) => {
+                self.video_auto_crop = enabled;
+                self.video_crop = Default::default();
+                self.video_crop_tracker.reset();
+                self.video_crop_sampled_at = None;
+                if let Err(error) = save_bool_preference("video-auto-crop", enabled) {
+                    self.status = format!("Could not save auto-crop setting: {error}");
                 }
             }
             Message::VideoZoomChanged(value) => {
@@ -4240,9 +4258,14 @@ impl cosmic::Application for TvApp {
                         self.last_video_frame_at = Some(Instant::now());
                         self.rebuffering_active = false;
                         if first_frame {
+                            // A new picture may have different bars, so forget the old crop.
+                            self.video_crop = Default::default();
+                            self.video_crop_tracker.reset();
+                            self.video_crop_sampled_at = None;
                             self.status = "Live video received and decoded.".into();
                             self.record_status();
                         }
+                        self.update_video_crop();
                     }
                 }
             }
@@ -5528,6 +5551,33 @@ impl TvApp {
             .into()
     }
 
+    /// Sample the newest frame for black bars at most twice a second.
+    fn update_video_crop(&mut self) {
+        if !self.video_auto_crop {
+            return;
+        }
+        let due = self
+            .video_crop_sampled_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
+        if !due {
+            return;
+        }
+        let Some(frame) = self.video_frame.as_ref() else {
+            return;
+        };
+        self.video_crop_sampled_at = Some(Instant::now());
+        if let Some(sample) = fritz_tv_playback::detect_black_bars(frame) {
+            self.video_crop = self.video_crop_tracker.observe(sample);
+        }
+    }
+
+    fn video_crop_fractions(&self) -> [f32; 4] {
+        match self.video_frame.as_ref() {
+            Some(frame) => crop_fractions(self.video_crop, frame.width, frame.height),
+            None => [0.0, 0.0, 1.0, 1.0],
+        }
+    }
+
     fn video_adjustments(&self) -> VideoAdjustments {
         VideoAdjustments {
             brightness: self.video_brightness,
@@ -5535,6 +5585,7 @@ impl TvApp {
             gamma: self.video_gamma,
             zoom: self.video_zoom,
             aspect_mode: video_aspect_mode(&self.video_aspect_ratio),
+            crop: self.video_crop_fractions(),
         }
     }
 
@@ -7070,6 +7121,15 @@ impl TvApp {
             )
             .push(
                 widget::row::with_capacity(2)
+                    .push(
+                        widget::checkbox(self.video_auto_crop)
+                            .on_toggle(Message::VideoAutoCropToggled),
+                    )
+                    .push(widget::text::body("Crop black bars automatically"))
+                    .align_y(Alignment::Center),
+            )
+            .push(
+                widget::row::with_capacity(2)
                     .push(widget::text::body("Aspect ratio"))
                     .push(
                         cosmic::iced::widget::pick_list(
@@ -7385,6 +7445,8 @@ struct VideoAdjustments {
     gamma: f32,
     zoom: f32,
     aspect_mode: u32,
+    /// Visible source rectangle as (left, top, right, bottom) in texture UV space.
+    crop: [f32; 4],
 }
 
 fn clamp_video_brightness(value: f32) -> f32 {
@@ -7397,6 +7459,23 @@ fn clamp_video_contrast(value: f32) -> f32 {
 
 fn clamp_video_gamma(value: f32) -> f32 {
     value.clamp(0.5, 2.0)
+}
+
+/// Convert a pixel crop into texture UV bounds, or the full frame if the crop
+/// would leave nothing visible.
+fn crop_fractions(crop: fritz_tv_playback::CropPixels, width: u32, height: u32) -> [f32; 4] {
+    if width == 0 || height == 0 {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let (w, h) = (width as f32, height as f32);
+    let x0 = (crop.left as f32 / w).clamp(0.0, 1.0);
+    let y0 = (crop.top as f32 / h).clamp(0.0, 1.0);
+    let x1 = (1.0 - crop.right as f32 / w).clamp(0.0, 1.0);
+    let y1 = (1.0 - crop.bottom as f32 / h).clamp(0.0, 1.0);
+    if x1 <= x0 || y1 <= y0 {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    [x0, y0, x1, y1]
 }
 
 fn clamp_video_zoom(value: f32) -> f32 {
@@ -7418,7 +7497,7 @@ fn video_uniform_bytes(
     image_aspect: f32,
     top_aligned: bool,
     adjustments: VideoAdjustments,
-) -> [u8; 32] {
+) -> [u8; 48] {
     let values = [
         screen_aspect,
         image_aspect,
@@ -7428,8 +7507,12 @@ fn video_uniform_bytes(
         adjustments.contrast,
         adjustments.gamma,
         0.0_f32,
+        adjustments.crop[0],
+        adjustments.crop[1],
+        adjustments.crop[2],
+        adjustments.crop[3],
     ];
-    let mut bytes = [0u8; 32];
+    let mut bytes = [0u8; 48];
     for (chunk, value) in bytes.chunks_exact_mut(4).zip(values) {
         chunk.copy_from_slice(&value.to_ne_bytes());
     }
@@ -7579,9 +7662,12 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
         }
 
         let screen_aspect = (bounds.width / bounds.height.max(1.0)).max(0.001);
-        let source_aspect = (width as f32 * self.frame.par_n.max(1) as f32
+        let [crop_x0, crop_y0, crop_x1, crop_y1] = self.adjustments.crop;
+        let cropped_width = width as f32 * (crop_x1 - crop_x0).max(0.01);
+        let cropped_height = height as f32 * (crop_y1 - crop_y0).max(0.01);
+        let source_aspect = (cropped_width * self.frame.par_n.max(1) as f32
             / self.frame.par_d.max(1) as f32)
-            / height as f32;
+            / cropped_height;
         let image_aspect = match self.adjustments.aspect_mode {
             1 => 4.0 / 3.0,
             2 => 16.0 / 9.0,
@@ -7631,6 +7717,7 @@ struct VideoUniforms {
     contrast: f32,
     gamma: f32,
     padding: f32,
+    crop: vec4<f32>,
 };
 
 @group(0) @binding(0) var video_texture: texture_2d<f32>;
@@ -7678,6 +7765,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
+    uv = video_uniforms.crop.xy + uv * (video_uniforms.crop.zw - video_uniforms.crop.xy);
     var color = textureSample(video_texture, video_sampler, uv);
     let level = 0.5 + video_uniforms.brightness;
     let inverse_gamma = 1.0 / max(video_uniforms.gamma, 0.01);
@@ -7722,7 +7810,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("COSMIC FRITZ TV video uniforms"),
-            size: 32,
+            size: 48,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -11298,21 +11386,25 @@ mod video_adjustment_tests {
     }
 
     #[test]
-    fn shader_uniform_matches_eight_float_wgsl_layout() {
+    fn shader_uniform_matches_twelve_float_wgsl_layout() {
         let adjustments = VideoAdjustments {
             brightness: 0.1,
             contrast: 1.2,
             gamma: 0.9,
             zoom: 1.5,
             aspect_mode: 2,
+            crop: [0.0, 0.125, 1.0, 0.875],
         };
         let bytes = video_uniform_bytes(1.25, 1.777, true, adjustments);
-        assert_eq!(bytes.len(), 32);
+        assert_eq!(bytes.len(), 48);
         let values: Vec<f32> = bytes
             .chunks_exact(4)
             .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
             .collect();
-        assert_eq!(values, vec![1.25, 1.777, 1.0, 1.5, 0.1, 1.2, 0.9, 0.0]);
+        assert_eq!(
+            values,
+            vec![1.25, 1.777, 1.0, 1.5, 0.1, 1.2, 0.9, 0.0, 0.0, 0.125, 1.0, 0.875]
+        );
     }
 }
 

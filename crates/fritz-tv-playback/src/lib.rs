@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 
 mod frame;
 pub use frame::{AlignedBuffer, VideoFrame, VideoFrameStorage};
+mod borders;
+pub use borders::{BorderTracker, CropPixels, detect_black_bars};
 
 mod error;
 pub use error::PlaybackError;
