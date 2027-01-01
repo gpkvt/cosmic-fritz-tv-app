@@ -942,7 +942,7 @@ impl cosmic::Application for TvApp {
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
+                            .on_press_maybe((self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
                         if self.playback_paused {
                             "Resume playback"
                         } else {
@@ -1882,6 +1882,7 @@ impl cosmic::Application for TvApp {
             Message::TogglePlaybackPause => {
                 if self.playback_active
                     && !self.recording_playback_active
+                    && !self.playback_paused
                     && !self.timeshift_extended_is_active()
                 {
                     self.status = "Pause and rewind require extended timeshift retention. The mandatory 3-second live delay remains active.".into();
@@ -11316,6 +11317,19 @@ mod optional_timeshift_retention_regression_tests {
         assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
         assert!(fallback.contains("self.timeshift_extended_active = false"));
         assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
+    }
+
+    #[test]
+    fn mandatory_only_mode_still_allows_resuming_an_existing_pause() {
+        assert!(APP_SOURCE.contains("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()"));
+        let pause = APP_SOURCE
+            .split("Message::TogglePlaybackPause => {")
+            .nth(1)
+            .expect("playback pause handler must exist")
+            .split("\n            Message::")
+            .next()
+            .expect("playback pause handler must be delimited");
+        assert!(pause.contains("&& !self.playback_paused"));
     }
 
     #[test]
