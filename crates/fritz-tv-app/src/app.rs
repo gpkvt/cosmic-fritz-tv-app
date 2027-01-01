@@ -8846,7 +8846,7 @@ fn stream_recovery_decision(
 }
 
 fn playlist_restart_cooldown_ready(attempts: u8, cooldown_age: Option<Duration>) -> bool {
-    attempts < 3 && cooldown_age.is_none_or(|age| age >= Duration::from_secs(5))
+    attempts <= 3 && cooldown_age.is_none_or(|age| age >= Duration::from_secs(5))
 }
 
 #[cfg(test)]
@@ -8859,7 +8859,8 @@ mod playlist_restart_cooldown_tests {
         assert!(!playlist_restart_cooldown_ready(0, Some(Duration::from_secs(4))));
         assert!(playlist_restart_cooldown_ready(0, Some(Duration::from_secs(5))));
         assert!(playlist_restart_cooldown_ready(2, None));
-        assert!(!playlist_restart_cooldown_ready(3, None));
+        assert!(playlist_restart_cooldown_ready(3, None));
+        assert!(!playlist_restart_cooldown_ready(4, None));
     }
 }
 
