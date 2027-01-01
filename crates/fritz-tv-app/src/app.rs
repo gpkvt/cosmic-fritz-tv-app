@@ -973,12 +973,6 @@ impl cosmic::Application for TvApp {
                 } else {
                     left
                 };
-                let has_quality = selected_channel
-                    .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
-                left = left.push(playbar_tooltip(
-                    widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press_maybe(has_quality.then_some(Message::ToggleChannelQuality)),
-                    if has_quality { if self.prefer_hd { "Switch to SD" } else { "Switch to HD" } } else { "Channel quality switching unavailable" },
-                ));
                 // Pin the two essential actions at the right edge. Secondary
                 // controls remain accessible in a horizontal strip when space is tight.
                 // Keep Info and Fullscreen pinned to the right and outside the
@@ -1140,10 +1134,6 @@ impl cosmic::Application for TvApp {
             && self.playback_active
             && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
         {
-            let has_quality = self
-                .selected_channel
-                .and_then(|index| self.tv_channels.get(index))
-                .is_some_and(|channel| channel.hd_url.is_some() && channel.sd_url.is_some());
             let now = chrono::Utc::now().timestamp();
             let selected_channel = self
                 .selected_channel
@@ -1371,10 +1361,6 @@ impl cosmic::Application for TvApp {
                 })
                 .on_press(Message::ToggleProgrammeInfo),
             );
-            controls = controls.push(playbar_tooltip(
-                widget::button::text(if self.prefer_hd { "HD" } else { "SD" }).on_press_maybe(has_quality.then_some(Message::ToggleChannelQuality)),
-                if has_quality { if self.prefer_hd { "Switch to SD" } else { "Switch to HD" } } else { "Channel quality switching unavailable" },
-            ));
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text("⛶").on_press(Message::EnterFullscreen),
