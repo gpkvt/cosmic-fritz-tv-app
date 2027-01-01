@@ -3495,9 +3495,9 @@ impl cosmic::Application for TvApp {
                                 let mut writer_error = None;
                                 let mut timeshift_writer = timeshift_store.as_ref().and_then(|store| {
                                     let writer = if reconnecting {
-                                        TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)
+                                        TimeshiftWriter::spawn_preserving_history(store.clone(), 8192)
                                     } else {
-                                        TimeshiftWriter::spawn(store.clone(), 2048)
+                                        TimeshiftWriter::spawn(store.clone(), 8192)
                                     };
                                     match writer {
                                         Ok(writer) => Some(writer),
@@ -3522,7 +3522,7 @@ impl cosmic::Application for TvApp {
                                                 .as_ref()
                                                 .ok_or_else(|| "mandatory fallback store is missing".to_owned())
                                                 .and_then(|store| {
-                                                    TimeshiftWriter::spawn(store.clone(), 2048)
+                                                    TimeshiftWriter::spawn(store.clone(), 8192)
                                                         .map_err(|error| error.to_string())
                                                 });
                                             match writer_result {
@@ -10738,7 +10738,7 @@ async fn run_satip_stream(
                             188 * 70_000,
                             2,
                         ) {
-                            Ok(()) => match TimeshiftWriter::spawn_preserving_history(store.clone(), 2048) {
+                            Ok(()) => match TimeshiftWriter::spawn_preserving_history(store.clone(), 8192) {
                                 Ok(fallback_writer) => {
                                     timeshift_writer = Some(fallback_writer);
                                     timeshift_extended_runtime_active.store(false, Ordering::Release);
@@ -11559,7 +11559,7 @@ mod optional_timeshift_retention_regression_tests {
         assert!(monitor.contains("if stale_writer_session"));
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
         assert!(monitor.contains("store.reconfigure_detached("));
-        assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"));
+        assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 8192)"));
         assert!(monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)"));
         assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
     }
@@ -11574,7 +11574,7 @@ mod optional_timeshift_retention_regression_tests {
             .next()
             .expect("writer fallback block must be delimited");
         assert!(fallback.contains("configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"));
-        assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
+        assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 8192)"));
         assert!(fallback.contains("self.timeshift_extended_active = false"));
         assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
     }
