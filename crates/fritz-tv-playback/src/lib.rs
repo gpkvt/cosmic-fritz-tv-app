@@ -900,6 +900,16 @@ impl Player {
         // Keep only the newest frame while conversion and appsink catch up.
         // The downstream-leaky queue discards stale raw frames, never encoded
         // reference data, and cannot push rendering delays back into decoding.
+        // DVB 1080i deinterlacing may produce 50 fields/frames per second.
+        // The application presents at up to 30 fps, so discard excess raw
+        // frames here before colorspace conversion, appsink and GPU upload.
+        // This is downstream of decode/deinterlace: encoded reference data and
+        // audio are untouched, and drop-only never duplicates frames.
+        let video_rate_limit = gst::ElementFactory::make("videorate")
+            .name("video_rate_limit")
+            .build()?;
+        video_rate_limit.set_property("max-rate", 30u32);
+        video_rate_limit.set_property("drop-only", true);
         let video_output_queue = gst::ElementFactory::make("queue")
             .name("video_output_queue")
             .build()?;
@@ -1073,6 +1083,7 @@ impl Player {
             &video_decode,
             &video_decode_queue,
             &deinterlace,
+            &video_rate_limit,
             &video_output_queue,
             &video_convert,
             &video_caps,
@@ -1112,7 +1123,8 @@ impl Player {
         }
         video_queue.link(&video_decode)?;
         video_decode_queue.link(&deinterlace)?;
-        deinterlace.link(&video_output_queue)?;
+        deinterlace.link(&video_rate_limit)?;
+        video_rate_limit.link(&video_output_queue)?;
         video_output_queue.link(&video_convert)?;
         video_convert.link(&video_caps)?;
         video_caps.link(&video_sink_element)?;
