@@ -11235,6 +11235,20 @@ mod optional_timeshift_retention_regression_tests {
     }
 
     #[test]
+    fn both_engines_start_from_retained_history_and_enforce_the_delayed_live_edge() {
+        let start = APP_SOURCE
+            .split("let start_result = if self.playback_engine == \"VLC\"")
+            .nth(1)
+            .expect("SAT>IP playback must select a timeshift cursor for each engine")
+            .split("match start_result")
+            .next()
+            .expect("engine startup selection must be delimited");
+        assert!(start.contains("TimeshiftCursor::at_oldest(store.clone())"));
+        assert!(start.contains("player.play_timeshift_vlc"));
+        assert!(start.contains("player.play_timeshift_gstreamer"));
+    }
+
+    #[test]
     fn staged_extended_timeshift_setting_applies_only_after_apply_and_channel_tune() {
         let apply = APP_SOURCE
             .split("Message::ApplyTimeshiftSettings => {")
