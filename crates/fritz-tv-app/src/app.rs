@@ -1332,7 +1332,7 @@ impl cosmic::Application for TvApp {
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_active).then_some(Message::TogglePlaybackPause)),
+                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
                     if self.playback_paused { "Resume playback" } else { "Pause playback" },
                 ))
                 .push(playbar_tooltip(
@@ -4683,7 +4683,7 @@ impl TvApp {
     }
 
     fn timeshift_is_active(&self) -> bool {
-        if !self.timeshift_extended_active || !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_is_active() || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
@@ -4926,7 +4926,7 @@ impl TvApp {
     }
 
     fn seek_timeshift_start(&mut self) {
-        if !self.timeshift_extended_active {
+        if !self.timeshift_extended_is_active() {
             return;
         }
         let result = self.timeshift_cursor.lock().ok().and_then(|mut slot| {
