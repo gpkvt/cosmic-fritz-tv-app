@@ -631,8 +631,11 @@ impl VlcPlayer {
         // If a full delayed window already exists, start at its delayed edge.
         // That history has already aged for at least three seconds, so the read
         // callback must not impose another three-second startup wait.
-        let initial_history_ready = delay_bytes > 0
-            && window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes;
+        let initial_history_ready = timeshift_history_ready(
+            window.oldest_offset,
+            window.live_offset,
+            delay_bytes,
+        );
         if initial_history_ready {
             cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
                 .map_err(|error| VlcError::Timeshift(error.to_string()))?;
@@ -1288,10 +1291,11 @@ unsafe extern "C" fn timeshift_read(
         let delay = bitrate.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
-        let capture_age_ready = stream.initial_history_ready
-            || stream
-                .capture_started_at
-                .is_some_and(|started| started.elapsed() >= Duration::from_secs(3));
+        let capture_age_ready = timeshift_capture_age_ready(
+            stream.initial_history_ready,
+            stream.capture_started_at,
+            Instant::now(),
+        );
         let aligned_readable = readable_bytes / 188 * 188;
 
         // Rate-limit data delivered to VLC to the measured transport bitrate.
@@ -1334,6 +1338,21 @@ unsafe extern "C" fn timeshift_read(
     copied as isize
 }
 
+fn timeshift_history_ready(oldest_offset: u64, live_offset: u64, delay_bytes: u64) -> bool {
+    delay_bytes > 0 && live_offset.saturating_sub(oldest_offset) >= delay_bytes
+}
+
+fn timeshift_capture_age_ready(
+    initial_history_ready: bool,
+    capture_started_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    initial_history_ready
+        || capture_started_at.is_some_and(|started| {
+            now.saturating_duration_since(started) >= Duration::from_secs(3)
+        })
+}
+
 fn timeshift_delivered_offset(
     cursor_offset: u64,
     pending_len: usize,
@@ -1364,22 +1383,37 @@ fn timeshift_seek_target(
 
 #[cfg(test)]
 mod timeshift_seek_tests {
-    use super::{timeshift_delivered_offset, timeshift_seek_target};
+    use super::{
+        timeshift_capture_age_ready, timeshift_delivered_offset, timeshift_history_ready,
+        timeshift_seek_target,
+    };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn retained_history_satisfies_the_initial_delay_without_an_extra_wait() {
         let delay_bytes = 8_000_000_u64 * 3 / 8;
         let retained_bytes = delay_bytes + 188 * 32;
-        let initial_history_ready = retained_bytes >= delay_bytes;
-        assert!(initial_history_ready);
+        assert!(timeshift_history_ready(0, retained_bytes, delay_bytes));
+        let now = Instant::now();
+        assert!(timeshift_capture_age_ready(true, None, now));
     }
 
     #[test]
     fn incomplete_history_still_requires_three_seconds_of_capture_age() {
         let delay_bytes = 8_000_000_u64 * 3 / 8;
         let retained_bytes = delay_bytes.saturating_sub(188);
-        let initial_history_ready = retained_bytes >= delay_bytes;
-        assert!(!initial_history_ready);
+        assert!(!timeshift_history_ready(0, retained_bytes, delay_bytes));
+        let now = Instant::now();
+        assert!(!timeshift_capture_age_ready(
+            false,
+            Some(now - Duration::from_secs(2)),
+            now,
+        ));
+        assert!(timeshift_capture_age_ready(
+            false,
+            Some(now - Duration::from_secs(3)),
+            now,
+        ));
     }
 
     #[test]
