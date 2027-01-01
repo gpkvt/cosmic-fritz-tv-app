@@ -991,7 +991,10 @@ mod tests {
         let first_dir = temp_dir();
         let fallback_dir = temp_dir();
         let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
-        store.append(&[1; 188]).unwrap();
+        let old_generation = store.generation().unwrap();
+        store
+            .append_for_generation(old_generation, &[1; 188])
+            .unwrap();
         let old_segment = segment_path(&first_dir, 0);
         assert!(old_segment.exists());
 
@@ -1002,6 +1005,10 @@ mod tests {
         // The old filesystem is intentionally untouched by emergency
         // fallback; stale files can be cleaned on a later normal reconfigure.
         assert!(old_segment.exists());
+        assert!(matches!(
+            store.append_for_generation(old_generation, &[3; 188]),
+            Err(TimeshiftError::StaleSession)
+        ));
         assert_eq!(store.window().unwrap().live_offset, 0);
         store.append(&[2; 188]).unwrap();
         let mut output = vec![0; 188];
