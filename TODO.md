@@ -15,7 +15,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Windowed playbar uses compact icon controls in one row by default. Both windowed and fullscreen timeshift controls include a ⏮ action to seek to the oldest retained point in the active buffer. The latest compiler-reported UI issues were corrected: `Message` again derives `Debug`/`Clone`, the tooltip helper converts to `Element`, and the timeshift status duration formatter is defined. Rebuild locally to confirm.
 - [ ] Every windowed and fullscreen playback-bar button has a descriptive hover label, including timeshift, recording, volume, programme, quality, fullscreen and Teletext actions; Teletext navigation buttons are labelled too.
 - [ ] Picture controls are available in Settings: brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect modes. Adjustments apply immediately and now save automatically on every change (including gamma), without a separate save action or stream restart; verify persistence after an application restart.
-- [ ] Fixed WGSL shader validation: brightness/contrast/gamma now update a complete `vec4<f32>` instead of assigning to unsupported RGB swizzles; awaiting local build and runtime verification.
+- [x] Fix WGSL shader uniform updates: brightness/contrast/gamma are supplied through the complete eight-float uniform block. Stack-backed uniform encoding avoids a per-frame heap allocation; runtime verification remains pending.
 - [ ] DVB-C transport-silence recovery now starts at five seconds; decoder stalls with active RTP retain an eight-second grace period and a 30-second reconnect cooldown.
 - [ ] Tuner-facing UI uses DVB-C terminology while SAT>IP remains in protocol diagnostics and implementation names.
 - [x] Display the full SemVer + unique build identifier only in Settings → About; keep the main toolbar title version-free.
@@ -43,7 +43,8 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 ## In progress
 
 - [ ] Add regression tests for recording playback lifecycle, pause/resume, seek/restart races, growing-file completion/rename, active-file deletion protection and live-channel restoration.
-- [ ] Add tests for picture adjustment ranges, aspect-ratio mapping, shader uniform layout and page/video layout behavior.
+- [x] Add tests for picture adjustment ranges, aspect-ratio mapping and the eight-float shader uniform layout.
+- [ ] Add tests for page/video layout behavior.
 - [ ] Audit streaming interruptions end-to-end (RTP ingress, jitter/reorder, appsrc, demux, decode, frame handoff and UI rendering). Use stage counters and queue occupancy to identify the cause before tuning. Do not blindly increase buffers, add fixed delays, or discard encoded reference packets.
 - [ ] Use interval counters at deinterlacer input/output and videoconvert input/output to identify where decoded raw-video throughput drops; verify on progressive and interlaced DVB-C channels.
 - [ ] Measure startup/recovery duration on live DVB-C services. Confirm the five-second RTP-silence and eight-second decoder-stall thresholds are stable across transient Wi-Fi/Ethernet jitter before considering further changes.
@@ -54,8 +55,8 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ### Implemented; awaiting local build and runtime verification
 
-- [ ] The timeshift reader now holds the cursor lock until each chunk has been accepted by appsrc. Before reading, it checks the existing bounded appsrc queue for enough capacity, so it never blocks while holding the cursor lock when playback is paused. Seek and Go Live hold the same lock while flushing/restarting the pipeline and repositioning the cursor, preventing a READY transition from racing an in-flight read/push and silently consuming the delayed segment.
-- [ ] Added a regression test that seeks behind the live edge, appends additional live capture data while reading, and verifies the cursor remains delayed instead of snapping to the live edge.
+- [x] The timeshift reader holds the cursor lock until each chunk has been accepted by appsrc. Before reading, it checks the existing bounded appsrc queue for enough capacity, so it never blocks while holding the cursor lock when playback is paused. Seek and Go Live hold the same lock while flushing/restarting the pipeline and repositioning the cursor, preventing a READY transition from racing an in-flight read/push and silently consuming the delayed segment.
+- [x] Added regression coverage that seeks behind the live edge, appends additional live capture data while reading, and verifies the cursor remains delayed instead of snapping to the live edge.
 
 ### Remaining validation
 
