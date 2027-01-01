@@ -940,7 +940,7 @@ impl cosmic::Application for TvApp {
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_enabled).then_some(Message::TogglePlaybackPause)),
+                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_active).then_some(Message::TogglePlaybackPause)),
                         if self.playback_paused {
                             "Resume playback"
                         } else {
@@ -2295,6 +2295,7 @@ impl cosmic::Application for TvApp {
                                 }
                                 Err(error) => {
                                     self.timeshift_extended_active = false;
+                                    self.timeshift_extended_pending = Some(true);
                                     self.status = format!("Could not apply extended timeshift: {error}");
                                 }
                             }
