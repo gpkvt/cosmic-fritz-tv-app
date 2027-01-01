@@ -151,6 +151,45 @@ impl TimeshiftStore {
         segments_for_space(available, segment_bytes, reserve_bytes)
     }
 
+    /// Move the shared store to a new backing directory without touching
+    /// the previous directory. This is reserved for emergency fallback when
+    /// the old filesystem may be full, unavailable, or returning I/O errors.
+    /// Old writers are fenced off before the new ring is initialised.
+    #[allow(clippy::manual_is_multiple_of)]
+    pub fn reconfigure_detached(
+        &self,
+        directory: impl AsRef<Path>,
+        segment_bytes: u64,
+        max_segments: usize,
+    ) -> Result<(), TimeshiftError> {
+        if segment_bytes < TS_PACKET_SIZE || segment_bytes % TS_PACKET_SIZE != 0 {
+            return Err(TimeshiftError::InvalidConfig(
+                "segment size must be a positive multiple of 188 bytes",
+            ));
+        }
+        if max_segments < 2 {
+            return Err(TimeshiftError::InvalidConfig(
+                "at least two segments are required for safe rollover",
+            ));
+        }
+        let directory = directory.as_ref().to_path_buf();
+        fs::create_dir_all(&directory)?;
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        state.generation = state.generation.wrapping_add(1);
+        state.current = None;
+        state.current_length = 0;
+        state.current_slot = 0;
+        state.next_offset = 0;
+        state.segments.clear();
+        state.random_access_offsets.clear();
+        state.directory = directory;
+        state.segment_bytes = segment_bytes;
+        state.max_segments = max_segments;
+        state.unlimited = false;
+        reset_store_state(&mut state)?;
+        Ok(())
+    }
+
     /// Reconfigure this shared store in place. Existing writer handles are
     /// invalidated by a generation change, preventing old and new channel
     /// sessions from interleaving even when the directory remains the same.
@@ -945,6 +984,30 @@ mod tests {
         assert_ne!(cursor.offset(), store.window().unwrap().live_offset);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn detached_reconfigure_switches_to_fallback_without_touching_old_filesystem() {
+        let first_dir = temp_dir();
+        let fallback_dir = temp_dir();
+        let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
+        store.append(&[1; 188]).unwrap();
+        let old_segment = segment_path(&first_dir, 0);
+        assert!(old_segment.exists());
+
+        store
+            .reconfigure_detached(&fallback_dir, 188 * 70_000, 2)
+            .unwrap();
+
+        assert!(old_segment.exists());
+        assert_eq!(store.window().unwrap().live_offset, 0);
+        store.append(&[2; 188]).unwrap();
+        let mut output = vec![0; 188];
+        assert_eq!(store.read_at(0, &mut output).unwrap(), 188);
+        assert_eq!(output, vec![2; 188]);
+
+        let _ = fs::remove_dir_all(first_dir);
+        let _ = fs::remove_dir_all(fallback_dir);
     }
 
     #[test]
