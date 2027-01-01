@@ -574,6 +574,14 @@ impl TimeshiftCursor {
         Ok(live)
     }
 
+    /// Position playback at the mandatory delayed live edge, rather than at
+    /// the oldest retained byte. This matters when a capture resumes with
+    /// history from a previous receiver session.
+    pub fn seek_to_live_delay(&mut self, delay_bytes: u64) -> Result<u64, TimeshiftError> {
+        let live = self.store.window()?.live_offset;
+        self.seek_to(live.saturating_sub(delay_bytes))
+    }
+
     /// Read the next whole-TS-packet chunk. Returns None at the live edge.
     /// If capture overwrote this cursor, clamp to the new oldest retained byte.
     pub fn read_next(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, TimeshiftError> {
@@ -890,6 +898,20 @@ mod tests {
         let chunk = cursor.read_next(188).unwrap().unwrap();
         assert_eq!(chunk, vec![2; 188]);
         assert_eq!(cursor.offset(), 188 * 3);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cursor_can_resume_at_mandatory_delayed_live_edge_with_retained_history() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 256, 2).unwrap();
+        store.append(&vec![0; 188 * 20]).unwrap();
+        let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
+
+        assert_eq!(cursor.offset(), 0);
+        assert_eq!(cursor.seek_to_live_delay(188 * 5).unwrap(), 188 * 15);
+        assert_eq!(cursor.behind_live_seconds(188 * 8), 5);
+
         let _ = fs::remove_dir_all(dir);
     }
 
