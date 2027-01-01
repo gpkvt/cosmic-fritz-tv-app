@@ -144,3 +144,5 @@ The following earlier user requests were compared against the current source. Ke
 - [ ] Run formatting, workspace checks, regression tests, Clippy and optimized build on the current main commit. The 2026-12-31 manual run at `fbed8b6` failed at `cargo fmt --check`; later changes have not yet been verified by CI.
 - [ ] Complete live FRITZ!Box runtime validation before claiming the audited features are complete.
 
+
+- [x] Playback readout keeps a fixed width for the last-frame age and the worst frame gap. Both values are zero-padded to five digits (`00040 ms`), so the row no longer jumps as the numbers change. Visual check on the device is pending.
