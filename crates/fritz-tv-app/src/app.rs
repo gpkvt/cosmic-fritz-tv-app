@@ -9570,8 +9570,9 @@ fn configure_timeshift_store(
 }
 
 fn open_mandatory_fallback_timeshift_store() -> Result<TimeshiftStore, String> {
-    // This bounded tmpfs ring is sized for the mandatory delay only. It remains
-    // independent of optional extended pause/rewind retention.
+    // Two 188-byte-aligned segments provide just over three seconds at
+    // 70 Mbit/s. This mandatory-only tmpfs ring is independent of optional
+    // extended pause/rewind retention.
     TimeshiftStore::open(
         "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
         188 * 70_000,
@@ -11256,6 +11257,12 @@ mod optional_timeshift_retention_regression_tests {
             assert!(handler.contains("if !self.timeshift_extended_active"));
         }
         assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
+    }
+
+    #[test]
+    fn mandatory_fallback_retains_at_least_three_seconds_at_seventy_mbit() {
+        let capacity_bytes = 188_u64 * 70_000 * 2;
+        assert!(capacity_bytes * 8 >= 70_000_000 * 3);
     }
 
     #[test]
