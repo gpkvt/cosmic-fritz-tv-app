@@ -2220,11 +2220,18 @@ impl cosmic::Application for TvApp {
                             }
                         })
                         .and_then(|_| {
-                            if unlimited {
+                            if self.timeshift_ram {
                                 Ok(())
                             } else {
-                                save_timeshift_capacity_gib(capacity.expect("validated capacity"))
+                                validate_timeshift_disk_capacity(
+                                    Path::new(self.timeshift_directory.trim()),
+                                    capacity.expect("validated capacity"),
+                                    self.timeshift_reserve_enabled,
+                                )
                             }
+                        })
+                        .and_then(|_| {
+                            save_timeshift_capacity_gib(capacity.expect("validated capacity"))
                         });
                     match saved {
                         Err(error) => {
