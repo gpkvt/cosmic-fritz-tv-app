@@ -458,6 +458,20 @@ impl TimeshiftStore {
         Ok(state.generation)
     }
 
+    /// Start a new contiguous capture range after writer-queue data was lost.
+    /// Existing cursors clamp to the new oldest offset; the logical offset stays
+    /// monotonic so playback can rebuild the mandatory delayed window.
+    fn reset_after_writer_gap(&self) -> Result<(), TimeshiftError> {
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        state.current = None;
+        state.current_length = 0;
+        state.current_slot = 0;
+        state.segments.clear();
+        state.random_access_offsets.clear();
+        remove_segment_files(&state.directory)?;
+        Ok(())
+    }
+
     /// Clear the ring and invalidate all existing writer handles.
     pub fn clear(&self) -> Result<(), TimeshiftError> {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
@@ -683,7 +697,11 @@ impl TimeshiftCursor {
     }
 }
 
-type TimeshiftChunk = (u64, Vec<u8>);
+struct TimeshiftChunk {
+    sequence: u64,
+    bytes: Vec<u8>,
+    discontinuity_before: bool,
+}
 
 /// Bounded queue shared by the SAT>IP receiver and the disk writer.
 /// The producer only uses try_lock(), so queue contention never stalls RTP.
@@ -692,6 +710,7 @@ struct WriterQueue {
     ready: Condvar,
     capacity: usize,
     dropped_chunks: std::sync::atomic::AtomicU64,
+    discontinuity_pending: std::sync::atomic::AtomicBool,
     shutdown: std::sync::atomic::AtomicBool,
 }
 
@@ -702,6 +721,7 @@ impl WriterQueue {
             ready: Condvar::new(),
             capacity,
             dropped_chunks: std::sync::atomic::AtomicU64::new(0),
+            discontinuity_pending: std::sync::atomic::AtomicBool::new(false),
             shutdown: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -717,6 +737,7 @@ impl WriterQueue {
             Ok(chunks) => chunks,
             Err(TryLockError::WouldBlock) => {
                 self.dropped_chunks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.discontinuity_pending.store(true, std::sync::atomic::Ordering::Release);
                 return Ok(false);
             },
             Err(TryLockError::Poisoned(_)) => return Err(TimeshiftError::Poisoned),
@@ -724,9 +745,19 @@ impl WriterQueue {
         if self.shutdown.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(false);
         }
+        let mut chunk = chunk;
+        let pending_gap = self.discontinuity_pending.swap(false, std::sync::atomic::Ordering::AcqRel);
         if chunks.len() == self.capacity {
             chunks.pop_front();
             self.dropped_chunks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(first_remaining) = chunks.front_mut() {
+                first_remaining.discontinuity_before = true;
+            } else {
+                chunk.discontinuity_before = true;
+            }
+        }
+        if pending_gap {
+            chunk.discontinuity_before = true;
         }
         chunks.push_back(chunk);
         drop(chunks);
@@ -839,10 +870,26 @@ impl TimeshiftWriter {
 
                     batch.clear();
                     while batch.len() < BATCH_BYTES {
-                        let Some((_sequence, bytes)) = chunks.pop_front() else {
+                        let Some(chunk) = chunks.pop_front() else {
                             break;
                         };
-                        batch.extend_from_slice(&bytes);
+                        if batch.is_empty() {
+                            if chunk.discontinuity_before {
+                                if let Err(error) = store.reset_after_writer_gap() {
+                                    if let Ok(mut slot) = worker_error.lock() {
+                                        *slot = Some(format!("timeshift reset after queue loss failed: {error}"));
+                                    }
+                                    worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
+                                    worker_stopped.store(true, std::sync::atomic::Ordering::Release);
+                                    break;
+                                }
+                            }
+                        } else if chunk.discontinuity_before {
+                            chunks.push_front(chunk);
+                            break;
+                        }
+                        let _sequence = chunk.sequence;
+                        batch.extend_from_slice(&chunk.bytes);
                     }
                     drop(chunks);
 
@@ -890,8 +937,11 @@ impl TimeshiftWriter {
                 "writer input must contain complete 188-byte TS packets",
             ));
         }
-        self.queue
-            .try_push_latest((sequence, transport_bytes.to_vec()))
+        self.queue.try_push_latest(TimeshiftChunk {
+            sequence,
+            bytes: transport_bytes.to_vec(),
+            discontinuity_before: false,
+        })
     }
 
     pub fn dropped_chunks(&self) -> u64 {
@@ -932,27 +982,68 @@ mod tests {
     #[test]
     fn writer_queue_evicts_oldest_chunk_and_keeps_latest_data() {
         let queue = WriterQueue::new(2);
-        assert!(queue.try_push_latest((1, vec![1; 188])).unwrap());
-        assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
-        assert!(queue.try_push_latest((3, vec![3; 188])).unwrap());
+        for sequence in 1..=2 {
+            assert!(queue.try_push_latest(TimeshiftChunk {
+                sequence,
+                bytes: vec![sequence as u8; 188],
+                discontinuity_before: false,
+            }).unwrap());
+        }
+        assert!(queue.try_push_latest(TimeshiftChunk {
+            sequence: 3,
+            bytes: vec![3; 188],
+            discontinuity_before: false,
+        }).unwrap());
         assert_eq!(queue.dropped_chunks(), 1);
 
         let chunks = queue.chunks.lock().unwrap();
         assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0].0, 2);
-        assert_eq!(chunks[0].1[0], 2);
-        assert_eq!(chunks[1].0, 3);
-        assert_eq!(chunks[1].1[0], 3);
+        assert_eq!(chunks[0].sequence, 2);
+        assert_eq!(chunks[0].bytes[0], 2);
+        assert!(chunks[0].discontinuity_before);
+        assert_eq!(chunks[1].sequence, 3);
+        assert_eq!(chunks[1].bytes[0], 3);
     }
 
     #[test]
     fn writer_queue_never_waits_for_a_contended_queue_lock() {
         let queue = WriterQueue::new(2);
         let held = queue.chunks.lock().unwrap();
-        assert!(!queue.try_push_latest((1, vec![1; 188])).unwrap());
+        assert!(!queue.try_push_latest(TimeshiftChunk {
+            sequence: 1,
+            bytes: vec![1; 188],
+            discontinuity_before: false,
+        }).unwrap());
         assert_eq!(queue.dropped_chunks(), 1);
         drop(held);
-        assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
+        assert!(queue.try_push_latest(TimeshiftChunk {
+            sequence: 2,
+            bytes: vec![2; 188],
+            discontinuity_before: false,
+        }).unwrap());
+        assert!(queue.chunks.lock().unwrap().back().unwrap().discontinuity_before);
+    }
+
+    #[test]
+    fn writer_gap_resets_retained_range_without_resetting_absolute_offsets() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
+        store.append(&[1; 188 * 2]).unwrap();
+        let before = store.window().unwrap().live_offset;
+
+        store.reset_after_writer_gap().unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, before);
+        assert_eq!(window.live_offset, before);
+
+        store.append(&[2; 188]).unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.oldest_offset, before);
+        assert_eq!(window.live_offset, before + 188);
+        let mut output = vec![0; 188];
+        store.read_at(before, &mut output).unwrap();
+        assert_eq!(output, vec![2; 188]);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
