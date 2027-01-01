@@ -936,7 +936,7 @@ impl cosmic::Application for TvApp {
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                            .on_press(Message::TogglePlaybackPause),
+                            .on_press_maybe((self.recording_playback_active || self.timeshift_extended_enabled).then_some(Message::TogglePlaybackPause)),
                         if self.playback_paused {
                             "Resume playback"
                         } else {
@@ -1326,7 +1326,7 @@ impl cosmic::Application for TvApp {
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press(Message::TogglePlaybackPause),
+                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_enabled).then_some(Message::TogglePlaybackPause)),
                     if self.playback_paused { "Resume playback" } else { "Pause playback" },
                 ))
                 .push(playbar_tooltip(
@@ -1874,7 +1874,12 @@ impl cosmic::Application for TvApp {
             Message::TimeshiftGoStart => self.seek_timeshift_start(),
             Message::TimeshiftGoLive => self.seek_timeshift_live(),
             Message::TogglePlaybackPause => {
-                if self.playback_active {
+                if self.playback_active
+                    && !self.recording_playback_active
+                    && !self.timeshift_extended_enabled
+                {
+                    self.status = "Pause and rewind require extended timeshift retention. The mandatory 3-second live delay remains active.".into();
+                } else if self.playback_active {
                     self.playback_paused = !self.playback_paused;
                     let pause_result = self
                         .player
@@ -4561,7 +4566,7 @@ impl TvApp {
     }
 
     fn timeshift_controls_available(&self) -> bool {
-        if !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_enabled || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
@@ -4587,7 +4592,7 @@ impl TvApp {
     }
 
     fn timeshift_is_active(&self) -> bool {
-        if !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_enabled || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
@@ -11103,6 +11108,28 @@ mod optional_timeshift_retention_regression_tests {
         assert!(APP_SOURCE.contains("Enable extended pause and rewind timeshift"));
         assert!(APP_SOURCE.contains("Mandatory 3-second delayed playback is always active"));
         assert!(APP_SOURCE.contains("Extended pause/rewind retention is off"));
+    }
+
+    #[test]
+    fn pause_and_rewind_controls_are_hidden_when_only_mandatory_delay_is_enabled() {
+        let controls = APP_SOURCE
+            .split("fn timeshift_controls_available")
+            .nth(1)
+            .expect("timeshift control availability helper must exist")
+            .split("\n    fn ")
+            .next()
+            .expect("timeshift control helper must be delimited");
+        assert!(controls.contains("!self.timeshift_extended_enabled"));
+
+        let active = APP_SOURCE
+            .split("fn timeshift_is_active")
+            .nth(1)
+            .expect("timeshift activity helper must exist")
+            .split("\n    fn ")
+            .next()
+            .expect("timeshift activity helper must be delimited");
+        assert!(active.contains("!self.timeshift_extended_enabled"));
+        assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
     }
 
     #[test]
