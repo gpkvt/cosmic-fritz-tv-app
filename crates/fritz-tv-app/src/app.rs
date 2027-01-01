@@ -11321,8 +11321,12 @@ mod optional_timeshift_retention_regression_tests {
 
     #[test]
     fn mandatory_only_mode_still_allows_resuming_an_existing_pause() {
+        let playback_ui = APP_SOURCE
+            .split("#[cfg(test)]")
+            .next()
+            .expect("playback UI source must be available");
         assert_eq!(
-            APP_SOURCE.matches("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()").count(),
+            playback_ui.matches("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()").count(),
             2,
             "both playback bars must allow resuming after extended storage fallback",
         );
