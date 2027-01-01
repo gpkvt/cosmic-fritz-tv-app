@@ -3359,11 +3359,22 @@ impl cosmic::Application for TvApp {
                                     self.timeshift_ram,
                                     self.timeshift_reserve_enabled,
                                 ) {
+                                    // The configured capacity is optional extended
+                                    // retention. Never let its free-space validation
+                                    // disable the mandatory delayed-playback path.
                                     self.status = format!(
-                                        "Mandatory timeshift storage unavailable; DVB-C playback cannot start: {error}"
+                                        "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
-                                    self.playback_active = false;
-                                    self.timeshift_store = None;
+                                    if self.timeshift_store.is_none() {
+                                        match open_mandatory_fallback_timeshift_store() {
+                                            Ok(store) => self.timeshift_store = Some(store),
+                                            Err(fallback_error) => {
+                                                self.status = format!(
+                                                    "Mandatory timeshift fallback unavailable: {fallback_error}"
+                                                );
+                                            }
+                                        }
+                                    }
                                 }
                                 let timeshift_store = self.timeshift_store.clone();
                                 let timeshift_writer = timeshift_store.as_ref().and_then(|store| {
@@ -9422,6 +9433,19 @@ fn configure_timeshift_store(
         *store = Some(open_timeshift_store(directory, capacity_gib, unlimited, ram, reserve_enabled)?);
         Ok(())
     }
+}
+
+fn open_mandatory_fallback_timeshift_store() -> Result<TimeshiftStore, String> {
+    // This small, bounded tmpfs ring exists only to preserve the mandatory
+    // delayed-playback path when optional disk retention cannot be provisioned.
+    // The normal configured store remains responsible for longer pause/rewind.
+    const SEGMENT_BYTES: u64 = 188 * 1_430_000;
+    TimeshiftStore::open(
+        "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
+        SEGMENT_BYTES,
+        2,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn open_timeshift_store(
