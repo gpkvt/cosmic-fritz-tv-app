@@ -478,7 +478,10 @@ impl cosmic::Application for TvApp {
             ),
         };
         let timeshift_ram = load_timeshift_ram();
-        let timeshift_unlimited = load_timeshift_unlimited() && !timeshift_ram;
+        // Disk timeshift is explicitly sized by the user; legacy unlimited
+        // mode is migrated to a concrete capacity rather than consuming all
+        // free space without a user-selected limit.
+        let timeshift_unlimited = false;
         let timeshift_reserve_enabled = load_timeshift_reserve_enabled();
         let timeshift_directory = if timeshift_ram {
             "/dev/shm/cosmic-fritz-tv-timeshift".to_owned()
@@ -6881,24 +6884,13 @@ impl TvApp {
                 .width(Length::Fill)
                 .into()
         };
-        let timeshift_limit: Element<'_, Message> = if self.timeshift_unlimited && !self.timeshift_ram {
-            widget::text::caption("No configured size limit (uses available HDD space)").into()
-        } else {
-            widget::text_input("2", &self.timeshift_capacity_gib)
-                .on_input(Message::TimeshiftCapacityChanged)
-                .width(Length::Fixed(80.0))
-                .into()
-        };
-        let timeshift_unlimited_control: Element<'_, Message> = if self.timeshift_ram {
-            widget::text::caption("Unlimited retention is available only for HDD storage.").into()
-        } else {
-            widget::row::with_capacity(2)
-                .push(widget::checkbox(self.timeshift_unlimited).on_toggle(Message::SetTimeshiftUnlimited))
-                .push(widget::text::body("Use available disk space (keep 25 GB free)"))
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .into()
-        };
+        let timeshift_limit: Element<'_, Message> = widget::text_input(
+            if self.timeshift_ram { "8" } else { "8" },
+            &self.timeshift_capacity_gib,
+        )
+        .on_input(Message::TimeshiftCapacityChanged)
+        .width(Length::Fixed(100.0))
+        .into();
 
         let playback = widget::column::with_capacity(3)
             .push(widget::text::title3("Audio processing"))
@@ -6927,33 +6919,31 @@ impl TvApp {
                 .push(widget::checkbox(self.timeshift_ram).on_toggle(Message::SetTimeshiftRam))
                 .push(widget::text::body("Use RAM-backed timeshift (/dev/shm, up to 8 GiB)"))
                 .spacing(8).align_y(Alignment::Center))
-            .push(timeshift_unlimited_control)
-            .push({
-                let reserve_control: Element<'_, Message> =
-                    if self.timeshift_unlimited && !self.timeshift_ram {
-                        widget::row::with_capacity(2)
-                            .push(widget::checkbox(self.timeshift_reserve_enabled).on_toggle(Message::SetTimeshiftReserve))
-                            .push(widget::text::body("Keep 25 GB free for the system and other applications"))
-                            .spacing(8)
-                            .align_y(Alignment::Center)
-                            .into()
-                    } else {
-                        widget::text::caption("The 25 GB free-space reserve applies to available-space disk mode.").into()
-                    };
-                reserve_control
+            .push(if self.timeshift_ram {
+                widget::text::caption("RAM capacity: 1–8 GiB.").into()
+            } else {
+                widget::row::with_capacity(2)
+                    .push(widget::checkbox(self.timeshift_reserve_enabled).on_toggle(Message::SetTimeshiftReserve))
+                    .push(widget::text::body("Keep 25 GB free for the system and other applications"))
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .into()
             })
             .push(widget::row::with_capacity(2)
                 .push(timeshift_location)
                 .push(timeshift_limit)
                 .spacing(8).align_y(Alignment::Center))
+            .push(widget::text::caption(if self.timeshift_ram {
+                "RAM timeshift is limited to 8 GiB. Disk timeshift starts at 8 GiB and can be increased up to the available space on the selected destination."
+            } else {
+                "Disk timeshift capacity in GiB (minimum 8). The selected destination's free space and the optional 25 GB reserve are checked when applying. The ring overwrites its oldest data when full."
+            }))
             .push(widget::button::text("Apply timeshift storage settings")
                 .on_press(Message::ApplyTimeshiftSettings))
             .push(widget::text::caption(if self.timeshift_ram {
                 "Every DVB-C channel starts after a 3-second capture delay. RAM timeshift supports a 1–8 GiB bounded buffer in /dev/shm (subject to the tmpfs size and free memory); it is lost when the app or system stops."
-            } else if self.timeshift_unlimited {
-                "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a rolling buffer sized to available space while keeping approximately 25 GB free. When the ring fills, it overwrites the oldest segments. RAM mode remains bounded."
             } else {
-                "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses a bounded circular cache; old transport data is overwritten as the ring fills. Changes apply on the next channel tune."
+                "Every DVB-C channel starts after a 3-second capture delay. Disk timeshift uses the configured 8 GiB-or-larger circular buffer on the selected destination. When full, it overwrites the oldest segments. Changes apply on the next channel tune."
             }))
             .spacing(8);
 
@@ -9312,8 +9302,8 @@ fn load_timeshift_capacity_gib() -> String {
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("timeshift-capacity-gib")).ok())
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|gib| (1..=16).contains(gib))
-        .unwrap_or(2)
+        .filter(|gib| *gib >= 8)
+        .unwrap_or(8)
         .to_string()
 }
 
@@ -9322,16 +9312,21 @@ fn parse_timeshift_capacity_gib(value: &str, ram: bool) -> Result<u32, String> {
         .trim()
         .parse::<u32>()
         .map_err(|_| "Timeshift capacity must be a whole number of GiB.".to_owned())?;
-    let maximum = if ram { 8 } else { 16 };
-    if !(1..=maximum).contains(&gib) {
-        return Err(format!("Timeshift capacity must be between 1 and {maximum} GiB."));
+    let minimum = if ram { 1 } else { 8 };
+    let maximum = if ram { 8 } else { u32::MAX };
+    if !(minimum..=maximum).contains(&gib) {
+        return Err(if ram {
+            "RAM timeshift capacity must be between 1 and 8 GiB.".to_owned()
+        } else {
+            "Disk timeshift capacity must be at least 8 GiB.".to_owned()
+        });
     }
     Ok(gib)
 }
 
 fn save_timeshift_capacity_gib(gib: u32) -> Result<(), String> {
-    if !(1..=16).contains(&gib) {
-        return Err("Timeshift capacity must be between 1 and 16 GiB.".into());
+    if gib < 8 {
+        return Err("Disk timeshift capacity must be at least 8 GiB.".into());
     }
     let dir = app_data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
