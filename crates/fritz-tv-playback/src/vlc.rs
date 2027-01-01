@@ -474,6 +474,8 @@ struct TimeshiftStream {
     pending: Vec<u8>,
     pending_offset: usize,
     stop: Arc<AtomicBool>,
+    // Bytes copied into libVLC; distinguishes input starvation from decoder stalls.
+    delivered_bytes: u64,
     capture_started_at: Option<Instant>,
     initial_history_ready: bool,
 }
@@ -649,6 +651,7 @@ impl VlcPlayer {
             pending: Vec::new(),
             pending_offset: 0,
             stop: stop.clone(),
+            delivered_bytes: 0,
             capture_started_at: None,
             initial_history_ready,
         }));
@@ -777,6 +780,13 @@ impl VlcPlayer {
             window.live_offset,
             bitrate,
         ))
+    }
+
+    /// Bytes copied from the timeshift ring into libVLC since this input opened.
+    pub fn timeshift_delivered_bytes(&self) -> Option<u64> {
+        let stream = self.timeshift_stream.as_ref()?;
+        let stream = stream.try_lock().ok()?;
+        Some(stream.delivered_bytes)
     }
 
     pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, VlcError> {
@@ -1096,7 +1106,10 @@ impl VlcPlayer {
         let age = self
             .video_age()
             .map_or_else(|| "n/a".to_owned(), |age| format!("{:.1}s", age.as_secs_f64()));
-        format!("decoded {decoded} · shown {shown} · dropped {dropped} · last frame {age}")
+        let input = self
+            .timeshift_delivered_bytes()
+            .map_or_else(|| "n/a".to_owned(), |bytes| format!("{:.1} MB", bytes as f64 / 1_000_000.0));
+        format!("decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age}")
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
@@ -1285,6 +1298,7 @@ unsafe extern "C" fn timeshift_read(
                 &stream.pending[stream.pending_offset..stream.pending_offset + take],
             );
             stream.pending_offset += take;
+            stream.delivered_bytes += take as u64;
             copied += take;
             continue;
         }

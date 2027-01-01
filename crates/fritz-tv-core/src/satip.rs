@@ -867,19 +867,29 @@ impl TunerLease {
         // The request is still sent on the existing RTSP control connection;
         // bound the acknowledgement wait so a server that has already stopped
         // streaming cannot hold the next tune behind its control timeout.
-        if let Some(session) = self.session.as_mut() {
-            match timeout(Duration::from_millis(300), session.teardown()).await {
-                Ok(result) => result,
-                Err(_) => Ok(()),
-            }
-        } else {
-            Ok(())
+        // Taking the session makes the later Drop a no-op for RTSP.
+        let Some(mut session) = self.session.take() else {
+            return Ok(());
+        };
+        match timeout(Duration::from_millis(300), session.teardown()).await {
+            Ok(result) => result,
+            Err(_) => Ok(()),
         }
     }
 }
 
 impl Drop for TunerLease {
     fn drop(&mut self) {
+        // A lease dropped without teardown (a cancelled or replaced channel
+        // task) must still release its FRITZ!Box session. Otherwise the tuner
+        // slot stays occupied until the RTSP session times out.
+        if let Some(mut session) = self.session.take()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(async move {
+                let _ = timeout(Duration::from_millis(300), session.teardown()).await;
+            });
+        }
         let _ = self.port.take().and_then(|port| {
             self.available_ports
                 .lock()

@@ -4467,6 +4467,7 @@ impl cosmic::Application for TvApp {
                     }
                     // Prefer the appsink pad's own monotonic timestamp. This is
                     // updated on the streaming thread and cannot be delayed by UI ticks.
+                    let first_frame_pending = self.video_frame.is_none();
                     let video_age = if self.satip_engine_failed {
                         // A terminal playback-engine error is stronger evidence
                         // than a stale/zero VLC callback clock.
@@ -4490,7 +4491,11 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let session_age = self.satip_started_at.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
-                    stream_recovery_decision(video_age, last_rtp_age, session_age, cooldown_age).map(
+                    stream_recovery_decision(video_age, last_rtp_age, session_age, cooldown_age)
+                        .filter(|(cause, _)| {
+                            !startup_video_grace_active(*cause, first_frame_pending, session_age)
+                        })
+                        .map(
                         |(cause, threshold)| {
                             (index, cause, threshold, video_age, last_rtp_age, session_age)
                         },
@@ -9272,6 +9277,22 @@ enum StreamRecoveryCause {
     VideoStopped,
 }
 
+/// A freshly started session may need longer than the steady-state video
+/// threshold before its first decoded frame (libVLC probing, timeshift delay).
+/// Restarting it during that window only repeats the same startup. Transport
+/// failures are still handled by the RTP watchdog, which is not affected here.
+const STARTUP_VIDEO_GRACE: Duration = Duration::from_secs(30);
+
+fn startup_video_grace_active(
+    cause: StreamRecoveryCause,
+    first_frame_pending: bool,
+    session_age: Option<Duration>,
+) -> bool {
+    cause == StreamRecoveryCause::VideoStopped
+        && first_frame_pending
+        && session_age.is_none_or(|age| age < STARTUP_VIDEO_GRACE)
+}
+
 fn stream_recovery_decision(
     video_age: Duration,
     rtp_age: Option<Duration>,
@@ -11675,3 +11696,33 @@ mod optional_timeshift_retention_regression_tests {
     }
 }
 
+
+#[cfg(test)]
+mod startup_video_grace_tests {
+    use super::{StreamRecoveryCause, startup_video_grace_active};
+    use std::time::Duration;
+
+    #[test]
+    fn grace_covers_only_video_stalls_before_the_first_frame() {
+        assert!(startup_video_grace_active(
+            StreamRecoveryCause::VideoStopped,
+            true,
+            Some(Duration::from_secs(8)),
+        ));
+        assert!(!startup_video_grace_active(
+            StreamRecoveryCause::VideoStopped,
+            true,
+            Some(Duration::from_secs(31)),
+        ));
+        assert!(!startup_video_grace_active(
+            StreamRecoveryCause::VideoStopped,
+            false,
+            Some(Duration::from_secs(8)),
+        ));
+        assert!(!startup_video_grace_active(
+            StreamRecoveryCause::RtpStopped,
+            true,
+            Some(Duration::from_secs(8)),
+        ));
+    }
+}
