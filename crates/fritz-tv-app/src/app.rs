@@ -363,6 +363,7 @@ pub struct TvApp {
     last_video_decoded_frames: u64,
     last_recovery_attempt: Option<Instant>,
     playlist_restart_attempts: u8,
+    playlist_restart_started_at: Option<Instant>,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
     fritzbox_username: String,
@@ -613,6 +614,7 @@ impl cosmic::Application for TvApp {
             last_video_decoded_frames: 0,
             last_recovery_attempt: None,
             playlist_restart_attempts: 0,
+            playlist_restart_started_at: None,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
@@ -3251,6 +3253,7 @@ impl cosmic::Application for TvApp {
                     self.last_recovery_attempt = None;
                     if !reconnecting {
                         self.playlist_restart_attempts = 0;
+                        self.playlist_restart_started_at = None;
                     }
                     if let Ok(mut quality) = self.satip_quality.lock() {
                         *quality = None;
@@ -3498,6 +3501,8 @@ impl cosmic::Application for TvApp {
                                         }
                                         player.set_muted(self.muted);
                                         self.playback_active = true;
+                                        self.playlist_restart_started_at = reconnecting
+                                            .then(Instant::now);
                                         self.status = format!(
                                             "{} playback started with {}.",
                                             channel.name,
@@ -3512,6 +3517,7 @@ impl cosmic::Application for TvApp {
                                         if self.playback_active {
                                             self.last_recovery_attempt = Some(Instant::now());
                                         }
+                                        self.playlist_restart_started_at = None;
                                         self.status = format!("Could not play {}: {error}", channel.name);
                                     }
                                 }
@@ -4328,6 +4334,19 @@ impl cosmic::Application for TvApp {
                     // afterwards so a failed reconnect cannot trigger a tight loop.
                     self.last_recovery_attempt = Some(Instant::now());
                     return task;
+                }
+
+                if self.playlist_restart_attempts > 0
+                    && self
+                        .playlist_restart_started_at
+                        .is_some_and(|started| started.elapsed() >= Duration::from_secs(60))
+                {
+                    self.playlist_restart_attempts = 0;
+                    self.playlist_restart_started_at = None;
+                    self.log_entries.push(format!(
+                        "{}  Playlist playback remained stable for 60 seconds; automatic restart budget reset.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                    ));
                 }
 
                 let playlist_restart = self.selected_channel.and_then(|index| {
