@@ -2119,25 +2119,25 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::VideoBrightnessChanged(value) => {
-                self.video_brightness = value.clamp(-0.5, 0.5);
+                self.video_brightness = clamp_video_brightness(value);
                 if let Err(error) = save_f32_preference("video-brightness", self.video_brightness) {
                     self.status = format!("Could not save brightness: {error}");
                 }
             }
             Message::VideoContrastChanged(value) => {
-                self.video_contrast = value.clamp(0.5, 1.5);
+                self.video_contrast = clamp_video_contrast(value);
                 if let Err(error) = save_f32_preference("video-contrast", self.video_contrast) {
                     self.status = format!("Could not save contrast: {error}");
                 }
             }
             Message::VideoGammaChanged(value) => {
-                self.video_gamma = value.clamp(0.5, 2.0);
+                self.video_gamma = clamp_video_gamma(value);
                 if let Err(error) = save_f32_preference("video-gamma", self.video_gamma) {
                     self.status = format!("Could not save gamma: {error}");
                 }
             }
             Message::VideoZoomChanged(value) => {
-                self.video_zoom = value.clamp(1.0, 2.0);
+                self.video_zoom = clamp_video_zoom(value);
                 if let Err(error) = save_f32_preference("video-zoom", self.video_zoom) {
                     self.status = format!("Could not save zoom: {error}");
                 }
@@ -5297,12 +5297,7 @@ impl TvApp {
             contrast: self.video_contrast,
             gamma: self.video_gamma,
             zoom: self.video_zoom,
-            aspect_mode: match self.video_aspect_ratio.as_str() {
-                "4:3" => 1,
-                "16:9" => 2,
-                "Stretch" => 3,
-                _ => 0,
-            },
+            aspect_mode: video_aspect_mode(&self.video_aspect_ratio),
         }
     }
 
@@ -7150,6 +7145,55 @@ struct VideoAdjustments {
     aspect_mode: u32,
 }
 
+fn clamp_video_brightness(value: f32) -> f32 {
+    value.clamp(-0.5, 0.5)
+}
+
+fn clamp_video_contrast(value: f32) -> f32 {
+    value.clamp(0.5, 1.5)
+}
+
+fn clamp_video_gamma(value: f32) -> f32 {
+    value.clamp(0.5, 2.0)
+}
+
+fn clamp_video_zoom(value: f32) -> f32 {
+    value.clamp(1.0, 2.0)
+}
+
+fn video_aspect_mode(value: &str) -> u32 {
+    match value {
+        "4:3" => 1,
+        "16:9" => 2,
+        "Stretch" => 3,
+        _ => 0,
+    }
+}
+
+/// Encode the WGSL uniform block without allocating on the per-frame render path.
+fn video_uniform_bytes(
+    screen_aspect: f32,
+    image_aspect: f32,
+    top_aligned: bool,
+    adjustments: VideoAdjustments,
+) -> [u8; 32] {
+    let values = [
+        screen_aspect,
+        image_aspect,
+        if top_aligned { 1.0_f32 } else { 0.0_f32 },
+        adjustments.zoom,
+        adjustments.brightness,
+        adjustments.contrast,
+        adjustments.gamma,
+        0.0_f32,
+    ];
+    let mut bytes = [0u8; 32];
+    for (chunk, value) in bytes.chunks_exact_mut(4).zip(values) {
+        chunk.copy_from_slice(&value.to_ne_bytes());
+    }
+    bytes
+}
+
 #[derive(Debug, Clone)]
 struct VideoProgram {
     frame: VideoFrame,
@@ -7302,19 +7346,12 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
             3 => screen_aspect,
             _ => source_aspect,
         };
-        let mut uniform = Vec::with_capacity(32);
-        for value in [
+        let uniform = video_uniform_bytes(
             screen_aspect,
             image_aspect,
-            if self.top_aligned { 1.0_f32 } else { 0.0_f32 },
-            self.adjustments.zoom,
-            self.adjustments.brightness,
-            self.adjustments.contrast,
-            self.adjustments.gamma,
-            0.0_f32,
-        ] {
-            uniform.extend_from_slice(&value.to_ne_bytes());
-        }
+            self.top_aligned,
+            self.adjustments,
+        );
         queue.write_buffer(&pipeline.uniform_buffer, 0, &uniform);
     }
 
@@ -10760,6 +10797,54 @@ mod recording_margin_tests {
     fn scheduled_recording_margins_are_five_minutes_before_and_ten_after() {
         assert_eq!(RECORDING_PRE_ROLL_SECONDS, 300);
         assert_eq!(RECORDING_POST_ROLL_SECONDS, 600);
+    }
+}
+
+
+#[cfg(test)]
+mod video_adjustment_tests {
+    use super::{
+        VideoAdjustments, clamp_video_brightness, clamp_video_contrast, clamp_video_gamma,
+        clamp_video_zoom, video_aspect_mode, video_uniform_bytes,
+    };
+
+    #[test]
+    fn picture_adjustments_are_clamped_to_supported_ranges() {
+        assert_eq!(clamp_video_brightness(-1.0), -0.5);
+        assert_eq!(clamp_video_brightness(1.0), 0.5);
+        assert_eq!(clamp_video_contrast(0.0), 0.5);
+        assert_eq!(clamp_video_contrast(2.0), 1.5);
+        assert_eq!(clamp_video_gamma(0.0), 0.5);
+        assert_eq!(clamp_video_gamma(3.0), 2.0);
+        assert_eq!(clamp_video_zoom(0.0), 1.0);
+        assert_eq!(clamp_video_zoom(3.0), 2.0);
+    }
+
+    #[test]
+    fn aspect_modes_map_to_shader_contract() {
+        assert_eq!(video_aspect_mode("Auto"), 0);
+        assert_eq!(video_aspect_mode("4:3"), 1);
+        assert_eq!(video_aspect_mode("16:9"), 2);
+        assert_eq!(video_aspect_mode("Stretch"), 3);
+        assert_eq!(video_aspect_mode("invalid"), 0);
+    }
+
+    #[test]
+    fn shader_uniform_matches_eight_float_wgsl_layout() {
+        let adjustments = VideoAdjustments {
+            brightness: 0.1,
+            contrast: 1.2,
+            gamma: 0.9,
+            zoom: 1.5,
+            aspect_mode: 2,
+        };
+        let bytes = video_uniform_bytes(1.25, 1.777, true, adjustments);
+        assert_eq!(bytes.len(), 32);
+        let values: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
+            .collect();
+        assert_eq!(values, vec![1.25, 1.777, 1.0, 1.5, 0.1, 1.2, 0.9, 0.0]);
     }
 }
 
