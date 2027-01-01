@@ -1054,7 +1054,6 @@ impl VlcPlayer {
     /// the UI-facing frame pool accepted that frame.
     pub fn video_age(&self) -> Option<Duration> {
         let shared = unsafe { &*self.callback_state };
-        let published = shared.published.try_lock().ok()?;
         let last = shared.last_callback_ns.load(Ordering::Relaxed);
         (last != 0).then(|| Duration::from_nanos(monotonic_ns().saturating_sub(last)))
     }
