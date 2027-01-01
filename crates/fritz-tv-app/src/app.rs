@@ -2969,6 +2969,20 @@ impl cosmic::Application for TvApp {
                 self.logo_download_active = false;
                 match result {
                     Ok((tv, downloaded, total)) => {
+                        let missing_logos: Vec<_> = tv
+                            .iter()
+                            .filter(|channel| channel.3.is_none())
+                            .take(40)
+                            .map(|channel| channel.0.as_str())
+                            .collect();
+                        if !missing_logos.is_empty() {
+                            self.log_entries.push(format!(
+                                "{}  FRITZ!Box logo lookup misses (first {}): {}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                                missing_logos.len(),
+                                missing_logos.join(", ")
+                            ));
+                        }
                         self.tv_channels = tv
                             .into_iter()
                             .map(
