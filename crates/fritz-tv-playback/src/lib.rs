@@ -1031,14 +1031,18 @@ impl Player {
         // emission overhead on the high-rate SAT>IP receive path.
         appsrc.set_property("emit-signals", false);
         // Live RTP is pushed from the async SAT>IP receive task. Never block
-        // that task on downstream decoder/rendering back-pressure: retain only
-        // a short handoff and discard the oldest queued datagrams when full.
+        // that task on downstream decoder/rendering back-pressure. The handoff
+        // holds several seconds of an 8-20 Mbit/s multiplex, so a brief decoder
+        // or UI stall does not drop datagrams; the queue is normally empty, so
+        // steady-state latency is unchanged. Discard the oldest only when full.
         // The RTP jitter buffer detects sequence gaps and recovers at the live
         // edge; stale packets must not delay reception or channel cancellation.
         appsrc.set_property("block", !rtp_source);
         if rtp_source {
-            appsrc.set_property("max-bytes", 256 * 1024u64);
-            appsrc.set_property("max-buffers", 128u64);
+            // 128 datagrams (about 170 ms at 8 Mbit/s) was too small: any longer
+            // stall dropped RTP, which the jitterbuffer then saw as packet loss.
+            appsrc.set_property("max-bytes", 4 * 1024 * 1024u64);
+            appsrc.set_property("max-buffers", 4096u64);
             appsrc.set_property("max-time", 0u64);
             appsrc.set_property_from_str("leaky-type", "downstream");
         } else {
