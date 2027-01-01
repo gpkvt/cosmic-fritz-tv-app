@@ -10907,3 +10907,25 @@ mod spacebar_overlay_exclusions_regression_tests {
         assert!(APP_SOURCE.contains("if self\n                .volume_indicator_until"));
     }
 }
+
+#[cfg(test)]
+mod teletext_workspace_controls_regression_tests {
+    const APP_SOURCE: &str = include_str!("app.rs");
+
+    #[test]
+    fn teletext_workspace_exposes_subpage_selection_and_apply() {
+        let controls = APP_SOURCE
+            .split("fn teletext_navigation_controls")
+            .nth(1)
+            .expect("Teletext navigation controls must exist")
+            .split("\n    fn ")
+            .next()
+            .expect("Teletext navigation controls must be delimited");
+
+        assert!(controls.contains("text_input(\"Subpage\", &self.teletext_subpage)"));
+        assert!(controls.contains("Message::TeletextSubpageChanged"));
+        assert!(controls.contains("Message::ApplyTeletextSubpage"));
+        assert!(controls.contains("Message::TeletextZoomChanged"));
+        assert!(controls.contains("Message::ToggleTeletextTransparency"));
+    }
+}
