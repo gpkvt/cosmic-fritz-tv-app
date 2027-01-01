@@ -4336,11 +4336,10 @@ impl cosmic::Application for TvApp {
                     return task;
                 }
 
-                if self.playlist_restart_attempts > 0
-                    && self
-                        .playlist_restart_started_at
-                        .is_some_and(|started| started.elapsed() >= Duration::from_secs(60))
-                {
+                if playlist_restart_budget_expired(
+                    self.playlist_restart_attempts,
+                    self.playlist_restart_started_at.map(|started| started.elapsed()),
+                ) {
                     self.playlist_restart_attempts = 0;
                     self.playlist_restart_started_at = None;
                     self.log_entries.push(format!(
@@ -8914,9 +8913,13 @@ fn playlist_restart_cooldown_ready(attempts: u8, cooldown_age: Option<Duration>)
     attempts <= 3 && cooldown_age.is_none_or(|age| age >= Duration::from_secs(5))
 }
 
+fn playlist_restart_budget_expired(attempts: u8, stable_age: Option<Duration>) -> bool {
+    attempts > 0 && stable_age.is_some_and(|age| age >= Duration::from_secs(60))
+}
+
 #[cfg(test)]
 mod playlist_restart_cooldown_tests {
-    use super::playlist_restart_cooldown_ready;
+    use super::{playlist_restart_budget_expired, playlist_restart_cooldown_ready};
     use std::time::Duration;
 
     #[test]
@@ -8926,6 +8929,14 @@ mod playlist_restart_cooldown_tests {
         assert!(playlist_restart_cooldown_ready(2, None));
         assert!(playlist_restart_cooldown_ready(3, None));
         assert!(!playlist_restart_cooldown_ready(4, None));
+    }
+
+    #[test]
+    fn restart_budget_resets_only_after_a_full_minute_of_stable_playback() {
+        assert!(!playlist_restart_budget_expired(0, Some(Duration::from_secs(120))));
+        assert!(!playlist_restart_budget_expired(2, Some(Duration::from_secs(59))));
+        assert!(playlist_restart_budget_expired(2, Some(Duration::from_secs(60))));
+        assert!(!playlist_restart_budget_expired(3, None));
     }
 }
 
