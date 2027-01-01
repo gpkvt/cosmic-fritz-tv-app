@@ -10490,7 +10490,7 @@ async fn run_satip_stream(
                     // a failed optional writer is switched to RAM immediately
                     // instead of waiting for the two-second diagnostics interval.
                     if writer.capture_stopped() {
-                        if writer.io_failed() {
+                        if writer.storage_failed() {
                             stopped_writer_error = Some(
                                 writer
                                     .last_error()
