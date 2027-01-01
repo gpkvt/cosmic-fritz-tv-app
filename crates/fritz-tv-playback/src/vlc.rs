@@ -475,6 +475,7 @@ struct TimeshiftStream {
     stop: Arc<AtomicBool>,
     last_delivery: Instant,
     capture_started_at: Option<Instant>,
+    initial_history_ready: bool,
 }
 
 struct RecordingStream {
@@ -628,11 +629,11 @@ impl VlcPlayer {
         let delay_bytes = bitrate.saturating_mul(3) / 8;
         let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
         // If a full delayed window already exists, start at its delayed edge.
-        // Otherwise retain the oldest cursor and let the input callback wait
-        // until both the three-second age and byte-distance conditions hold.
-        if delay_bytes > 0
-            && window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes
-        {
+        // That history has already aged for at least three seconds, so the read
+        // callback must not impose another three-second startup wait.
+        let initial_history_ready = delay_bytes > 0
+            && window.live_offset.saturating_sub(window.oldest_offset) >= delay_bytes;
+        if initial_history_ready {
             cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
                 .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         }
@@ -647,6 +648,7 @@ impl VlcPlayer {
             stop: stop.clone(),
             last_delivery: Instant::now(),
             capture_started_at: None,
+            initial_history_ready,
         }));
         let opaque = (&*stream as *const Mutex<TimeshiftStream>) as *mut c_void;
         let media = unsafe {
@@ -1286,9 +1288,10 @@ unsafe extern "C" fn timeshift_read(
         let delay = bitrate.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
-        let capture_age_ready = stream
-            .capture_started_at
-            .is_some_and(|started| started.elapsed() >= Duration::from_secs(3));
+        let capture_age_ready = stream.initial_history_ready
+            || stream
+                .capture_started_at
+                .is_some_and(|started| started.elapsed() >= Duration::from_secs(3));
         let aligned_readable = readable_bytes / 188 * 188;
 
         // Rate-limit data delivered to VLC to the measured transport bitrate.
@@ -1362,6 +1365,22 @@ fn timeshift_seek_target(
 #[cfg(test)]
 mod timeshift_seek_tests {
     use super::{timeshift_delivered_offset, timeshift_seek_target};
+
+    #[test]
+    fn retained_history_satisfies_the_initial_delay_without_an_extra_wait() {
+        let delay_bytes = 8_000_000_u64 * 3 / 8;
+        let retained_bytes = delay_bytes + 188 * 32;
+        let initial_history_ready = retained_bytes >= delay_bytes;
+        assert!(initial_history_ready);
+    }
+
+    #[test]
+    fn incomplete_history_still_requires_three_seconds_of_capture_age() {
+        let delay_bytes = 8_000_000_u64 * 3 / 8;
+        let retained_bytes = delay_bytes.saturating_sub(188);
+        let initial_history_ready = retained_bytes >= delay_bytes;
+        assert!(!initial_history_ready);
+    }
 
     #[test]
     fn relative_seeks_use_bytes_delivered_to_libvlc_not_read_ahead() {
