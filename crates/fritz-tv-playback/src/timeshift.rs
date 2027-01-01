@@ -1086,6 +1086,47 @@ mod tests {
     }
 
     #[test]
+    fn stale_writer_generation_is_not_reported_as_storage_failure() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
+        let writer = TimeshiftWriter::spawn(store.clone(), 2).unwrap();
+        store.clear().unwrap();
+        writer.try_append(1, &[1; 188]).unwrap();
+
+        for _ in 0..100 {
+            if writer.capture_stopped() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(writer.capture_stopped());
+        assert!(!writer.io_failed());
+        drop(writer);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backing_store_io_error_is_distinguished_from_session_fencing() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
+        let writer = TimeshiftWriter::spawn(store, 2).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, b"not a directory").unwrap();
+        writer.try_append(1, &[1; 188]).unwrap();
+
+        for _ in 0..100 {
+            if writer.io_failed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(writer.capture_stopped());
+        assert!(writer.io_failed());
+        drop(writer);
+        let _ = fs::remove_file(dir);
+    }
+
+    #[test]
     fn new_writer_session_invalidates_previous_writer_generation() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 2, 2).unwrap();
