@@ -295,6 +295,10 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
 /// Queue-backed adapter for expensive or independently paced processors.
 /// Publishing is a try_send only: when its bounded queue is full, input is
 /// dropped immediately instead of applying backpressure to live playback.
+/// Audio is deliberately excluded: bypassing a queued audio processor when its
+/// queue is full can publish newer chunks ahead of older queued chunks. Audio
+/// processors must use a synchronous, nonblocking ProcessorSink or a dedicated
+/// ordered real-time audio path instead.
 pub struct QueuedProcessorSink<P: EngineOutputProcessor + 'static> {
     sender: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<EngineOutput>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
@@ -310,6 +314,11 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
         capacity: usize,
     ) -> Result<Self, PlaybackError> {
         let accepted = processor.accepts();
+        if accepted.contains(&EngineOutputKind::Audio) {
+            return Err(PlaybackError::BackendUnavailable(
+                "queued audio processors are disabled because overflow bypass can reorder audio chunks; use an ordered real-time audio processor",
+            ));
+        }
         let (sender, receiver) = std::sync::mpsc::sync_channel::<EngineOutput>(capacity.max(1));
         let worker_processor = Arc::clone(&processor);
         let output_sink = Arc::clone(&output);
@@ -346,27 +355,12 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
         }
         let sender = match self.sender.try_lock() {
             Ok(sender) => sender,
-            Err(_) => {
-                return if matches!(&output, EngineOutput::Audio(_)) {
-                    self.fallback.try_publish(output)
-                } else {
-                    PublishResult::Dropped
-                };
-            }
+            Err(_) => return PublishResult::Dropped,
         };
         let Some(sender) = sender.as_ref() else { return PublishResult::Closed; };
         match sender.try_send(output) {
             Ok(()) => PublishResult::Accepted,
-            Err(std::sync::mpsc::TrySendError::Full(output)) => {
-                // Never create an audio gap because an optional processor is
-                // behind. Bypass the stage for this chunk; stale video/text
-                // remains droppable under the bounded real-time policy.
-                if matches!(&output, EngineOutput::Audio(_)) {
-                    self.fallback.try_publish(output)
-                } else {
-                    PublishResult::Dropped
-                }
-            }
+            Err(std::sync::mpsc::TrySendError::Full(_)) => PublishResult::Dropped,
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => PublishResult::Closed,
         }
     }
