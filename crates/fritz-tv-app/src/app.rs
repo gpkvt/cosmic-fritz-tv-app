@@ -10883,6 +10883,7 @@ async fn run_satip_stream(
         *slot = Some(cursor);
     }
     let mut rtp_reorder = RtpReorderBuffer::new(64);
+    let mut rtp_arrivals = fritz_tv_core::satip::RtpArrivalMonitor::default();
     let mut window_packets = 0u64;
     let mut window_bytes = 0u64;
     let mut last_rate_update = Instant::now();
@@ -11102,6 +11103,11 @@ async fn run_satip_stream(
                     if let Ok(mut activity) = rtp_activity.lock() {
                         *activity = Some(arrived_at);
                     }
+                }
+                if let Some(note) = rtp_arrivals.observe(packet.sequence_number, Instant::now())
+                    && let Ok(mut entries) = satip_log.lock()
+                {
+                    entries.push(format!("RTP arrival: {note}"));
                 }
                 window_packets += 1;
                 window_bytes += transport_stream.len() as u64;
