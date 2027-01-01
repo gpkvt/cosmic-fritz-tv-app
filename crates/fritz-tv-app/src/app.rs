@@ -67,6 +67,9 @@ pub enum Page {
     Log,
 }
 
+const RECORDING_PRE_ROLL_SECONDS: i64 = 5 * 60;
+const RECORDING_POST_ROLL_SECONDS: i64 = 10 * 60;
+
 pub type ChannelData = (
     String,
     String,
@@ -2747,8 +2750,8 @@ impl cosmic::Application for TvApp {
                             raw_url,
                             starts_at: programme.start,
                             ends_at: programme.end,
-                            pre_roll_seconds: 300,
-                            post_roll_seconds: 600,
+                            pre_roll_seconds: RECORDING_PRE_ROLL_SECONDS,
+                            post_roll_seconds: RECORDING_POST_ROLL_SECONDS,
                             status: "pending".into(),
                             recording_path: None,
                             error: None,
@@ -2769,8 +2772,10 @@ impl cosmic::Application for TvApp {
                             Ok((true, jobs)) => {
                                 self.scheduled_recordings = jobs;
                                 self.status = format!(
-                                    "Scheduled “{}” with 15-minute pre-roll and 30-minute post-roll.",
-                                    programme.title
+                                    "Scheduled “{}” with {}-minute pre-roll and {}-minute post-roll.",
+                                    programme.title,
+                                    RECORDING_PRE_ROLL_SECONDS / 60,
+                                    RECORDING_POST_ROLL_SECONDS / 60
                                 );
                             }
                             Ok((false, _)) => {
@@ -5301,8 +5306,8 @@ impl TvApp {
             .ok()
             .filter(|rate| (0.5..=100.0).contains(rate))
             .unwrap_or(8.0);
-        const START_MARGIN: i64 = 15 * 60;
-        const END_MARGIN: i64 = 30 * 60;
+        const START_MARGIN: i64 = RECORDING_PRE_ROLL_SECONDS;
+        const END_MARGIN: i64 = RECORDING_POST_ROLL_SECONDS;
         let mut rule_rows =
             widget::column::with_capacity(self.recording_rules.len().max(1)).spacing(8);
         let mut upcoming_rows = widget::column::with_capacity(32).spacing(8);
@@ -10736,3 +10741,15 @@ mod teletext_workspace_controls_regression_tests {
         assert!(controls.contains("Message::ToggleTeletextTransparency"));
     }
 }
+
+#[cfg(test)]
+mod recording_margin_tests {
+    use super::{RECORDING_POST_ROLL_SECONDS, RECORDING_PRE_ROLL_SECONDS};
+
+    #[test]
+    fn scheduled_recording_margins_are_five_minutes_before_and_ten_after() {
+        assert_eq!(RECORDING_PRE_ROLL_SECONDS, 300);
+        assert_eq!(RECORDING_POST_ROLL_SECONDS, 600);
+    }
+}
+
