@@ -285,6 +285,8 @@ pub struct TvApp {
     timeshift_capacity_gib: String,
     timeshift_ram: bool,
     timeshift_extended_enabled: bool,
+    timeshift_extended_active: bool,
+    timeshift_extended_pending: Option<bool>,
     timeshift_unlimited: bool,
     timeshift_reserve_enabled: bool,
     video_frame: Option<VideoFrame>,
@@ -553,6 +555,8 @@ impl cosmic::Application for TvApp {
             timeshift_capacity_gib,
             timeshift_ram,
             timeshift_extended_enabled,
+            timeshift_extended_active: timeshift_extended_enabled,
+            timeshift_extended_pending: None,
             timeshift_unlimited,
             timeshift_reserve_enabled,
             video_frame: None,
@@ -2218,6 +2222,32 @@ impl cosmic::Application for TvApp {
                 self.timeshift_reserve_enabled = enabled;
             }
             Message::ApplyTimeshiftSettings => {
+                let capacity = if self.timeshift_extended_enabled {
+                    match parse_timeshift_capacity_gib(
+                        &self.timeshift_capacity_gib,
+                        self.timeshift_ram,
+                    ) {
+                        Ok(capacity) => Some(capacity),
+                        Err(error) => {
+                            self.status = error;
+                            return Task::none();
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(capacity) = capacity
+                    && !self.timeshift_ram
+                    && let Err(error) = validate_timeshift_disk_capacity(
+                        Path::new(self.timeshift_directory.trim()),
+                        capacity,
+                        self.timeshift_reserve_enabled,
+                    )
+                {
+                    self.status = format!("Could not apply extended timeshift: {error}");
+                    return Task::none();
+                }
+
                 let saved = save_timeshift_extended_enabled(self.timeshift_extended_enabled)
                     .and_then(|_| save_timeshift_ram(self.timeshift_ram))
                     .and_then(|_| save_timeshift_unlimited(false))
@@ -2230,18 +2260,7 @@ impl cosmic::Application for TvApp {
                         }
                     })
                     .and_then(|_| {
-                        if self.timeshift_extended_enabled {
-                            let capacity = parse_timeshift_capacity_gib(
-                                &self.timeshift_capacity_gib,
-                                self.timeshift_ram,
-                            )?;
-                            if !self.timeshift_ram {
-                                validate_timeshift_disk_capacity(
-                                    Path::new(self.timeshift_directory.trim()),
-                                    capacity,
-                                    self.timeshift_reserve_enabled,
-                                )?;
-                            }
+                        if let Some(capacity) = capacity {
                             save_timeshift_capacity_gib(capacity)
                         } else {
                             Ok(())
@@ -2252,37 +2271,42 @@ impl cosmic::Application for TvApp {
                         self.status = format!("Could not save timeshift settings: {error}");
                     }
                     Ok(()) if self.playback_active => {
+                        self.timeshift_extended_pending = Some(self.timeshift_extended_enabled);
                         self.status = "Timeshift settings saved. Changes will be applied safely on the next channel tune.".to_string();
                     }
-                    Ok(()) if self.timeshift_extended_enabled => {
-                        match configure_timeshift_store(
-                            &mut self.timeshift_store,
-                            &self.timeshift_directory,
-                            &self.timeshift_capacity_gib,
-                            false,
-                            self.timeshift_ram,
-                            self.timeshift_reserve_enabled,
-                        ) {
-                            Ok(()) => {
-                                self.status = format!(
-                                    "Mandatory 3-second delay and extended {} timeshift retention of {} GiB are enabled.",
-                                    if self.timeshift_ram { "RAM" } else { "disk" },
-                                    self.timeshift_capacity_gib
-                                );
-                            }
-                            Err(error) => {
-                                self.status = format!("Could not apply extended timeshift: {error}");
-                            }
-                        }
-                    }
                     Ok(()) => {
-                        match open_mandatory_fallback_timeshift_store() {
-                            Ok(store) => {
-                                self.timeshift_store = Some(store);
-                                self.status = "Extended timeshift is disabled. Mandatory 3-second delayed playback remains active with a small bounded RAM buffer.".into();
+                        self.timeshift_extended_active = self.timeshift_extended_enabled;
+                        self.timeshift_extended_pending = None;
+                        if self.timeshift_extended_active {
+                            match configure_timeshift_store(
+                                &mut self.timeshift_store,
+                                &self.timeshift_directory,
+                                &self.timeshift_capacity_gib,
+                                false,
+                                self.timeshift_ram,
+                                self.timeshift_reserve_enabled,
+                            ) {
+                                Ok(()) => {
+                                    self.status = format!(
+                                        "Mandatory 3-second delay and extended {} timeshift retention of {} GiB are enabled.",
+                                        if self.timeshift_ram { "RAM" } else { "disk" },
+                                        self.timeshift_capacity_gib
+                                    );
+                                }
+                                Err(error) => {
+                                    self.timeshift_extended_active = false;
+                                    self.status = format!("Could not apply extended timeshift: {error}");
+                                }
                             }
-                            Err(error) => {
-                                self.status = format!("Could not initialise mandatory timeshift: {error}");
+                        } else {
+                            match open_mandatory_fallback_timeshift_store() {
+                                Ok(store) => {
+                                    self.timeshift_store = Some(store);
+                                    self.status = "Extended timeshift is disabled. Mandatory 3-second delayed playback remains active with a small bounded RAM buffer.".into();
+                                }
+                                Err(error) => {
+                                    self.status = format!("Could not initialise mandatory timeshift: {error}");
+                                }
                             }
                         }
                     }
@@ -3366,6 +3390,11 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
+                                if !reconnecting
+                                    && let Some(enabled) = self.timeshift_extended_pending.take()
+                                {
+                                    self.timeshift_extended_active = enabled;
+                                }
                                 let timeshift_configuration = if reconnecting
                                     && self.timeshift_store.is_some()
                                 {
@@ -3373,7 +3402,7 @@ impl cosmic::Application for TvApp {
                                     // tune. Preserve the active store and its history,
                                     // even if the user has staged new settings.
                                     Ok(())
-                                } else if self.timeshift_extended_enabled {
+                                } else if self.timeshift_extended_active {
                                     configure_timeshift_store(
                                         &mut self.timeshift_store,
                                         &self.timeshift_directory,
@@ -3391,6 +3420,10 @@ impl cosmic::Application for TvApp {
                                     // The configured capacity is optional extended
                                     // retention. Never let its free-space validation
                                     // disable the mandatory delayed-playback path.
+                                    self.timeshift_extended_active = false;
+                                    if !reconnecting {
+                                        self.timeshift_extended_pending = Some(true);
+                                    }
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
@@ -4566,7 +4599,7 @@ impl TvApp {
     }
 
     fn timeshift_controls_available(&self) -> bool {
-        if !self.timeshift_extended_enabled || !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_active || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
@@ -11119,7 +11152,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift control helper must be delimited");
-        assert!(controls.contains("!self.timeshift_extended_enabled"));
+        assert!(controls.contains("!self.timeshift_extended_active"));
 
         let active = APP_SOURCE
             .split("fn timeshift_is_active")
@@ -11128,7 +11161,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift activity helper must be delimited");
-        assert!(active.contains("!self.timeshift_extended_enabled"));
+        assert!(active.contains("!self.timeshift_extended_active"));
         assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
     }
 
