@@ -1036,9 +1036,13 @@ impl cosmic::Application for TvApp {
                     "Open Teletext",
                 ));
                 let left = left.push(playbar_tooltip(
-                    widget::button::text(if self.video_auto_crop { "Crop on" } else { "Crop off" })
+                    widget::button::text("✂")
                         .on_press(Message::VideoAutoCropToggled(!self.video_auto_crop)),
-                    "Crop black bars automatically",
+                    if self.video_auto_crop {
+                        "Crop black bars: on (click to turn off)"
+                    } else {
+                        "Crop black bars: off (click to turn on)"
+                    },
                 ));
                 let left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
@@ -1422,9 +1426,13 @@ impl cosmic::Application for TvApp {
                 "Open Teletext",
             ));
             controls = controls.push(playbar_tooltip(
-                widget::button::text(if self.video_auto_crop { "Crop on" } else { "Crop off" })
+                widget::button::text("✂")
                     .on_press(Message::VideoAutoCropToggled(!self.video_auto_crop)),
-                "Crop black bars automatically",
+                if self.video_auto_crop {
+                    "Crop black bars: on (click to turn off)"
+                } else {
+                    "Crop black bars: off (click to turn on)"
+                },
             ));
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
