@@ -51,7 +51,9 @@ fn detect_in_rgba(pixels: &[u8], stride: usize, width: usize, height: usize) -> 
     }
     let is_black = |x: usize, y: usize| {
         let index = y * stride + x * 4;
-        pixels[index] <= BLACK_MAX && pixels[index + 1] <= BLACK_MAX && pixels[index + 2] <= BLACK_MAX
+        pixels[index] <= BLACK_MAX
+            && pixels[index + 1] <= BLACK_MAX
+            && pixels[index + 2] <= BLACK_MAX
     };
     let row_black = |y: usize| {
         let black = (0..SAMPLES)
@@ -143,7 +145,12 @@ mod tests {
         let pixels = frame(w, h, |_, y| y < 30 || y >= h - 30);
         assert_eq!(
             detect_in_rgba(&pixels, w * 4, w, h),
-            Some(CropPixels { left: 0, top: 24, right: 0, bottom: 24 })
+            Some(CropPixels {
+                left: 0,
+                top: 24,
+                right: 0,
+                bottom: 24
+            })
         );
     }
 
@@ -153,7 +160,12 @@ mod tests {
         let pixels = frame(w, h, |x, _| x < 16 || x >= w - 16);
         assert_eq!(
             detect_in_rgba(&pixels, w * 4, w, h),
-            Some(CropPixels { left: 16, top: 0, right: 16, bottom: 0 })
+            Some(CropPixels {
+                left: 16,
+                top: 0,
+                right: 16,
+                bottom: 0
+            })
         );
     }
 
@@ -161,26 +173,40 @@ mod tests {
     fn a_full_picture_has_no_bars() {
         let (w, h) = (320, 240);
         let pixels = frame(w, h, |_, _| false);
-        assert_eq!(detect_in_rgba(&pixels, w * 4, w, h), Some(CropPixels::default()));
+        assert_eq!(
+            detect_in_rgba(&pixels, w * 4, w, h),
+            Some(CropPixels::default())
+        );
     }
 
     #[test]
     fn a_fully_black_frame_is_not_cropped() {
         let (w, h) = (320, 240);
         let pixels = frame(w, h, |_, _| true);
-        assert_eq!(detect_in_rgba(&pixels, w * 4, w, h), Some(CropPixels::default()));
+        assert_eq!(
+            detect_in_rgba(&pixels, w * 4, w, h),
+            Some(CropPixels::default())
+        );
     }
 
     #[test]
     fn a_thin_border_below_one_quantum_is_ignored() {
         let (w, h) = (320, 240);
         let pixels = frame(w, h, |_, y| y < 5);
-        assert_eq!(detect_in_rgba(&pixels, w * 4, w, h), Some(CropPixels::default()));
+        assert_eq!(
+            detect_in_rgba(&pixels, w * 4, w, h),
+            Some(CropPixels::default())
+        );
     }
 
     #[test]
     fn a_crop_applies_only_after_it_is_seen_on_consecutive_checks() {
-        let cropped = CropPixels { left: 0, top: 24, right: 0, bottom: 24 };
+        let cropped = CropPixels {
+            left: 0,
+            top: 24,
+            right: 0,
+            bottom: 24,
+        };
         let mut tracker = BorderTracker::default();
         assert_eq!(tracker.observe(cropped), CropPixels::default());
         assert_eq!(tracker.observe(cropped), CropPixels::default());
@@ -188,6 +214,9 @@ mod tests {
         // A different sample restarts the count and keeps the applied crop.
         assert_eq!(tracker.observe(CropPixels::default()), cropped);
         assert_eq!(tracker.observe(CropPixels::default()), cropped);
-        assert_eq!(tracker.observe(CropPixels::default()), CropPixels::default());
+        assert_eq!(
+            tracker.observe(CropPixels::default()),
+            CropPixels::default()
+        );
     }
 }

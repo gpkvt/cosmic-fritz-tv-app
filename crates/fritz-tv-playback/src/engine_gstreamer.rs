@@ -5,7 +5,7 @@
 
 use crate::{
     EngineCapabilities, EngineInput, EngineOutput, EngineOutputKind, EngineOutputSink,
-    EnginePlugin, EngineSession, PlaybackError, PublishResult, Player, RecordingCursor,
+    EnginePlugin, EngineSession, PlaybackError, Player, PublishResult, RecordingCursor,
     TimeshiftCursor, TsInput, cancellation_requested,
 };
 use std::sync::{
@@ -28,8 +28,12 @@ fn effective_bitrate(bitrate_bits_per_second: &std::sync::atomic::AtomicU64) -> 
 pub struct GStreamerEnginePlugin;
 
 impl EnginePlugin for GStreamerEnginePlugin {
-    fn id(&self) -> &'static str { "gstreamer" }
-    fn display_name(&self) -> &'static str { "GStreamer" }
+    fn id(&self) -> &'static str {
+        "gstreamer"
+    }
+    fn display_name(&self) -> &'static str {
+        "GStreamer"
+    }
 
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities {
@@ -56,25 +60,38 @@ impl EnginePlugin for GStreamerEnginePlugin {
 
         match input {
             EngineInput::Uri(uri) => player.play_uri_legacy(&uri)?,
-            EngineInput::Timeshift { cursor, bitrate_bits_per_second } => {
+            EngineInput::Timeshift {
+                cursor,
+                bitrate_bits_per_second,
+            } => {
                 let ts_input = player.start_timeshift_ts()?;
                 active_ts_input = Some(ts_input.clone());
                 timeshift_cursor = Some(Arc::new(Mutex::new(Some(cursor))));
                 timeshift_bitrate = Some(bitrate_bits_per_second.clone());
                 reader = Some(ReaderKind::Timeshift {
                     input: ts_input,
-                    cursor: timeshift_cursor.as_ref().expect("cursor was just set").clone(),
+                    cursor: timeshift_cursor
+                        .as_ref()
+                        .expect("cursor was just set")
+                        .clone(),
                     bitrate_bits_per_second,
                 });
             }
-            EngineInput::Recording { cursor, growing: _, paused } => {
+            EngineInput::Recording {
+                cursor,
+                growing: _,
+                paused,
+            } => {
                 let ts_input = player.start_timeshift_ts()?;
                 active_ts_input = Some(ts_input.clone());
                 ts_input.start_playback()?;
                 recording_cursor = Some(Arc::new(Mutex::new(Some(cursor))));
                 reader = Some(ReaderKind::Recording {
                     input: ts_input,
-                    cursor: recording_cursor.as_ref().expect("cursor was just set").clone(),
+                    cursor: recording_cursor
+                        .as_ref()
+                        .expect("cursor was just set")
+                        .clone(),
                     externally_paused: paused,
                 });
             }
@@ -163,7 +180,8 @@ fn spawn_reader(
                     let mut first_data_at: Option<Instant> = None;
                     let mut initial_history_checked = false;
                     let mut initial_history_ready = false;
-                    let result = loop {
+
+                    loop {
                         if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
@@ -259,11 +277,11 @@ fn spawn_reader(
                             Some(Err(error)) => break Err(error),
                             None => thread::sleep(Duration::from_millis(5)),
                         }
-                    };
-                    result
+                    }
                 }
                 ReaderKind::Recording { input, cursor, externally_paused } => {
-                    let result = loop {
+
+                    loop {
                         if cancellation_requested(&cancelled) { break Ok(()); }
                         if paused.load(Ordering::Acquire) || externally_paused.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
@@ -297,13 +315,11 @@ fn spawn_reader(
                             Some(Err(error)) => break Err(error),
                             None => thread::sleep(Duration::from_millis(5)),
                         }
-                    };
-                    result
+                    }
                 }
             };
-            if let Err(error) = result {
-                if let Ok(mut slot) = worker_error.lock() { *slot = Some(error.to_string()); }
-            }
+            if let Err(error) = result
+                && let Ok(mut slot) = worker_error.lock() { *slot = Some(error.to_string()); }
         })
         .map_err(|error| PlaybackError::Pipeline(format!("transport-stream reader thread: {error}")))
 }
@@ -324,59 +340,105 @@ pub struct GStreamerEngineSession {
 impl EngineSession for GStreamerEngineSession {
     fn stop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Some(worker) = self.reader_worker.take() { let _ = worker.join(); }
-        if let Some(worker) = self.video_worker.take() { let _ = worker.join(); }
-        if let Ok(mut player) = self.player.lock() { let _ = player.stop(); }
+        if let Some(worker) = self.reader_worker.take() {
+            let _ = worker.join();
+        }
+        if let Some(worker) = self.video_worker.take() {
+            let _ = worker.join();
+        }
+        if let Ok(mut player) = self.player.lock() {
+            let _ = player.stop();
+        }
     }
 
     fn set_paused(&mut self, paused: bool) -> Result<(), PlaybackError> {
         self.paused.store(paused, Ordering::Release);
-        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_paused(paused)
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .set_paused(paused)
     }
 
     fn restart_timeshift_source(&mut self, remain_paused: bool) -> Result<(), PlaybackError> {
-        let input = self.active_ts_input.as_ref()
-            .ok_or(PlaybackError::BackendUnavailable("timeshift source restart"))?;
+        let input = self
+            .active_ts_input
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable(
+                "timeshift source restart",
+            ))?;
         input.flush()?;
         self.paused.store(remain_paused, Ordering::Release);
-        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_paused(remain_paused)
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .set_paused(remain_paused)
     }
 
     fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError> {
         if let Some(cursor) = &self.timeshift_cursor {
-            let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
-            if let Some(input) = &self.active_ts_input { input.flush()?; }
-            let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-            let bitrate = self.timeshift_bitrate.as_ref()
+            let mut slot = cursor
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
+            if let Some(input) = &self.active_ts_input {
+                input.flush()?;
+            }
+            let cursor = slot
+                .as_mut()
+                .ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
+            let bitrate = self
+                .timeshift_bitrate
+                .as_ref()
                 .map(|value| effective_bitrate(value))
                 .unwrap_or(8_000_000);
-            cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
+            cursor
+                .seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
                 .map_err(|error| PlaybackError::Stream(error.to_string()))?;
             return Ok(());
         }
         if let Some(cursor) = &self.recording_cursor {
-            let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("recording cursor lock poisoned".into()))?;
-            if let Some(input) = &self.active_ts_input { input.flush()?; }
-            let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("recording cursor unavailable".into()))?;
+            let mut slot = cursor
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("recording cursor lock poisoned".into()))?;
+            if let Some(input) = &self.active_ts_input {
+                input.flush()?;
+            }
+            let cursor = slot
+                .as_mut()
+                .ok_or_else(|| PlaybackError::Stream("recording cursor unavailable".into()))?;
             let bitrate = cursor.bitrate_bits_per_second();
-            cursor.seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
+            cursor
+                .seek_to(position_ns.saturating_mul(bitrate) / 8_000_000_000)
                 .map_err(|error| PlaybackError::Stream(error.to_string()))?;
             return Ok(());
         }
-        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.seek_media_ms(position_ns / 1_000_000)
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .seek_media_ms(position_ns / 1_000_000)
     }
 
     fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_volume(volume);
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .set_volume(volume);
         Ok(())
     }
 
     fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?.set_muted(muted);
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
+            .set_muted(muted);
         Ok(())
     }
 
-    fn set_equalizer(&mut self, enabled: bool, preamp_db: f32, bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+    fn set_equalizer(
+        &mut self,
+        enabled: bool,
+        preamp_db: f32,
+        bands_db: &[f32; 10],
+    ) -> Result<(), PlaybackError> {
         self.player
             .lock()
             .map_err(|_| PlaybackError::Pipeline("player lock poisoned".into()))?
@@ -392,15 +454,21 @@ impl EngineSession for GStreamerEngineSession {
     }
 
     fn set_teletext_page(&mut self, page: u16) {
-        if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
+        if let Ok(player) = self.player.lock() {
+            player.set_teletext_page(page);
+        }
     }
 
     fn set_teletext_subpage(&mut self, subpage: i32) {
-        if let Ok(player) = self.player.lock() { player.set_teletext_subpage(subpage); }
+        if let Ok(player) = self.player.lock() {
+            player.set_teletext_subpage(subpage);
+        }
     }
 
     fn set_teletext_transparent(&mut self, transparent: bool) {
-        if let Ok(player) = self.player.lock() { player.set_teletext_transparent(transparent); }
+        if let Ok(player) = self.player.lock() {
+            player.set_teletext_transparent(transparent);
+        }
     }
 
     fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> {
@@ -412,12 +480,18 @@ impl EngineSession for GStreamerEngineSession {
     }
 
     fn poll_error(&self) -> Option<String> {
-        self.worker_error.try_lock().ok().and_then(|error| error.clone())
+        self.worker_error
+            .try_lock()
+            .ok()
+            .and_then(|error| error.clone())
             .or_else(|| self.player.try_lock().ok()?.poll_error())
     }
 
     fn diagnostics(&self) -> Vec<String> {
-        let mut entries = self.worker_error.try_lock().ok()
+        let mut entries = self
+            .worker_error
+            .try_lock()
+            .ok()
             .and_then(|error| error.clone())
             .into_iter()
             .collect::<Vec<_>>();
@@ -432,45 +506,92 @@ impl EngineSession for GStreamerEngineSession {
         let cursor = cursor.as_ref()?;
         let window = cursor.window().ok()?;
         let bitrate = effective_bitrate(self.timeshift_bitrate.as_ref()?);
-        Some((cursor.offset(), window.oldest_offset, window.live_offset, bitrate))
+        Some((
+            cursor.offset(),
+            window.oldest_offset,
+            window.live_offset,
+            bitrate,
+        ))
     }
 
     fn seek_timeshift_relative(&mut self, seconds: i64) -> Result<u64, PlaybackError> {
-        let cursor = self.timeshift_cursor.as_ref().ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
-        let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
-        if let Some(input) = &self.active_ts_input { input.flush()?; }
-        let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-        let bitrate = self.timeshift_bitrate.as_ref().map(|value| effective_bitrate(value)).unwrap_or(8_000_000);
-        cursor.seek_seconds(seconds, bitrate).map_err(|error| PlaybackError::Stream(error.to_string()))
+        let cursor = self
+            .timeshift_cursor
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
+        let mut slot = cursor
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
+        if let Some(input) = &self.active_ts_input {
+            input.flush()?;
+        }
+        let cursor = slot
+            .as_mut()
+            .ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
+        let bitrate = self
+            .timeshift_bitrate
+            .as_ref()
+            .map(|value| effective_bitrate(value))
+            .unwrap_or(8_000_000);
+        cursor
+            .seek_seconds(seconds, bitrate)
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
     fn seek_timeshift_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
-        let cursor = self.timeshift_cursor.as_ref().ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
-        if let Some(input) = &self.active_ts_input { input.flush()?; }
-        let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
-        let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
-        cursor.seek_to(offset).map_err(|error| PlaybackError::Stream(error.to_string()))
+        let cursor = self
+            .timeshift_cursor
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable("timeshift seeking"))?;
+        if let Some(input) = &self.active_ts_input {
+            input.flush()?;
+        }
+        let mut slot = cursor
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("timeshift cursor lock poisoned".into()))?;
+        let cursor = slot
+            .as_mut()
+            .ok_or_else(|| PlaybackError::Stream("timeshift cursor unavailable".into()))?;
+        cursor
+            .seek_to(offset)
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 
     fn recording_progress(&self) -> Option<(u64, u64, u64)> {
         let cursor = self.recording_cursor.as_ref()?.try_lock().ok()?;
         let cursor = cursor.as_ref()?;
-        Some((cursor.offset(), cursor.recorded_bytes().ok()?, cursor.behind_live_seconds().ok()?))
+        Some((
+            cursor.offset(),
+            cursor.recorded_bytes().ok()?,
+            cursor.behind_live_seconds().ok()?,
+        ))
     }
 
     fn seek_recording_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
-        let cursor = self.recording_cursor.as_ref().ok_or(PlaybackError::BackendUnavailable("recording seeking"))?;
-        let mut slot = cursor.lock().map_err(|_| PlaybackError::Pipeline("recording cursor lock poisoned".into()))?;
-        if let Some(input) = &self.active_ts_input { input.flush()?; }
-        let cursor = slot.as_mut().ok_or_else(|| PlaybackError::Stream("recording cursor unavailable".into()))?;
-        cursor.seek_to(offset).map_err(|error| PlaybackError::Stream(error.to_string()))
+        let cursor = self
+            .recording_cursor
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable("recording seeking"))?;
+        let mut slot = cursor
+            .lock()
+            .map_err(|_| PlaybackError::Pipeline("recording cursor lock poisoned".into()))?;
+        if let Some(input) = &self.active_ts_input {
+            input.flush()?;
+        }
+        let cursor = slot
+            .as_mut()
+            .ok_or_else(|| PlaybackError::Stream("recording cursor unavailable".into()))?;
+        cursor
+            .seek_to(offset)
+            .map_err(|error| PlaybackError::Stream(error.to_string()))
     }
 }
 
 impl Drop for GStreamerEngineSession {
-    fn drop(&mut self) { self.stop(); }
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
-
 
 #[cfg(test)]
 mod timeshift_delay_regression_tests {

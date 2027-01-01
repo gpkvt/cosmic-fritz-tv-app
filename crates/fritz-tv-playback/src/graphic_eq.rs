@@ -5,9 +5,9 @@
 //! own equalizer API, keeping audio on the native playback clock.
 
 use crate::{
-    AudioChunk, EngineOutput, EngineOutputKind, EngineOutputProcessor,
-    EngineOutputSink, EngineProcessorPlugin, EngineProcessorSession, PlaybackError,
-    Player, PublishResult, QueuedProcessorPlugin,
+    AudioChunk, EngineOutput, EngineOutputKind, EngineOutputProcessor, EngineOutputSink,
+    EngineProcessorPlugin, EngineProcessorSession, PlaybackError, Player, PublishResult,
+    QueuedProcessorPlugin,
 };
 use std::sync::{Arc, Mutex, RwLock, atomic::AtomicBool};
 
@@ -25,7 +25,11 @@ pub struct GraphicEqSettings {
 
 impl Default for GraphicEqSettings {
     fn default() -> Self {
-        Self { enabled: false, preamp_db: 0.0, bands_db: [0.0; 10] }
+        Self {
+            enabled: false,
+            preamp_db: 0.0,
+            bands_db: [0.0; 10],
+        }
     }
 }
 
@@ -62,11 +66,16 @@ impl GraphicEqPlugin {
     pub const DISPLAY_NAME: &'static str = "Graphic EQ";
 
     pub fn settings(&self) -> GraphicEqSettings {
-        self.settings.read().map(|settings| settings.clone()).unwrap_or_default()
+        self.settings
+            .read()
+            .map(|settings| settings.clone())
+            .unwrap_or_default()
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        if let Ok(mut settings) = self.settings.write() { settings.enabled = enabled; }
+        if let Ok(mut settings) = self.settings.write() {
+            settings.enabled = enabled;
+        }
     }
 
     pub fn set_preamp(&self, value: f32) {
@@ -78,7 +87,8 @@ impl GraphicEqPlugin {
     }
 
     pub fn set_band(&self, index: usize, value: f32) {
-        if index < 10 && value.is_finite()
+        if index < 10
+            && value.is_finite()
             && let Ok(mut settings) = self.settings.write()
         {
             settings.bands_db[index] = value.clamp(-20.0, 20.0);
@@ -88,9 +98,17 @@ impl GraphicEqPlugin {
     pub fn set_profile(&self, profile: GraphicEqSettings) {
         if let Ok(mut settings) = self.settings.write() {
             settings.enabled = profile.enabled;
-            settings.preamp_db = if profile.preamp_db.is_finite() { profile.preamp_db.clamp(-20.0, 20.0) } else { 0.0 };
+            settings.preamp_db = if profile.preamp_db.is_finite() {
+                profile.preamp_db.clamp(-20.0, 20.0)
+            } else {
+                0.0
+            };
             for (target, value) in settings.bands_db.iter_mut().zip(profile.bands_db) {
-                *target = if value.is_finite() { value.clamp(-20.0, 20.0) } else { 0.0 };
+                *target = if value.is_finite() {
+                    value.clamp(-20.0, 20.0)
+                } else {
+                    0.0
+                };
             }
         }
     }
@@ -117,8 +135,12 @@ impl GraphicEqPlugin {
             bank.channels = channels;
             bank.states = vec![vec![BiquadState::default(); channels]; 10];
         }
-        let coefficients = GRAPHIC_EQ_BANDS_HZ.iter().zip(settings.bands_db.iter())
-            .map(|(frequency, gain)| peaking_coefficients(sample_rate, *frequency as f32, BAND_Q, *gain))
+        let coefficients = GRAPHIC_EQ_BANDS_HZ
+            .iter()
+            .zip(settings.bands_db.iter())
+            .map(|(frequency, gain)| {
+                peaking_coefficients(sample_rate, *frequency as f32, BAND_Q, *gain)
+            })
             .collect::<Vec<_>>();
         let preamp = 10.0_f32.powf(settings.preamp_db / 20.0);
         let mut samples = chunk.samples.to_vec();
@@ -152,7 +174,12 @@ struct BiquadCoefficients {
     a2: f32,
 }
 
-fn peaking_coefficients(sample_rate: u32, frequency: f32, q: f32, gain_db: f32) -> BiquadCoefficients {
+fn peaking_coefficients(
+    sample_rate: u32,
+    frequency: f32,
+    q: f32,
+    gain_db: f32,
+) -> BiquadCoefficients {
     let nyquist = sample_rate as f32 * 0.5;
     let frequency = frequency.clamp(1.0, (nyquist * 0.95).max(1.0));
     let a = 10.0_f32.powf(gain_db / 40.0);
@@ -170,10 +197,14 @@ fn peaking_coefficients(sample_rate: u32, frequency: f32, q: f32, gain_db: f32) 
 }
 
 impl EngineOutputProcessor for GraphicEqPlugin {
-    fn accepts(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
+    fn accepts(&self) -> &'static [EngineOutputKind] {
+        &[EngineOutputKind::Audio]
+    }
 
     fn try_process(&self, input: EngineOutput, output: &dyn EngineOutputSink) -> PublishResult {
-        let EngineOutput::Audio(chunk) = input else { return PublishResult::Dropped; };
+        let EngineOutput::Audio(chunk) = input else {
+            return PublishResult::Dropped;
+        };
         let passthrough = chunk.clone();
         match self.process_audio(chunk) {
             Some(chunk) => output.try_publish(EngineOutput::Audio(chunk)),
@@ -185,10 +216,18 @@ impl EngineOutputProcessor for GraphicEqPlugin {
 }
 
 impl EngineProcessorPlugin for GraphicEqPlugin {
-    fn id(&self) -> &'static str { Self::ID }
-    fn display_name(&self) -> &'static str { Self::DISPLAY_NAME }
-    fn accepts(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
-    fn outputs(&self) -> &'static [EngineOutputKind] { &[EngineOutputKind::Audio] }
+    fn id(&self) -> &'static str {
+        Self::ID
+    }
+    fn display_name(&self) -> &'static str {
+        Self::DISPLAY_NAME
+    }
+    fn accepts(&self) -> &'static [EngineOutputKind] {
+        &[EngineOutputKind::Audio]
+    }
+    fn outputs(&self) -> &'static [EngineOutputKind] {
+        &[EngineOutputKind::Audio]
+    }
 
     fn start(
         &self,
@@ -206,7 +245,6 @@ impl EngineProcessorPlugin for GraphicEqPlugin {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,7 +252,11 @@ mod tests {
 
     fn audio(samples: &[i16]) -> AudioChunk {
         AudioChunk {
-            format: AudioFormat { sample_rate: 48_000, channels: 1, bits_per_sample: 16 },
+            format: AudioFormat {
+                sample_rate: 48_000,
+                channels: 1,
+                bits_per_sample: 16,
+            },
             timestamp_ns: 123,
             samples: Arc::from(samples.to_vec()),
         }

@@ -97,7 +97,9 @@ pub trait EngineSession: Send {
     fn set_paused(&mut self, paused: bool) -> Result<(), PlaybackError>;
     fn seek_ns(&mut self, position_ns: u64) -> Result<(), PlaybackError>;
     fn restart_timeshift_source(&mut self, _remain_paused: bool) -> Result<(), PlaybackError> {
-        Err(PlaybackError::BackendUnavailable("timeshift source restart"))
+        Err(PlaybackError::BackendUnavailable(
+            "timeshift source restart",
+        ))
     }
     fn diagnostics(&self) -> Vec<String>;
 
@@ -107,31 +109,56 @@ pub trait EngineSession: Send {
     fn set_muted(&mut self, _muted: bool) -> Result<(), PlaybackError> {
         Err(PlaybackError::BackendUnavailable("mute control"))
     }
-    fn set_equalizer(&mut self, _enabled: bool, _preamp_db: f32, _bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
+    fn set_equalizer(
+        &mut self,
+        _enabled: bool,
+        _preamp_db: f32,
+        _bands_db: &[f32; 10],
+    ) -> Result<(), PlaybackError> {
         Err(PlaybackError::BackendUnavailable("graphic equalizer"))
     }
-    fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> { None }
+    fn timeshift_progress(&self) -> Option<(u64, u64, u64, u64)> {
+        None
+    }
     fn seek_timeshift_relative(&mut self, _seconds: i64) -> Result<u64, PlaybackError> {
         Err(PlaybackError::BackendUnavailable("timeshift seeking"))
     }
     fn seek_timeshift_bytes(&mut self, _offset: u64) -> Result<u64, PlaybackError> {
         Err(PlaybackError::BackendUnavailable("timeshift seeking"))
     }
-    fn recording_progress(&self) -> Option<(u64, u64, u64)> { None }
+    fn recording_progress(&self) -> Option<(u64, u64, u64)> {
+        None
+    }
     fn seek_recording_bytes(&mut self, _offset: u64) -> Result<u64, PlaybackError> {
         Err(PlaybackError::BackendUnavailable("recording seeking"))
     }
-    fn media_position_ms(&self) -> Option<u64> { None }
-    fn media_duration_ms(&self) -> Option<u64> { None }
-    fn video_age(&self) -> Option<std::time::Duration> { None }
-    fn latest_frame(&self) -> Option<VideoFrame> { None }
-    fn latest_teletext_frame(&self) -> Option<VideoFrame> { None }
-    fn frame_summary(&self) -> Option<String> { None }
-    fn playback_stats(&self) -> Option<crate::PlaybackStats> { None }
+    fn media_position_ms(&self) -> Option<u64> {
+        None
+    }
+    fn media_duration_ms(&self) -> Option<u64> {
+        None
+    }
+    fn video_age(&self) -> Option<std::time::Duration> {
+        None
+    }
+    fn latest_frame(&self) -> Option<VideoFrame> {
+        None
+    }
+    fn latest_teletext_frame(&self) -> Option<VideoFrame> {
+        None
+    }
+    fn frame_summary(&self) -> Option<String> {
+        None
+    }
+    fn playback_stats(&self) -> Option<crate::PlaybackStats> {
+        None
+    }
     fn set_teletext_page(&mut self, _page: u16) {}
     fn set_teletext_subpage(&mut self, _subpage: i32) {}
     fn set_teletext_transparent(&mut self, _transparent: bool) {}
-    fn poll_error(&self) -> Option<String> { None }
+    fn poll_error(&self) -> Option<String> {
+        None
+    }
 }
 
 pub trait EnginePlugin: Send + Sync {
@@ -166,13 +193,12 @@ pub trait EngineProcessorPlugin: Send + Sync {
         &self,
         output: Arc<dyn EngineOutputSink>,
         cancelled: Arc<AtomicBool>,
-    ) -> Result<(Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>), PlaybackError>;
+    ) -> Result<EngineProcessorAttachment, PlaybackError>;
 }
 
 pub fn cancellation_requested(cancelled: &AtomicBool) -> bool {
     cancelled.load(Ordering::Acquire)
 }
-
 
 /// Returns the media type without inspecting or copying its payload.
 impl EngineOutput {
@@ -192,9 +218,15 @@ impl EngineOutput {
 /// audio stream can feed playback and independent processing plugins in
 /// parallel. Routing is by media type; the router never transforms payloads.
 /// Each target is responsible for bounded queues and dropping stale work.
+/// A processor session together with the sink it writes to.
+pub type EngineProcessorAttachment = (Arc<dyn EngineOutputSink>, Box<dyn EngineProcessorSession>);
+
+/// Snapshot of the output targets, swapped atomically when targets change.
+pub type EngineOutputTargets = Arc<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>;
+
 #[derive(Default)]
 pub struct EngineOutputRouter {
-    targets: std::sync::Mutex<Arc<Vec<(EngineOutputKind, Arc<dyn EngineOutputSink>)>>>,
+    targets: std::sync::Mutex<EngineOutputTargets>,
 }
 
 impl EngineOutputRouter {
@@ -207,7 +239,8 @@ impl EngineOutputRouter {
         kind: EngineOutputKind,
         target: Arc<dyn EngineOutputSink>,
     ) -> Result<(), PlaybackError> {
-        let mut targets = self.targets
+        let mut targets = self
+            .targets
             .lock()
             .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?;
         Arc::make_mut(&mut *targets).push((kind, target));
@@ -215,7 +248,8 @@ impl EngineOutputRouter {
     }
 
     pub fn disconnect_kind(&self, kind: EngineOutputKind) -> Result<(), PlaybackError> {
-        let mut targets = self.targets
+        let mut targets = self
+            .targets
             .lock()
             .map_err(|_| PlaybackError::Pipeline("output router lock poisoned".into()))?;
         Arc::make_mut(&mut *targets).retain(|(target_kind, _)| *target_kind != kind);
@@ -257,18 +291,13 @@ impl EngineOutputSink for EngineOutputRouter {
     }
 }
 
-
 /// Interface for downstream processing plugins (filters, converters,
 /// renderers, and other media consumers). Implementations must accept input quickly
 /// and use their own bounded work queue; expensive processing belongs on their
 /// worker thread, never in the upstream media callback.
 pub trait EngineOutputProcessor: Send + Sync {
     fn accepts(&self) -> &'static [EngineOutputKind];
-    fn try_process(
-        &self,
-        input: EngineOutput,
-        output: &dyn EngineOutputSink,
-    ) -> PublishResult;
+    fn try_process(&self, input: EngineOutput, output: &dyn EngineOutputSink) -> PublishResult;
 }
 
 /// Adapts a processing plugin to the common router sink contract.
@@ -291,7 +320,6 @@ impl<P: EngineOutputProcessor> EngineOutputSink for ProcessorSink<P> {
         self.processor.try_process(output, self.output.as_ref())
     }
 }
-
 
 /// Queue-backed adapter for expensive or independently paced processors.
 /// Publishing is a try_send only: when its bounded queue is full, input is
@@ -328,7 +356,9 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
             .name("cosmic-tv-plugin-processor".into())
             .spawn(move || {
                 while let Ok(output) = receiver.recv() {
-                    if worker_cancelled.load(Ordering::Acquire) { break; }
+                    if worker_cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
                     if worker_processor.accepts().contains(&output.kind()) {
                         let _ = worker_processor.try_process(output, output_sink.as_ref());
                     }
@@ -356,7 +386,9 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
             Ok(sender) => sender,
             Err(_) => return PublishResult::Dropped,
         };
-        let Some(sender) = sender.as_ref() else { return PublishResult::Closed; };
+        let Some(sender) = sender.as_ref() else {
+            return PublishResult::Closed;
+        };
         match sender.try_send(output) {
             Ok(()) => PublishResult::Accepted,
             Err(std::sync::mpsc::TrySendError::Full(_)) => PublishResult::Dropped,
@@ -368,18 +400,20 @@ impl<P: EngineOutputProcessor + 'static> EngineOutputSink for QueuedProcessorSin
 impl<P: EngineOutputProcessor + 'static> QueuedProcessorSink<P> {
     pub fn shutdown(&self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Ok(mut sender) = self.sender.lock() { let _ = sender.take(); }
+        if let Ok(mut sender) = self.sender.lock() {
+            let _ = sender.take();
+        }
     }
 }
 
 impl<P: EngineOutputProcessor + 'static> Drop for QueuedProcessorSink<P> {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Ok(sender) = self.sender.get_mut() { let _ = sender.take(); }
+        if let Ok(sender) = self.sender.get_mut() {
+            let _ = sender.take();
+        }
     }
 }
-
-
 
 /// Adapts any processing plugin to the graph lifecycle using a bounded
 /// asynchronous input queue. Output kinds are declared explicitly so graph
@@ -400,7 +434,13 @@ impl<P: EngineOutputProcessor + 'static> QueuedProcessorPlugin<P> {
         outputs: &'static [EngineOutputKind],
         capacity: usize,
     ) -> Self {
-        Self { processor, outputs, capacity: capacity.max(1), id, display_name }
+        Self {
+            processor,
+            outputs,
+            capacity: capacity.max(1),
+            id,
+            display_name,
+        }
     }
 }
 
@@ -408,15 +448,27 @@ struct QueuedProcessorPluginSession<P: EngineOutputProcessor + 'static> {
     sink: Arc<QueuedProcessorSink<P>>,
 }
 
-impl<P: EngineOutputProcessor + 'static> EngineProcessorSession for QueuedProcessorPluginSession<P> {
-    fn stop(&mut self) { self.sink.shutdown(); }
+impl<P: EngineOutputProcessor + 'static> EngineProcessorSession
+    for QueuedProcessorPluginSession<P>
+{
+    fn stop(&mut self) {
+        self.sink.shutdown();
+    }
 }
 
 impl<P: EngineOutputProcessor + 'static> EngineProcessorPlugin for QueuedProcessorPlugin<P> {
-    fn id(&self) -> &'static str { self.id }
-    fn display_name(&self) -> &'static str { self.display_name }
-    fn accepts(&self) -> &'static [EngineOutputKind] { self.processor.accepts() }
-    fn outputs(&self) -> &'static [EngineOutputKind] { self.outputs }
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn display_name(&self) -> &'static str {
+        self.display_name
+    }
+    fn accepts(&self) -> &'static [EngineOutputKind] {
+        self.processor.accepts()
+    }
+    fn outputs(&self) -> &'static [EngineOutputKind] {
+        self.outputs
+    }
 
     fn start(
         &self,
@@ -464,11 +516,7 @@ mod queued_processor_tests {
 
     #[test]
     fn queued_processor_rejects_audio_to_preserve_chunk_order() {
-        let result = QueuedProcessorSink::new(
-            Arc::new(AudioProcessor),
-            Arc::new(NullSink),
-            4,
-        );
+        let result = QueuedProcessorSink::new(Arc::new(AudioProcessor), Arc::new(NullSink), 4);
 
         assert!(matches!(result, Err(PlaybackError::BackendUnavailable(_))));
     }

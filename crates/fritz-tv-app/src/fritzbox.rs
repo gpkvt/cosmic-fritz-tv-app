@@ -407,27 +407,27 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
             .find(|(alias, _)| compact == *alias)
             .map(|(_, filename)| *filename)
     }
-        .or_else(|| {
-            ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
-                .into_iter()
-                .find(|brand| compact.starts_with(brand))
-        })
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            // Keep the original label's words separated for AVM's public archive.
-            let mut value = String::new();
-            let mut previous_separator = false;
-            for ch in lower.chars() {
-                if ch.is_ascii_alphanumeric() {
-                    value.push(ch);
-                    previous_separator = false;
-                } else if !previous_separator && !value.is_empty() {
-                    value.push('_');
-                    previous_separator = true;
-                }
+    .or_else(|| {
+        ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
+            .into_iter()
+            .find(|brand| compact.starts_with(brand))
+    })
+    .map(str::to_owned)
+    .unwrap_or_else(|| {
+        // Keep the original label's words separated for AVM's public archive.
+        let mut value = String::new();
+        let mut previous_separator = false;
+        for ch in lower.chars() {
+            if ch.is_ascii_alphanumeric() {
+                value.push(ch);
+                previous_separator = false;
+            } else if !previous_separator && !value.is_empty() {
+                value.push('_');
+                previous_separator = true;
             }
-            value.trim_matches('_').to_owned()
-        });
+        }
+        value.trim_matches('_').to_owned()
+    });
     if canonical.is_empty() {
         return None;
     }
