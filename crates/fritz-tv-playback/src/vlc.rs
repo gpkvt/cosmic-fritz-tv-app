@@ -1064,9 +1064,14 @@ impl VlcPlayer {
         let published_count = shared.published_frames.load(Ordering::Relaxed);
         let dropped = shared.dropped_frames.load(Ordering::Relaxed);
         let callback_ns = shared.last_callback_ns.load(Ordering::Relaxed);
-        let callback_age = (callback_ns != 0).then(|| {
-            format!("{:.1}s", monotonic_ns().saturating_sub(callback_ns) as f64 / 1_000_000_000.0)
-        }).unwrap_or_else(|| "n/a".into());
+        let callback_age = if callback_ns == 0 {
+            "n/a".to_owned()
+        } else {
+            format!(
+                "{:.1}s",
+                monotonic_ns().saturating_sub(callback_ns) as f64 / 1_000_000_000.0
+            )
+        };
         let published_age = shared.published.try_lock().map(|state| {
             state.last_frame_at.map_or_else(
                 || "n/a".to_owned(),
@@ -1074,8 +1079,9 @@ impl VlcPlayer {
             )
         }).unwrap_or_else(|_| "busy".into());
         vec![format!(
-            "libVLC playing={}, vmem-callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}",
-            self.is_playing()
+            "libVLC active={}, paused={}, vmem-callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}",
+            self.is_playing(),
+            self.paused.load(Ordering::Acquire)
         )]
     }
 
