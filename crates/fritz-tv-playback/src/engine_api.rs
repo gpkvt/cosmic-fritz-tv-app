@@ -126,6 +126,7 @@ pub trait EngineSession: Send {
     fn video_age(&self) -> Option<std::time::Duration> { None }
     fn latest_frame(&self) -> Option<VideoFrame> { None }
     fn latest_teletext_frame(&self) -> Option<VideoFrame> { None }
+    fn frame_summary(&self) -> Option<String> { None }
     fn playback_stats(&self) -> Option<crate::PlaybackStats> { None }
     fn set_teletext_page(&mut self, _page: u16) {}
     fn set_teletext_subpage(&mut self, _subpage: i32) {}

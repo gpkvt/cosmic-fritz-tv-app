@@ -129,6 +129,9 @@ impl HostedEngineSession {
     pub fn latest_frame(&self) -> Option<crate::VideoFrame> {
         self.session.as_ref()?.latest_frame()
     }
+    pub fn frame_summary(&self) -> Option<String> {
+        self.session.as_ref()?.frame_summary()
+    }
     pub fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> {
         self.session.as_ref()?.latest_teletext_frame()
     }
@@ -317,6 +320,7 @@ impl EnginePipelineSession {
     pub fn media_duration_ms(&self) -> Option<u64> { self.primary()?.media_duration_ms() }
     pub fn video_age(&self) -> Option<std::time::Duration> { self.primary()?.video_age() }
     pub fn latest_frame(&self) -> Option<crate::VideoFrame> { self.primary()?.latest_frame() }
+    pub fn frame_summary(&self) -> Option<String> { self.primary()?.frame_summary() }
     pub fn latest_teletext_frame(&self) -> Option<crate::VideoFrame> { self.primary()?.latest_teletext_frame() }
     pub fn playback_stats(&self) -> Option<crate::PlaybackStats> { self.primary()?.playback_stats() }
     pub fn set_teletext_page(&mut self, page: u16) { if let Some(session) = self.primary_mut() { session.set_teletext_page(page); } }

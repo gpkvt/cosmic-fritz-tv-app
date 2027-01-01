@@ -1087,6 +1087,18 @@ impl VlcPlayer {
         )]
     }
 
+    /// Lock-free summary of libVLC frame callbacks for the playback readout.
+    pub fn frame_summary(&self) -> String {
+        let shared = unsafe { &*self.callback_state };
+        let decoded = shared.decoded_frames.load(Ordering::Relaxed);
+        let shown = shared.published_frames.load(Ordering::Relaxed);
+        let dropped = shared.dropped_frames.load(Ordering::Relaxed);
+        let age = self
+            .video_age()
+            .map_or_else(|| "n/a".to_owned(), |age| format!("{:.1}s", age.as_secs_f64()));
+        format!("decoded {decoded} · shown {shown} · dropped {dropped} · last frame {age}")
+    }
+
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
         let frame = shared.published.try_lock().ok()?.latest.clone()?;
