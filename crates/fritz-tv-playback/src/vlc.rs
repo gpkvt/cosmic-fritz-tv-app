@@ -1619,7 +1619,7 @@ unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
         if !opaque.is_null() {
             let shared = unsafe { &*(opaque as *const SharedVideo) };
             shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
-            shared.last_callback_ns.store(monotonic_ns(), Ordering::Relaxed);
+            shared.last_callback_ns.store(monotonic_ns().max(1), Ordering::Relaxed);
         }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.
