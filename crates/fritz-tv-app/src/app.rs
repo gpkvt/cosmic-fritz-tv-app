@@ -3437,8 +3437,9 @@ impl cosmic::Application for TvApp {
                                         }
                                     }
                                 }
-                                let timeshift_store = self.timeshift_store.clone();
-                                let timeshift_writer = timeshift_store.as_ref().and_then(|store| {
+                                let mut timeshift_store = self.timeshift_store.clone();
+                                let mut writer_error = None;
+                                let mut timeshift_writer = timeshift_store.as_ref().and_then(|store| {
                                     let writer = if reconnecting {
                                         TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)
                                     } else {
@@ -3447,13 +3448,50 @@ impl cosmic::Application for TvApp {
                                     match writer {
                                         Ok(writer) => Some(writer),
                                         Err(error) => {
-                                            self.status = format!(
-                                                "Mandatory timeshift writer unavailable; DVB-C playback cannot start: {error}"
-                                            );
+                                            writer_error = Some(error.to_string());
                                             None
                                         }
                                     }
                                 });
+                                if timeshift_writer.is_none() && self.timeshift_extended_active {
+                                    // Extended retention is optional. If its writer
+                                    // cannot start, retry the mandatory delayed path
+                                    // with the small bounded RAM store.
+                                    self.timeshift_extended_active = false;
+                                    self.timeshift_extended_pending = Some(true);
+                                    match open_mandatory_fallback_timeshift_store() {
+                                        Ok(store) => {
+                                            match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                                Ok(writer) => {
+                                                    self.timeshift_store = Some(store.clone());
+                                                    timeshift_store = Some(store);
+                                                    timeshift_writer = Some(writer);
+                                                    self.status = format!(
+                                                        "Extended timeshift writer unavailable ({}); continuing with mandatory delayed playback in RAM.",
+                                                        writer_error.as_deref().unwrap_or("unknown error")
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    self.status = format!(
+                                                        "Extended timeshift writer unavailable ({}); mandatory RAM writer also failed: {error}",
+                                                        writer_error.as_deref().unwrap_or("unknown error")
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        Err(error) => {
+                                            self.status = format!(
+                                                "Extended timeshift writer unavailable ({}); mandatory RAM buffer could not be opened: {error}",
+                                                writer_error.as_deref().unwrap_or("unknown error")
+                                            );
+                                        }
+                                    }
+                                } else if timeshift_writer.is_none() {
+                                    self.status = format!(
+                                        "Mandatory timeshift writer unavailable; DVB-C playback cannot start: {}",
+                                        writer_error.as_deref().unwrap_or("unknown error")
+                                    );
+                                }
                                 // DVB-C always uses the delayed MPEG-TS timeshift path.
                                 // Never silently fall back to direct RTP playback.
                                 if timeshift_store.is_none() || timeshift_writer.is_none() {
