@@ -3439,6 +3439,11 @@ impl cosmic::Application for TvApp {
                                             );
                                         }
                                     }
+                                } else if !reconnecting {
+                                    self.timeshift_extended_runtime_active.store(
+                                        self.timeshift_extended_active,
+                                        Ordering::Release,
+                                    );
                                 }
                                 let mut timeshift_store = self.timeshift_store.clone();
                                 let mut writer_error = None;
@@ -10075,9 +10080,10 @@ async fn run_satip_stream(
     watch_ready: Arc<AtomicBool>,
     generation_counter: Arc<AtomicU64>,
     watch_generation: u64,
-    timeshift_writer: Option<TimeshiftWriter>,
+    mut timeshift_writer: Option<TimeshiftWriter>,
     timeshift_store: Option<TimeshiftStore>,
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
+    timeshift_extended_runtime_active: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let store = timeshift_store
         .clone()
@@ -10321,26 +10327,6 @@ async fn run_satip_stream(
                                 "SAT>IP: {received_packets} UDP packets; {valid_rtp_packets} valid RTP; {invalid_rtp_packets} invalid. {packet_info}"
                             ));
                         }
-                        if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
-                            last_timeshift_error_check = Instant::now();
-                            if let Some(writer) = &timeshift_writer {
-                                let current_error = writer.last_error().ok().flatten();
-                                if current_error != reported_timeshift_error {
-                                    if let Some(error) = &current_error {
-                                        if let Ok(mut entries) = satip_log.lock() {
-                                            entries.push(format!(
-                                                "Timeshift disk writer error: {error}"
-                                            ));
-                                        }
-                                        if let Ok(mut slot) = progress.lock() {
-                                            *slot =
-                                                Some(format!("Timeshift storage error: {error}"));
-                                        }
-                                    }
-                                    reported_timeshift_error = current_error;
-                                }
-                            }
-                        }
                         log_satip_packet_diagnostics(
                             &satip_log,
                             received_packets,
@@ -10491,7 +10477,42 @@ async fn run_satip_stream(
                                     *slot = Some(format!("Timeshift storage error: {error}"));
                                 }
                             }
-                            reported_timeshift_error = current_error;
+                            reported_timeshift_error = current_error.clone();
+                        }
+                        if writer.capture_stopped() && timeshift_extended_runtime_active.load(Ordering::Acquire) {
+                            let reason = current_error.unwrap_or_else(|| "writer stopped unexpectedly".into());
+                            match store.reconfigure(
+                                "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
+                                188 * 70_000,
+                                2,
+                            ) {
+                                Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                    Ok(fallback_writer) => {
+                                        timeshift_writer = Some(fallback_writer);
+                                        timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                        let message = format!(
+                                            "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
+                                        );
+                                        if let Ok(mut entries) = satip_log.lock() {
+                                            entries.push(message.clone());
+                                        }
+                                        if let Ok(mut slot) = progress.lock() {
+                                            *slot = Some(message);
+                                        }
+                                        reported_timeshift_error = None;
+                                    }
+                                    Err(error) => {
+                                        return Err(format!(
+                                            "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
+                                        ));
+                                    }
+                                },
+                                Err(error) => {
+                                    return Err(format!(
+                                        "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
+                                    ));
+                                }
+                            }
                         }
                     }
                 }
