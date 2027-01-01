@@ -4316,7 +4316,10 @@ impl cosmic::Application for TvApp {
                         && !self.satip_engine_failed
                         && self.selected_channel_page == Some(Page::Tv)
                         && self.player.as_ref().is_some_and(|player| !player.is_plugin_active())
-                        && self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(5));
+                        && playlist_restart_cooldown_ready(
+                            self.playlist_restart_attempts,
+                            self.last_recovery_attempt.map(|at| at.elapsed()),
+                        );
                     eligible.then_some(index)
                 });
                 if let Some(index) = playlist_restart {
@@ -8821,6 +8824,24 @@ fn stream_recovery_decision(
     };
     let cooled_down = cooldown_age.is_none_or(|age| age >= Duration::from_secs(30));
     (stalled && cooled_down).then_some((cause, threshold))
+}
+
+fn playlist_restart_cooldown_ready(attempts: u8, cooldown_age: Option<Duration>) -> bool {
+    attempts < 3 && cooldown_age.is_none_or(|age| age >= Duration::from_secs(5))
+}
+
+#[cfg(test)]
+mod playlist_restart_cooldown_tests {
+    use super::playlist_restart_cooldown_ready;
+    use std::time::Duration;
+
+    #[test]
+    fn retries_are_spaced_and_bounded() {
+        assert!(!playlist_restart_cooldown_ready(0, Some(Duration::from_secs(4))));
+        assert!(playlist_restart_cooldown_ready(0, Some(Duration::from_secs(5))));
+        assert!(playlist_restart_cooldown_ready(2, None));
+        assert!(!playlist_restart_cooldown_ready(3, None));
+    }
 }
 
 #[cfg(test)]
