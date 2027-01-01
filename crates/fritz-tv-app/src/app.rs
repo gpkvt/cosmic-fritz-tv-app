@@ -1305,11 +1305,12 @@ impl cosmic::Application for TvApp {
                 .push(playbar_tooltip(widget::button::text("⏩").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekForward)), "Fast-forward"))
                 .push(playbar_tooltip(widget::button::text("◉").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoLive)), "Return to live TV"));
             controls = controls
-                .push(
+                .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
                         .on_press(Message::TogglePlaybackPause),
-                )
-                .push(
+                    if self.playback_paused { "Resume playback" } else { "Pause playback" },
+                ))
+                .push(playbar_tooltip(
                     widget::button::text(if self.recording_active { "■" } else { "●" }).on_press(
                         if self.recording_active {
                             Message::StopRecording
@@ -1317,7 +1318,8 @@ impl cosmic::Application for TvApp {
                             Message::StartRecording
                         },
                     ),
-                )
+                    if self.recording_active { "Stop recording" } else { "Start recording" },
+                ))
                 .push(playbar_tooltip(
                     widget::button::text("⏹").on_press(Message::StopPlayback),
                     "Stop playback",
@@ -1342,14 +1344,15 @@ impl cosmic::Application for TvApp {
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
             }
-            controls = controls.push(
+            controls = controls.push(playbar_tooltip(
                 widget::button::text(if self.programme_info_visible {
                     "ⓘ"
                 } else {
                     "ℹ"
                 })
                 .on_press(Message::ToggleProgrammeInfo),
-            );
+                "Programme information",
+            ));
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text("⛶").on_press(Message::EnterFullscreen),
