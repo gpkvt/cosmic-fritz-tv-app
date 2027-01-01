@@ -10471,7 +10471,7 @@ async fn run_satip_stream(
                             timeshift_queue_drops = current_drops;
                             if let Ok(mut entries) = satip_log.lock() {
                                 entries.push(format!(
-                                    "Timeshift writer fell behind: {newly_dropped} queued chunks evicted or discarded without blocking live reception ({timeshift_queue_drops} total)."
+                                    "Timeshift writer fell behind: {newly_dropped} chunks lost without blocking live reception ({timeshift_queue_drops} total); the rewind range is restarted at the next retained chunk."
                                 ));
                             }
                         }
