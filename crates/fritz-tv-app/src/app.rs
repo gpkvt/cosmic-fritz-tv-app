@@ -26,10 +26,14 @@ use tokio::sync::oneshot;
 use url::Url;
 
 /// Timing of the first channel tune after the app starts. Each milestone is
-/// the time from the click until the UI first observed it.
+/// the time from the click until the UI first observed it. RTP and timeshift
+/// milestones count only after this tune's tuner reports ready, so earlier
+/// traffic from other receivers cannot satisfy them.
 #[derive(Clone, Copy, Debug)]
 struct FirstTuneTiming {
     started: Instant,
+    ready_at: Option<Instant>,
+    live_at_ready: Option<u64>,
     rtp: Option<Duration>,
     timeshift: Option<Duration>,
     frame: Option<Duration>,
@@ -42,16 +46,22 @@ const FIRST_TUNE_TIMING_LIMIT: Duration = Duration::from_secs(60);
 fn advance_first_tune_timing(
     timing: FirstTuneTiming,
     now: Instant,
+    ready: bool,
     rtp_at: Option<Instant>,
-    timeshift_written: bool,
+    live_offset: u64,
     frame_shown: bool,
 ) -> (FirstTuneTiming, Vec<String>, bool) {
     let mut timing = timing;
     let mut lines = Vec::new();
     let since = now.saturating_duration_since(timing.started);
     let ms = |duration: Duration| format!("{:.0} ms", duration.as_secs_f64() * 1000.0);
+    if timing.ready_at.is_none() && ready {
+        timing.ready_at = Some(now);
+        timing.live_at_ready = Some(live_offset);
+    }
     if timing.rtp.is_none()
-        && let Some(at) = rtp_at.filter(|at| *at >= timing.started)
+        && let Some(ready_at) = timing.ready_at
+        && let Some(at) = rtp_at.filter(|at| *at >= ready_at)
     {
         let elapsed = at.saturating_duration_since(timing.started);
         timing.rtp = Some(elapsed);
@@ -60,7 +70,10 @@ fn advance_first_tune_timing(
             ms(elapsed)
         ));
     }
-    if timing.timeshift.is_none() && timeshift_written {
+    if timing.timeshift.is_none()
+        && let Some(base) = timing.live_at_ready
+        && live_offset > base
+    {
         timing.timeshift = Some(since);
         lines.push(format!(
             "First tune: first timeshift write observed after {}",
@@ -3556,6 +3569,8 @@ impl cosmic::Application for TvApp {
                         self.first_tune_pending = false;
                         self.first_tune_timing = Some(FirstTuneTiming {
                             started: Instant::now(),
+                            ready_at: None,
+                            live_at_ready: None,
                             rtp: None,
                             timeshift: None,
                             frame: None,
@@ -6601,22 +6616,24 @@ impl TvApp {
         let Some(timing) = self.first_tune_timing else {
             return;
         };
+        let ready = self.satip_tuner_ready.load(Ordering::Acquire);
         let rtp_at = self
             .satip_rtp_activity
             .lock()
             .ok()
             .and_then(|activity| *activity);
-        let timeshift_written = self
+        let live_offset = self
             .timeshift_store
             .as_ref()
             .and_then(|store| store.window().ok())
-            .is_some_and(|window| window.live_offset > 0);
+            .map_or(0, |window| window.live_offset);
         let frame_shown = self.video_frame.is_some();
         let (timing, lines, finished) = advance_first_tune_timing(
             timing,
             Instant::now(),
+            ready,
             rtp_at,
-            timeshift_written,
+            live_offset,
             frame_shown,
         );
         let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
@@ -12196,6 +12213,8 @@ mod first_tune_timing_tests {
     fn fresh(started: Instant) -> FirstTuneTiming {
         FirstTuneTiming {
             started,
+            ready_at: None,
+            live_at_ready: None,
             rtp: None,
             timeshift: None,
             frame: None,
@@ -12203,39 +12222,47 @@ mod first_tune_timing_tests {
     }
 
     #[test]
-    fn milestones_are_recorded_once_and_timing_finishes_with_the_last_one() {
+    fn milestones_count_only_after_this_tune_is_ready() {
         let start = Instant::now();
         let at = |secs: f64| start + Duration::from_secs_f64(secs);
         let (timing, lines, done) =
-            advance_first_tune_timing(fresh(start), at(1.5), Some(at(1.2)), true, false);
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("first RTP packet after 1200 ms"));
-        assert!(lines[1].contains("first timeshift write observed after 1500 ms"));
+            advance_first_tune_timing(fresh(start), at(0.5), false, None, 0, false);
+        assert!(lines.is_empty() && !done);
+
+        let (timing, lines, done) =
+            advance_first_tune_timing(timing, at(1.0), true, None, 100, false);
+        assert!(lines.is_empty() && !done);
+
+        let (timing, lines, done) =
+            advance_first_tune_timing(timing, at(1.4), true, Some(at(1.3)), 200, false);
+        assert!(lines[0].contains("first RTP packet after 1300 ms"));
+        assert!(lines[1].contains("first timeshift write observed after 1400 ms"));
         assert!(!done);
 
         let (timing, lines, done) =
-            advance_first_tune_timing(timing, at(2.0), Some(at(1.9)), true, true);
+            advance_first_tune_timing(timing, at(2.0), true, Some(at(1.9)), 200, true);
         assert!(
             lines
                 .iter()
                 .any(|line| line.contains("first video frame observed after 2000 ms"))
         );
         assert!(done);
-        assert_eq!(timing.rtp, Some(Duration::from_millis(1200)));
+        assert_eq!(timing.rtp, Some(Duration::from_millis(1300)));
     }
 
     #[test]
-    fn rtp_activity_from_before_the_click_is_ignored() {
+    fn traffic_from_before_this_tune_is_ignored() {
         let start = Instant::now();
-        let before = start - Duration::from_secs(5);
-        let (timing, lines, _) = advance_first_tune_timing(
-            fresh(start),
-            start + Duration::from_secs(1),
-            Some(before),
-            false,
-            false,
-        );
+        let at = |secs: f64| start + Duration::from_secs_f64(secs);
+        // Another receiver delivers RTP and grows the store before this tune is ready.
+        let (timing, lines, _) =
+            advance_first_tune_timing(fresh(start), at(0.1), false, Some(at(0.1)), 500, false);
+        assert!(lines.is_empty());
+        // Once ready, the earlier RTP timestamp and the existing store data still do not count.
+        let (timing, lines, _) =
+            advance_first_tune_timing(timing, at(1.0), true, Some(at(0.1)), 500, false);
         assert!(timing.rtp.is_none());
+        assert!(timing.timeshift.is_none());
         assert!(lines.is_empty());
     }
 
@@ -12245,8 +12272,9 @@ mod first_tune_timing_tests {
         let (_, lines, done) = advance_first_tune_timing(
             fresh(start),
             start + Duration::from_secs(61),
-            None,
             false,
+            None,
+            0,
             false,
         );
         assert!(done);
