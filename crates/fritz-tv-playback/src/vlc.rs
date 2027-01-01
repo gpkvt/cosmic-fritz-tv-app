@@ -60,6 +60,9 @@ struct SharedVideo {
     height: AtomicU64,
     stride: AtomicU64,
     published: Mutex<PublishedFrame>,
+    decoded_frames: AtomicU64,
+    published_frames: AtomicU64,
+    dropped_frames: AtomicU64,
 }
 
 struct CallbackFrame {
@@ -163,6 +166,9 @@ mod video_format_tests {
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
             published: Mutex::new(PublishedFrame::default()),
+            decoded_frames: AtomicU64::new(0),
+            published_frames: AtomicU64::new(0),
+            dropped_frames: AtomicU64::new(0),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -203,6 +209,9 @@ mod video_format_tests {
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
             published: Mutex::new(PublishedFrame::default()),
+            decoded_frames: AtomicU64::new(0),
+            published_frames: AtomicU64::new(0),
+            dropped_frames: AtomicU64::new(0),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -442,6 +451,9 @@ impl VlcPlayer {
             height: AtomicU64::new(0),
             stride: AtomicU64::new(0),
             published: Mutex::new(PublishedFrame::default()),
+            decoded_frames: AtomicU64::new(0),
+            published_frames: AtomicU64::new(0),
+            dropped_frames: AtomicU64::new(0),
         });
         let callback_state = Arc::into_raw(shared);
         unsafe {
@@ -960,6 +972,20 @@ impl VlcPlayer {
         published.last_frame_at.map(|at| at.elapsed())
     }
 
+    pub fn diagnostics(&self) -> Vec<String> {
+        let shared = unsafe { &*self.callback_state };
+        let decoded = shared.decoded_frames.load(Ordering::Relaxed);
+        let published = shared.published_frames.load(Ordering::Relaxed);
+        let dropped = shared.dropped_frames.load(Ordering::Relaxed);
+        let age = self.video_age().map_or_else(
+            || "n/a".to_owned(),
+            |age| format!("{:.1}s", age.as_secs_f64()),
+        );
+        vec![format!(
+            "libVLC video callbacks: decoded={decoded}, published={published}, dropped={dropped}, last-frame-age={age}"
+        )]
+    }
+
     pub fn latest_frame(&self) -> Option<VideoFrame> {
         let shared = unsafe { &*self.callback_state };
         let frame = shared.published.try_lock().ok()?.latest.clone()?;
@@ -1445,6 +1471,7 @@ unsafe extern "C" fn video_lock(
     // The normal pool is busy or retained by the UI. Use a private scratch
     // frame instead: vmem can complete its copy safely, then unlock/display
     // discard it without exposing stale or partially-written pixels.
+    shared.dropped_frames.fetch_add(1, Ordering::Relaxed);
     let guard = match shared.discard_buffer.write() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -1488,11 +1515,18 @@ unsafe extern "C" fn video_unlock(
             stride: frame.stride,
             pixels: frame.buffer.clone(),
         });
+        shared.published_frames.fetch_add(1, Ordering::Relaxed);
+    } else {
+        shared.dropped_frames.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-unsafe extern "C" fn video_display(_opaque: *mut c_void, picture: *mut c_void) {
+unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
     if !picture.is_null() {
+        if !opaque.is_null() {
+            let shared = unsafe { &*(opaque as *const SharedVideo) };
+            shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
+        }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.
         drop(unsafe { Box::from_raw(picture as *mut CallbackFrame) });
