@@ -11315,7 +11315,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n                }")
             .next()
             .expect("runtime writer recovery block must be delimited");
-        assert!(monitor.contains("writer.io_failed()"));
+        assert!(monitor.contains("writer.storage_failed()"));
         assert!(monitor.contains("stale_writer_session = true"));
         assert!(monitor.contains("if stale_writer_session"));
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
