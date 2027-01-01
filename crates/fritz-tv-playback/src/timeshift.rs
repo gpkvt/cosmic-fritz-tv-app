@@ -864,8 +864,8 @@ impl TimeshiftWriter {
     }
 
     /// Queue a TS payload without blocking the network receiver.
-    /// Returns false when the bounded queue is full; only this payload is dropped,
-    /// while previously captured timeshift history remains available.
+    /// When full, the oldest queued (not yet written) chunk is evicted.
+    /// Returns false only when the queue lock is contended or capture is stopped.
     #[allow(clippy::manual_is_multiple_of)]
     pub fn try_append(
         &self,
@@ -913,6 +913,30 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("fritz-tv-timeshift-{id}"))
+    }
+
+    #[test]
+    fn writer_queue_evicts_oldest_chunk_and_keeps_latest_data() {
+        let queue = WriterQueue::new(2);
+        assert!(queue.try_push_latest((1, vec![1; 188])).unwrap());
+        assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
+        assert!(queue.try_push_latest((3, vec![3; 188])).unwrap());
+
+        let chunks = queue.chunks.lock().unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].0, 2);
+        assert_eq!(chunks[0].1[0], 2);
+        assert_eq!(chunks[1].0, 3);
+        assert_eq!(chunks[1].1[0], 3);
+    }
+
+    #[test]
+    fn writer_queue_never_waits_for_a_contended_queue_lock() {
+        let queue = WriterQueue::new(2);
+        let held = queue.chunks.lock().unwrap();
+        assert!(!queue.try_push_latest((1, vec![1; 188])).unwrap());
+        drop(held);
+        assert!(queue.try_push_latest((2, vec![2; 188])).unwrap());
     }
 
     #[test]
