@@ -491,21 +491,6 @@ impl TimeshiftStore {
         Ok(state.generation)
     }
 
-    /// Start a new contiguous capture range after writer-queue data was lost.
-    /// Existing cursors clamp to the new oldest offset; the logical offset stays
-    /// monotonic so playback can rebuild the mandatory delayed window.
-    fn reset_after_writer_gap(&self) -> Result<(), TimeshiftError> {
-        let _io = self.lock_io()?;
-        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        state.current = None;
-        state.current_length = 0;
-        state.current_slot = 0;
-        state.segments.clear();
-        state.random_access_offsets.clear();
-        remove_segment_files(&state.directory)?;
-        Ok(())
-    }
-
     /// Clear the ring and invalidate all existing writer handles.
     pub fn clear(&self) -> Result<(), TimeshiftError> {
         let _io = self.lock_io()?;
@@ -766,15 +751,34 @@ impl WriterQueue {
         self.dropped_chunks.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The worker holds this lock only while moving chunks out, so a short,
+    /// bounded retry turns ordinary contention into success instead of loss.
+    /// The bound keeps RTP reception from ever waiting indefinitely.
+    fn lock_briefly(
+        &self,
+    ) -> Result<Option<std::sync::MutexGuard<'_, VecDeque<TimeshiftChunk>>>, TimeshiftError> {
+        for attempt in 0..64 {
+            match self.chunks.try_lock() {
+                Ok(chunks) => return Ok(Some(chunks)),
+                Err(TryLockError::WouldBlock) => {
+                    if attempt < 63 {
+                        std::thread::yield_now();
+                    }
+                }
+                Err(TryLockError::Poisoned(_)) => return Err(TimeshiftError::Poisoned),
+            }
+        }
+        Ok(None)
+    }
+
     fn try_push_latest(&self, chunk: TimeshiftChunk) -> Result<bool, TimeshiftError> {
-        let mut chunks = match self.chunks.try_lock() {
-            Ok(chunks) => chunks,
-            Err(TryLockError::WouldBlock) => {
+        let mut chunks = match self.lock_briefly()? {
+            Some(chunks) => chunks,
+            None => {
                 self.dropped_chunks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.discontinuity_pending.store(true, std::sync::atomic::Ordering::Release);
                 return Ok(false);
-            },
-            Err(TryLockError::Poisoned(_)) => return Err(TimeshiftError::Poisoned),
+            }
         };
         if self.shutdown.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(false);
@@ -903,34 +907,20 @@ impl TimeshiftWriter {
                     }
 
                     batch.clear();
-                    let mut reset_before_batch = false;
                     while batch.len() < BATCH_BYTES {
                         let Some(chunk) = chunks.pop_front() else {
                             break;
                         };
-                        if batch.is_empty() {
-                            reset_before_batch = chunk.discontinuity_before;
-                        } else if chunk.discontinuity_before {
+                        if !batch.is_empty() && chunk.discontinuity_before {
                             chunks.push_front(chunk);
                             break;
                         }
                         batch.extend_from_slice(&chunk.bytes);
                     }
                     drop(chunks);
-
-                    // Filesystem cleanup must not hold the producer queue lock:
-                    // RTP reception uses try_lock and would otherwise discard
-                    // every packet arriving during a slow directory operation.
-                    if reset_before_batch
-                        && let Err(error) = store.reset_after_writer_gap()
-                    {
-                        if let Ok(mut slot) = worker_error.lock() {
-                            *slot = Some(format!("timeshift reset after queue loss failed: {error}"));
-                        }
-                        worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
-                        worker_stopped.store(true, std::sync::atomic::Ordering::Release);
-                        return;
-                    }
+                    // A lost chunk is a gap in the stream, not a reason to
+                    // discard the rewind window. Keep the ring and its absolute
+                    // offsets intact; demuxers resynchronise on the next sync byte.
 
                     match store.append_for_generation(generation, &batch) {
                         Ok(_) => {
@@ -1090,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn writer_starts_a_new_range_after_a_queue_discontinuity() {
+    fn writer_gap_keeps_history_across_a_queue_discontinuity() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 8, 2).unwrap();
         let writer = TimeshiftWriter::spawn(store.clone(), 8).unwrap();
@@ -1116,35 +1106,35 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The discontinuity marks a gap but keeps the retained history: the
+        // oldest offset stays at zero and the bytes before the gap remain readable.
         let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, before);
+        assert_eq!(window.oldest_offset, 0);
         assert_eq!(window.live_offset, before + 188);
         let mut output = vec![0; 188];
         store.read_at(before, &mut output).unwrap();
         assert_eq!(output, vec![2; 188]);
+        store.read_at(0, &mut output).unwrap();
+        assert_eq!(output, vec![1; 188]);
 
         drop(writer);
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn writer_gap_resets_retained_range_without_resetting_absolute_offsets() {
+    fn writer_gap_keeps_retained_history() {
         let dir = temp_dir();
         let store = TimeshiftStore::open(&dir, 188 * 4, 2).unwrap();
         store.append(&[1; 188 * 2]).unwrap();
-        let before = store.window().unwrap().live_offset;
-
-        store.reset_after_writer_gap().unwrap();
-        let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, before);
-        assert_eq!(window.live_offset, before);
-
+        let before = store.window().unwrap();
+        // A dropped writer chunk must not move the oldest retained offset:
+        // the rewind window is the mandatory delay and must survive a gap.
         store.append(&[2; 188]).unwrap();
         let window = store.window().unwrap();
-        assert_eq!(window.oldest_offset, before);
-        assert_eq!(window.live_offset, before + 188);
+        assert_eq!(window.oldest_offset, before.oldest_offset);
+        assert_eq!(window.live_offset, before.live_offset + 188);
         let mut output = vec![0; 188];
-        store.read_at(before, &mut output).unwrap();
+        store.read_at(before.live_offset, &mut output).unwrap();
         assert_eq!(output, vec![2; 188]);
         let _ = fs::remove_dir_all(dir);
     }
