@@ -175,18 +175,23 @@ impl TimeshiftStore {
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        // Keep the logical stream offset monotonic. Playback cursors in both
+        // engines may still hold offsets from the old ring; moving the new
+        // window forward ensures their next read clamps to its new oldest edge
+        // instead of waiting forever on an offset beyond a reset live offset.
+        let next_offset = state.next_offset;
         state.generation = state.generation.wrapping_add(1);
         state.current = None;
         state.current_length = 0;
         state.current_slot = 0;
-        state.next_offset = 0;
         state.segments.clear();
         state.random_access_offsets.clear();
-        state.directory = directory;
+        state.directory = directory.clone();
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
         state.unlimited = false;
-        reset_store_state(&mut state)?;
+        state.next_offset = next_offset;
+        remove_segment_files(&directory)?;
         Ok(())
     }
 
@@ -1009,10 +1014,10 @@ mod tests {
             store.append_for_generation(old_generation, &[3; 188]),
             Err(TimeshiftError::StaleSession)
         ));
-        assert_eq!(store.window().unwrap().live_offset, 0);
+        assert_eq!(store.window().unwrap().live_offset, 188);
         store.append(&[2; 188]).unwrap();
         let mut output = vec![0; 188];
-        assert_eq!(store.read_at(0, &mut output).unwrap(), 188);
+        assert_eq!(store.read_at(188, &mut output).unwrap(), 188);
         assert_eq!(output, vec![2; 188]);
 
         let _ = fs::remove_dir_all(first_dir);
