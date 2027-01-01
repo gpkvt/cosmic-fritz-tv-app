@@ -1907,7 +1907,7 @@ impl cosmic::Application for TvApp {
                             }
                         } else if self.recording_playback_active {
                             "Recording playback resumed.".into()
-                        } else if self.timeshift_is_active() {
+                        } else if self.timeshift_extended_is_active() {
                             "Timeshift playback resumed.".into()
                         } else {
                             "Live TV resumed.".into()
@@ -4688,7 +4688,10 @@ impl TvApp {
     }
 
     fn timeshift_is_active(&self) -> bool {
-        if !self.timeshift_extended_is_active() || !self.playback_active || self.recording_playback_active {
+        // Mandatory delayed playback is always a timeshift source, even when
+        // optional rewind retention is disabled. Only the seek/pause controls
+        // are gated by extended storage availability.
+        if !self.playback_active || self.recording_playback_active {
             return false;
         }
         if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
@@ -11340,7 +11343,8 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift activity helper must be delimited");
-        assert!(active.contains("!self.timeshift_extended_is_active()"));
+        assert!(active.contains("!self.playback_active || self.recording_playback_active"));
+        assert!(!active.contains("timeshift_extended_is_active"));
         for method in ["seek_timeshift(", "seek_timeshift_start(", "seek_timeshift_live("] {
             let needle = format!("fn {method}");
             let handler = APP_SOURCE
