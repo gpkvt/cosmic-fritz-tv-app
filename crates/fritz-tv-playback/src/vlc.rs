@@ -1156,7 +1156,7 @@ impl VlcPlayer {
         let dropped = shared.dropped_frames.load(Ordering::Relaxed);
         let age = self
             .video_age()
-            .map_or_else(|| "n/a".to_owned(), |age| format!("{:.1}s", age.as_secs_f64()));
+            .map_or_else(|| "n/a".to_owned(), |age| format!("{} ms", age.as_millis()));
         let input = self
             .timeshift_delivered_bytes()
             .map_or_else(|| "n/a".to_owned(), |bytes| format!("{:.1} MB", bytes as f64 / 1_000_000.0));
@@ -1164,8 +1164,8 @@ impl VlcPlayer {
             .frame_gaps
             .try_lock()
             .ok()
-            .map_or_else(|| "busy".to_owned(), |gaps| format!("{:.1}s", gaps.worst_ns(monotonic_ns()) as f64 / 1_000_000_000.0));
-        format!("decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age} · worst gap {worst} (10 s)")
+            .map_or_else(|| "busy".to_owned(), |gaps| format!("{} ms", gaps.worst_ns(monotonic_ns()) / 1_000_000));
+        format!("decoded {decoded} · shown {shown} · dropped {dropped} · input {input} · last frame {age} · worst gap {worst} (last 10 s)")
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
