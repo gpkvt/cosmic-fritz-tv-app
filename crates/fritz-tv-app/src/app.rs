@@ -10482,13 +10482,20 @@ async fn run_satip_stream(
                                     *slot = Some(format!("Timeshift storage error: {error}"));
                                 }
                             }
-                            reported_timeshift_error = current_error.clone();
+                            reported_timeshift_error = current_error;
                         }
-                        if writer.capture_stopped() {
-                            stopped_writer_error = Some(
-                                current_error.unwrap_or_else(|| "writer stopped unexpectedly".into())
-                            );
-                        }
+                    }
+                    // This is a lock-free atomic check on every valid TS packet;
+                    // a failed optional writer is switched to RAM immediately
+                    // instead of waiting for the two-second diagnostics interval.
+                    if writer.capture_stopped() {
+                        stopped_writer_error = Some(
+                            writer
+                                .last_error()
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| "writer stopped unexpectedly".into())
+                        );
                     }
                 }
                 if let Some(reason) = stopped_writer_error {
