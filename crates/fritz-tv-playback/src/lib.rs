@@ -245,10 +245,15 @@ fn count_appsink_buffers(
     last_running_time_ns: Arc<AtomicU64>,
     last_buffer_running_time_ns: Arc<AtomicU64>,
     pipeline: gst::Pipeline,
+    sample_every: u64,
 ) {
     let probe_pad = pad.clone();
+    let sample_every = sample_every.max(1);
     let _ = pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, info| {
-        counter.fetch_add(1, Ordering::Relaxed);
+        let count = counter.fetch_add(1, Ordering::Relaxed);
+        if count % sample_every != 0 {
+            return gst::PadProbeReturn::Ok;
+        }
         last_buffer_ns.store(monotonic_arrival_ns(), Ordering::Relaxed);
         let buffer_running_time_ns = info.buffer().and_then(|buffer| {
             let pts = buffer.pts()?;
@@ -1257,6 +1262,7 @@ impl Player {
                 pipeline_counters.appsink_last_running_time_ns.clone(),
                 pipeline_counters.appsink_last_buffer_running_time_ns.clone(),
                 pipeline.clone(),
+                1,
             );
         }
         // Sample the audio sink at the same pipeline-clock boundary as video.
@@ -1272,6 +1278,7 @@ impl Player {
                 pipeline_counters.audio_sink_last_running_time_ns.clone(),
                 pipeline_counters.audio_sink_last_buffer_running_time_ns.clone(),
                 pipeline.clone(),
+                16,
             );
         }
 
