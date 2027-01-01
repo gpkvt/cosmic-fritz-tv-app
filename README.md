@@ -14,7 +14,7 @@ A native COSMIC TV application for DVB-C tuners (using SAT>IP) and ordinary M3U/
 - **XMLTV guide import** with timezone-aware start/stop parsing, channel-ID/name matching, persistent programme listings and chronological guide display.
 - **Live and background DVB EIT ingestion** from SAT>IP MPEG-TS PID 0x0012, including section reassembly and short-event/category descriptor parsing. A shared four-slot tuner pool is used by playback and the guide scanner. The scanner cycles unique DVB-C multiplexes using a non-blocking idle-tuner lease, requests only PAT/EIT PIDs (`0,18`), collects schedule data for up to 60 seconds per multiplex, sends RTSP keepalives, and releases the tuner before moving on. If all tuners are busy it retries shortly; it never interrupts live playback. EIT service IDs are matched to numeric M3U `tvg-id` values when available.
 - **Persistent programme reminders** scheduled five minutes before start, with a 30-second scheduler and desktop notifications through the session notification service.
-- **Selectable playback engines**: Settings offers GStreamer, VLC and Automatic. VLC embeds libVLC in the COSMIC video surface; it handles ordinary playlist URLs, DVB-C through the mandatory timeshift ring, completed recordings and PiP. Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C, falling back to GStreamer if libVLC is unavailable for a playlist. GStreamer is initialized lazily only when selected, so VLC playback does not instantiate GStreamer decoder or audio plugins. On Pop!_OS/Ubuntu, install the optional VLC runtime with `sudo apt install libvlc5`; use the official distribution package, not an upstream binary. GStreamer remains the default.
+- **Selectable playback engines**: Settings offers GStreamer, VLC and Automatic. VLC embeds libVLC in the COSMIC video surface; it handles ordinary playlist URLs, DVB-C through the mandatory timeshift ring, completed recordings and PiP. Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C, falling back to GStreamer if libVLC is unavailable for a playlist. GStreamer is initialized lazily only when selected, so VLC playback does not instantiate GStreamer decoder or audio plugins. On Pop!_OS/Ubuntu, install the optional VLC runtime with `sudo apt install libvlc5`; use the official distribution package, not an upstream binary. VLC is the default; GStreamer remains selectable as an alternative.
 - **Recording workflow**: manual and scheduled DVB-C capture, series rules, editable recording titles, five-minute pre-roll and ten-minute post-roll, recording-library playback with either engine, pause/resume, random-access seeking, growing-file playback and live-edge seeking. Recording playback does not stop an active capture; active files are protected from deletion.
 - **Picture controls**: GPU-rendered brightness, contrast, gamma, zoom and Auto/4:3/16:9/Stretch aspect-ratio settings. Adjustments do not restart the stream or copy decoded frames.
 - **Shared workspace playback**: Live TV, Guide, Recordings, Teletext, Settings and Log reuse the active video session. Non-TV pages place video in the shared playback area behind translucent glass content; navigating between pages does not intentionally retune or restart playback.
@@ -73,10 +73,10 @@ The original channel query is preserved in RTSP SETUP, including FRITZ!Box-speci
 
 ## Planned milestones
 
-1. Verify integrated SAT>IP live playback against the FRITZ!Box 6690 and harden tuner lifecycle/reconnect.
-2. Add a verified FRITZ!Box channel-list API only if AVM exposes one; current firmware workflow uses the official exported M3U file and caches logos only when the playlist exposes logo URLs.
-3. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
-5. Implement saved multiview layouts, PiP and resource-aware tuner allocation.
+1. Complete live SAT>IP verification against the FRITZ!Box 6690, including long-running sessions, channel changes and tuner recovery.
+2. Improve DVB service-ID to playlist-channel matching and add richer guide filtering/search.
+3. Implement multi-channel multiview and user-saveable layouts with resource-aware tuner allocation. Single-channel PiP is already implemented.
+4. Verify FRITZ!Box logo retrieval against the live device; do not invent an undocumented channel-list API.
 
 
 ## User guide
