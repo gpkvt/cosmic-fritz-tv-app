@@ -48,7 +48,6 @@ struct PublishedFrame {
     latest: Option<VlcVideoFrame>,
     sequence: u64,
     last_frame_at: Option<Instant>,
-    last_callback_at: Option<Instant>,
 }
 
 struct SharedVideo {
@@ -64,6 +63,7 @@ struct SharedVideo {
     decoded_frames: AtomicU64,
     published_frames: AtomicU64,
     dropped_frames: AtomicU64,
+    last_callback_ns: AtomicU64,
 }
 
 struct CallbackFrame {
@@ -77,6 +77,15 @@ struct CallbackFrame {
 
 /// Reuse only when the pool is the sole owner. The current published frame
 /// is excluded separately, and extra references mean the UI still holds a snapshot.
+fn monotonic_ns() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_nanos()
+        .min(u128::from(u64::MAX)) as u64
+}
+
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         let remainder = a % b;
@@ -170,6 +179,7 @@ mod video_format_tests {
             decoded_frames: AtomicU64::new(0),
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
+            last_callback_ns: AtomicU64::new(0),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -213,6 +223,7 @@ mod video_format_tests {
             decoded_frames: AtomicU64::new(0),
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
+            last_callback_ns: AtomicU64::new(0),
         });
         let mut opaque = Arc::as_ptr(&shared) as *mut c_void;
         let mut chroma = [0i8; 4];
@@ -288,6 +299,7 @@ mod callback_diagnostics_tests {
             decoded_frames: AtomicU64::new(0),
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
+            last_callback_ns: AtomicU64::new(0),
         })
     }
 
@@ -306,7 +318,7 @@ mod callback_diagnostics_tests {
         assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.published_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 0);
-        assert!(shared.published.lock().unwrap().last_callback_at.is_some());
+        assert!(shared.last_callback_ns.load(Ordering::Relaxed) > 0);
         assert!(shared.published.lock().unwrap().last_frame_at.is_some());
     }
 
@@ -325,7 +337,7 @@ mod callback_diagnostics_tests {
         assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
         assert_eq!(shared.published_frames.load(Ordering::Relaxed), 0);
         assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 1);
-        assert!(shared.published.lock().unwrap().last_callback_at.is_some());
+        assert!(shared.last_callback_ns.load(Ordering::Relaxed) > 0);
         assert!(shared.published.lock().unwrap().last_frame_at.is_none());
         drop(retained);
     }
@@ -523,6 +535,7 @@ impl VlcPlayer {
             decoded_frames: AtomicU64::new(0),
             published_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
+            last_callback_ns: AtomicU64::new(0),
         });
         let callback_state = Arc::into_raw(shared);
         unsafe {
@@ -1038,7 +1051,8 @@ impl VlcPlayer {
     pub fn video_age(&self) -> Option<Duration> {
         let shared = unsafe { &*self.callback_state };
         let published = shared.published.try_lock().ok()?;
-        published.last_callback_at.map(|at| at.elapsed())
+        let last = shared.last_callback_ns.load(Ordering::Relaxed);
+        (last != 0).then(|| Duration::from_nanos(monotonic_ns().saturating_sub(last)))
     }
 
     pub fn diagnostics(&self) -> Vec<String> {
@@ -1046,13 +1060,16 @@ impl VlcPlayer {
         let callbacks = shared.decoded_frames.load(Ordering::Relaxed);
         let published_count = shared.published_frames.load(Ordering::Relaxed);
         let dropped = shared.dropped_frames.load(Ordering::Relaxed);
-        let (callback_age, published_age) = shared.published.try_lock().map(|state| {
-            let format_age = |at: Option<Instant>| at.map_or_else(
+        let callback_ns = shared.last_callback_ns.load(Ordering::Relaxed);
+        let callback_age = (callback_ns != 0).then(|| {
+            format!("{:.1}s", monotonic_ns().saturating_sub(callback_ns) as f64 / 1_000_000_000.0)
+        }).unwrap_or_else(|| "n/a".into());
+        let published_age = shared.published.try_lock().map(|state| {
+            state.last_frame_at.map_or_else(
                 || "n/a".to_owned(),
                 |at| format!("{:.1}s", at.elapsed().as_secs_f64()),
-            );
-            (format_age(state.last_callback_at), format_age(state.last_frame_at))
-        }).unwrap_or_else(|_| ("busy".into(), "busy".into()));
+            )
+        }).unwrap_or_else(|_| "busy".into());
         vec![format!(
             "libVLC vmem callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}"
         )]
@@ -1598,9 +1615,7 @@ unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
         if !opaque.is_null() {
             let shared = unsafe { &*(opaque as *const SharedVideo) };
             shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
-            if let Ok(mut published) = shared.published.try_lock() {
-                published.last_callback_at = Some(Instant::now());
-            }
+            shared.last_callback_ns.store(monotonic_ns(), Ordering::Relaxed);
         }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.
