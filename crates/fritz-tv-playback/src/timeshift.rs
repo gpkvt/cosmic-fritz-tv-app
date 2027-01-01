@@ -175,6 +175,13 @@ impl TimeshiftStore {
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        if state.directory == directory
+            && state.segment_bytes == segment_bytes
+            && state.max_segments == max_segments
+            && state.unlimited == unlimited
+        {
+            return Ok(());
+        }
         state.generation = state.generation.wrapping_add(1);
         reset_store_state(&mut state)?;
         state.directory = directory;
@@ -389,6 +396,14 @@ impl TimeshiftStore {
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         state.generation = state.generation.wrapping_add(1);
         reset_store_state(&mut state)?;
+        Ok(state.generation)
+    }
+
+    /// Start a new capture generation while retaining the existing ring
+    /// contents and current segment position.
+    fn advance_session_preserving_history(&self) -> Result<u64, TimeshiftError> {
+        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+        state.generation = state.generation.wrapping_add(1);
         Ok(state.generation)
     }
 
@@ -622,14 +637,34 @@ pub struct TimeshiftWriter {
 impl TimeshiftWriter {
     #[allow(clippy::collapsible_if)]
     pub fn spawn(store: TimeshiftStore, queue_capacity: usize) -> Result<Self, TimeshiftError> {
+        Self::spawn_inner(store, queue_capacity, true)
+    }
+
+    /// Resume capture after a transport reconnect without discarding the
+    /// already-retained rewind window. A generation change still fences off
+    /// writes queued by the previous receiver.
+    pub fn spawn_preserving_history(
+        store: TimeshiftStore,
+        queue_capacity: usize,
+    ) -> Result<Self, TimeshiftError> {
+        Self::spawn_inner(store, queue_capacity, false)
+    }
+
+    fn spawn_inner(
+        store: TimeshiftStore,
+        queue_capacity: usize,
+        reset_history: bool,
+    ) -> Result<Self, TimeshiftError> {
         if queue_capacity == 0 {
             return Err(TimeshiftError::InvalidConfig(
                 "timeshift writer queue capacity must be positive",
             ));
         }
-        // Invalidate queued writes from an older tuned service before starting
-        // this writer, so two channel sessions can never interleave TS packets.
-        let generation = store.begin_session()?;
+        let generation = if reset_history {
+            store.begin_session()?
+        } else {
+            store.advance_session_preserving_history()?
+        };
         let (sender, receiver) = sync_channel::<(u64, Vec<u8>)>(queue_capacity);
         let last_error = Arc::new(Mutex::new(None));
         let worker_error = last_error.clone();
