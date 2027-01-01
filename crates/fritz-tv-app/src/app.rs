@@ -3361,7 +3361,14 @@ impl cosmic::Application for TvApp {
                             Ok(Some(Some(params))) => {
                                 // Every tune owns a distinct RTSP session and
                                 // releases it cleanly before the next service starts.
-                                let timeshift_configuration = if self.timeshift_extended_enabled {
+                                let timeshift_configuration = if reconnecting
+                                    && self.timeshift_store.is_some()
+                                {
+                                    // A transport reconnect is not a new channel
+                                    // tune. Preserve the active store and its history,
+                                    // even if the user has staged new settings.
+                                    Ok(())
+                                } else if self.timeshift_extended_enabled {
                                     configure_timeshift_store(
                                         &mut self.timeshift_store,
                                         &self.timeshift_directory,
@@ -3370,12 +3377,10 @@ impl cosmic::Application for TvApp {
                                         self.timeshift_ram,
                                         self.timeshift_reserve_enabled,
                                     )
-                                } else if !reconnecting || self.timeshift_store.is_none() {
+                                } else {
                                     open_mandatory_fallback_timeshift_store().map(|store| {
                                         self.timeshift_store = Some(store);
                                     })
-                                } else {
-                                    Ok(())
                                 };
                                 if let Err(error) = timeshift_configuration {
                                     // The configured capacity is optional extended
@@ -11078,6 +11083,19 @@ mod optional_timeshift_retention_regression_tests {
             .expect("timeshift configuration block must be delimited");
         assert!(tune.contains("open_mandatory_fallback_timeshift_store()"));
         assert!(tune.contains("else {\n                                    Ok(())"));
+    }
+
+    #[test]
+    fn reconnect_preserves_the_active_timeshift_store_until_a_real_channel_tune() {
+        let tune = APP_SOURCE
+            .split("let timeshift_configuration = if reconnecting")
+            .nth(1)
+            .expect("reconnect path must preserve the active timeshift store")
+            .split("if let Err(error) = timeshift_configuration")
+            .next()
+            .expect("timeshift configuration block must be delimited");
+        assert!(tune.contains("&& self.timeshift_store.is_some()"));
+        assert!(tune.contains("even if the user has staged new settings"));
     }
 
     #[test]
