@@ -3785,7 +3785,8 @@ impl cosmic::Application for TvApp {
                 self.teletext_visible = false;
                 self.status = "Playback stopped.".into();
             }
-            Message::ToggleMute => {                self.muted = !self.muted;
+            Message::ToggleMute => {
+                self.muted = !self.muted;
                 if let Some(player) = &self.player {
                     player.set_muted(self.muted);
                 }
