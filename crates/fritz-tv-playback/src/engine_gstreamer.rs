@@ -188,6 +188,17 @@ fn spawn_reader(
                                 thread::sleep(Duration::from_millis(10));
                                 continue;
                             }
+                            // A reconnect may leave minutes of valid history in
+                            // the ring. Resume at the three-second delayed edge,
+                            // not at the oldest retained byte.
+                            let positioned = cursor.try_lock().ok().and_then(|mut slot| {
+                                let cursor = slot.as_mut()?;
+                                cursor.seek_to_live_delay(delay_bytes).ok()
+                            });
+                            if positioned.is_none() {
+                                thread::sleep(Duration::from_millis(5));
+                                continue;
+                            }
                             if let Err(error) = input.start_playback() {
                                 break Err(error);
                             }
