@@ -10455,15 +10455,7 @@ async fn run_satip_stream(
                         timeshift_sequence = timeshift_sequence.wrapping_add(1);
                         match writer.try_append(sequence, &payload) {
                             Ok(true) => {}
-                            Ok(false) => {
-                                timeshift_queue_drops = timeshift_queue_drops.saturating_add(1);
-                                if (timeshift_queue_drops == 1
-                                    || timeshift_queue_drops.is_multiple_of(100))
-                                    && let Ok(mut entries) = satip_log.lock()
-                                {
-                                    entries.push(format!("Timeshift writer queue full or stopped; {timeshift_queue_drops} capture chunks dropped. Previously retained rewind history is preserved."));
-                                }
-                            }
+                            Ok(false) => {}
                             Err(error) => {
                                 if let Ok(mut entries) = satip_log.lock() {
                                     entries.push(format!("Timeshift capture unavailable: {error}"));
@@ -10473,6 +10465,16 @@ async fn run_satip_stream(
                     }
                     if last_timeshift_error_check.elapsed() >= Duration::from_secs(2) {
                         last_timeshift_error_check = Instant::now();
+                        let current_drops = writer.dropped_chunks();
+                        if current_drops > timeshift_queue_drops {
+                            let newly_dropped = current_drops - timeshift_queue_drops;
+                            timeshift_queue_drops = current_drops;
+                            if let Ok(mut entries) = satip_log.lock() {
+                                entries.push(format!(
+                                    "Timeshift writer fell behind: {newly_dropped} queued chunks evicted or discarded without blocking live reception ({timeshift_queue_drops} total)."
+                                ));
+                            }
+                        }
                         let current_error = writer.last_error().ok().flatten();
                         if current_error != reported_timeshift_error {
                             if let Some(error) = &current_error {
