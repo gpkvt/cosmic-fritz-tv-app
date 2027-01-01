@@ -396,10 +396,17 @@ pub(crate) fn avm_logo_url(name: &str, quality: &str) -> Option<Url> {
         ("spirittv", "spirittv"),
         ("ewtntv", "ewtn"),
     ];
-    let canonical = aliases
-        .iter()
-        .find(|(alias, _)| compact == *alias)
-        .map(|(_, filename)| *filename)
+    // The archive distinguishes the SD and HD ONE assets: its SD file is
+    // one_tv.png, while the HD file is ard_one_hd.png. A single alias for
+    // both qualities produces a valid-looking URL that returns 404 for SD.
+    let canonical = if compact == "one" {
+        Some(if is_hd { "ard_one" } else { "one_tv" })
+    } else {
+        aliases
+            .iter()
+            .find(|(alias, _)| compact == *alias)
+            .map(|(_, filename)| *filename)
+    }
         .or_else(|| {
             ["wdr", "ndr", "swr", "mdr", "rbb", "hr", "br", "sr"]
                 .into_iter()
@@ -655,6 +662,10 @@ mod tests {
 
     #[test]
     fn resolves_avm_aliases_for_hd_international_and_shopping_channels() {
+        assert_eq!(
+            avm_logo_url("ONE", "sd").unwrap().path(),
+            "/tv/logos/one_tv.png"
+        );
         assert_eq!(
             avm_logo_url("ONE HD", "hd").unwrap().path(),
             "/tv/logos/hd/ard_one_hd.png"
