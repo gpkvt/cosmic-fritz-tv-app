@@ -11,8 +11,11 @@ use crate::frame::VideoFrame;
 /// 16, and a small margin absorbs compression noise.
 const BLACK_MAX: u8 = 24;
 const SAMPLES: usize = 64;
-/// Percentage of sampled pixels in a line that must be black.
-const BLACK_PERCENT: usize = 95;
+/// Percentage of sampled pixels in a line that must be black. Below 100 so a
+/// channel logo drawn inside the black band does not end the bar. A logo may
+/// cover up to about a fifth of a line; a picture edge with more bright content
+/// still ends the bar.
+const BAND_LINE_PERCENT: usize = 80;
 /// Bars are reported in multiples of this many pixels, so one-pixel noise does
 /// not change the crop.
 const QUANTUM: usize = 8;
@@ -59,13 +62,13 @@ fn detect_in_rgba(pixels: &[u8], stride: usize, width: usize, height: usize) -> 
         let black = (0..SAMPLES)
             .filter(|i| is_black(i * width / SAMPLES, y))
             .count();
-        black * 100 >= SAMPLES * BLACK_PERCENT
+        black * 100 >= SAMPLES * BAND_LINE_PERCENT
     };
     let column_black = |x: usize| {
         let black = (0..SAMPLES)
             .filter(|i| is_black(x, i * height / SAMPLES))
             .count();
-        black * 100 >= SAMPLES * BLACK_PERCENT
+        black * 100 >= SAMPLES * BAND_LINE_PERCENT
     };
     let top = leading_bar(height, &|i| row_black(i));
     let bottom = leading_bar(height, &|i| row_black(height - 1 - i));
@@ -167,6 +170,34 @@ mod tests {
                 bottom: 0
             })
         );
+    }
+
+    #[test]
+    fn a_logo_inside_the_black_band_does_not_end_the_bar() {
+        let (w, h) = (320, 240);
+        // A grey logo about an eighth of the width, sitting in the top band.
+        let pixels = frame(w, h, |x, y| {
+            y < 30 && !((20..60).contains(&x) && (6..20).contains(&y)) || y >= h - 30
+        });
+        assert_eq!(
+            detect_in_rgba(&pixels, w * 4, w, h),
+            Some(CropPixels {
+                left: 0,
+                top: 24,
+                right: 0,
+                bottom: 24
+            })
+        );
+    }
+
+    #[test]
+    fn a_picture_edge_with_much_bright_content_still_ends_the_bar() {
+        let (w, h) = (320, 240);
+        // Below the black band, the top rows are half bright picture content.
+        let pixels = frame(w, h, |x, y| y < 30 && x < w / 2 || y >= h - 30 && y < h);
+        let crop = detect_in_rgba(&pixels, w * 4, w, h).expect("frame is readable");
+        assert_eq!(crop.top, 0, "the bright half-row must end the top band");
+        assert_eq!(crop.bottom, 24);
     }
 
     #[test]
