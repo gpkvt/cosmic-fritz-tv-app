@@ -6062,6 +6062,15 @@ impl TvApp {
             );
         if !self.player.as_ref().is_some_and(Player::is_vlc_active) {
             controls = controls
+                .push(
+                    widget::text_input("Subpage", &self.teletext_subpage)
+                        .on_input(Message::TeletextSubpageChanged)
+                        .width(Length::Fixed(76.0)),
+                )
+                .push(playbar_tooltip(
+                    widget::button::text("Apply").on_press(Message::ApplyTeletextSubpage),
+                    "Apply subpage; leave blank to show all subpages",
+                ))
                 .push(widget::text::caption(format!("{:.1}×", self.teletext_zoom)))
                 .push(
                     widget::slider(1.0..=2.0, self.teletext_zoom, Message::TeletextZoomChanged)
