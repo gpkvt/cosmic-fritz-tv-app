@@ -4968,7 +4968,7 @@ impl TvApp {
     }
 
     fn seek_timeshift_live(&mut self) {
-        if !self.timeshift_extended_active {
+        if !self.timeshift_extended_is_active() {
             return;
         }
         let bitrate = self.current_timeshift_bitrate();
@@ -10433,7 +10433,7 @@ async fn run_satip_stream(
                 // worker. A slow disk or full queue never blocks RTP reception;
                 // missing chunks remain local discontinuities and do not erase
                 // previously captured rewind history.
-                if let Some(writer) = &timeshift_writer {
+                if let Some(writer) = timeshift_writer.clone() {
                     // Store the MPEG-TS payloads in RTP sequence order rather
                     // than UDP arrival order. A gap drops only missing payloads;
                     // already-retained rewind history remains available.
@@ -10479,39 +10479,45 @@ async fn run_satip_stream(
                             }
                             reported_timeshift_error = current_error.clone();
                         }
-                        if writer.capture_stopped() && timeshift_extended_runtime_active.load(Ordering::Acquire) {
+                        if writer.capture_stopped() {
                             let reason = current_error.unwrap_or_else(|| "writer stopped unexpectedly".into());
-                            match store.reconfigure(
-                                "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
-                                188 * 70_000,
-                                2,
-                            ) {
-                                Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
-                                    Ok(fallback_writer) => {
-                                        timeshift_writer = Some(fallback_writer);
-                                        timeshift_extended_runtime_active.store(false, Ordering::Release);
-                                        let message = format!(
-                                            "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
-                                        );
-                                        if let Ok(mut entries) = satip_log.lock() {
-                                            entries.push(message.clone());
+                            if timeshift_extended_runtime_active.load(Ordering::Acquire) {
+                                match store.reconfigure(
+                                    "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
+                                    188 * 70_000,
+                                    2,
+                                ) {
+                                    Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                        Ok(fallback_writer) => {
+                                            timeshift_writer = Some(fallback_writer);
+                                            timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                            let message = format!(
+                                                "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
+                                            );
+                                            if let Ok(mut entries) = satip_log.lock() {
+                                                entries.push(message.clone());
+                                            }
+                                            if let Ok(mut slot) = progress.lock() {
+                                                *slot = Some(message);
+                                            }
+                                            reported_timeshift_error = None;
                                         }
-                                        if let Ok(mut slot) = progress.lock() {
-                                            *slot = Some(message);
+                                        Err(error) => {
+                                            return Err(format!(
+                                                "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
+                                            ));
                                         }
-                                        reported_timeshift_error = None;
-                                    }
+                                    },
                                     Err(error) => {
                                         return Err(format!(
-                                            "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
+                                            "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
                                         ));
                                     }
-                                },
-                                Err(error) => {
-                                    return Err(format!(
-                                        "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
-                                    ));
                                 }
+                            } else {
+                                return Err(format!(
+                                    "Mandatory 3-second timeshift writer stopped: {reason}"
+                                ));
                             }
                         }
                     }
@@ -11260,6 +11266,22 @@ mod optional_timeshift_retention_regression_tests {
     }
 
     #[test]
+    fn runtime_extended_storage_failure_switches_to_mandatory_ram_writer() {
+        let monitor = APP_SOURCE
+            .split("if writer.capture_stopped()")
+            .nth(1)
+            .expect("runtime writer failure must be detected")
+            .split("\n                }")
+            .next()
+            .expect("runtime writer recovery block must be delimited");
+        assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
+        assert!(monitor.contains("store.reconfigure("));
+        assert!(monitor.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
+        assert!(monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)"));
+        assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
+    }
+
+    #[test]
     fn extended_writer_failure_retries_mandatory_ram_writer() {
         let fallback = APP_SOURCE
             .split("if timeshift_writer.is_none() && self.timeshift_extended_active")
@@ -11290,7 +11312,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift control helper must be delimited");
-        assert!(controls.contains("!self.timeshift_extended_active"));
+        assert!(controls.contains("!self.timeshift_extended_is_active()"));
 
         let active = APP_SOURCE
             .split("fn timeshift_is_active")
@@ -11299,7 +11321,7 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n    fn ")
             .next()
             .expect("timeshift activity helper must be delimited");
-        assert!(active.contains("!self.timeshift_extended_active"));
+        assert!(active.contains("!self.timeshift_extended_is_active()"));
         for method in ["seek_timeshift(", "seek_timeshift_start(", "seek_timeshift_live("] {
             let needle = format!("fn {method}");
             let handler = APP_SOURCE
@@ -11309,7 +11331,7 @@ mod optional_timeshift_retention_regression_tests {
                 .split("\n    fn ")
                 .next()
                 .expect("timeshift seek handler must be delimited");
-            assert!(handler.contains("if !self.timeshift_extended_active"));
+            assert!(handler.contains("if !self.timeshift_extended_is_active()"));
         }
         assert!(APP_SOURCE.contains("Pause and rewind require extended timeshift retention"));
     }
