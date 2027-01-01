@@ -5739,7 +5739,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules automatically schedule matching future DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture the DVB-C transport stream directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
