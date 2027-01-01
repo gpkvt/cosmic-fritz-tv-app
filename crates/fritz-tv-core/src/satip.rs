@@ -476,6 +476,87 @@ impl RtspSession {
     }
 }
 
+/// A pause in arrivals that is reported to the playback log.
+const RTP_PAUSE_REPORT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Reports RTP arrival pauses and skipped sequence numbers, so a stall can be
+/// told apart from a gap in what the server sent. Reordered or duplicate
+/// packets are not reported.
+#[derive(Debug, Default)]
+pub struct RtpArrivalMonitor {
+    last: Option<(u16, std::time::Instant)>,
+}
+
+impl RtpArrivalMonitor {
+    /// Record a packet that arrived at `now`. Returns a log line if it followed
+    /// a pause or skipped sequence numbers.
+    pub fn observe(&mut self, sequence: u16, now: std::time::Instant) -> Option<String> {
+        let mut notes = Vec::new();
+        if let Some((previous, at)) = self.last {
+            let pause = now.saturating_duration_since(at);
+            if pause >= RTP_PAUSE_REPORT {
+                notes.push(format!(
+                    "RTP paused for {:.1} s after sequence {previous}",
+                    pause.as_secs_f64()
+                ));
+            }
+            let skipped = sequence.wrapping_sub(previous.wrapping_add(1));
+            if skipped != 0 && skipped < 0x8000 {
+                notes.push(format!(
+                    "RTP sequence skipped {skipped} packet(s): {previous} -> {sequence}"
+                ));
+            }
+        }
+        self.last = Some((sequence, now));
+        (!notes.is_empty()).then(|| notes.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod rtp_arrival_tests {
+    use super::RtpArrivalMonitor;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn steady_arrivals_are_silent() {
+        let start = Instant::now();
+        let mut monitor = RtpArrivalMonitor::default();
+        assert_eq!(monitor.observe(10, start), None);
+        assert_eq!(monitor.observe(11, start + Duration::from_millis(20)), None);
+    }
+
+    #[test]
+    fn a_pause_is_reported_with_the_last_sequence() {
+        let start = Instant::now();
+        let mut monitor = RtpArrivalMonitor::default();
+        monitor.observe(10, start);
+        let note = monitor
+            .observe(11, start + Duration::from_millis(5_400))
+            .unwrap();
+        assert_eq!(note, "RTP paused for 5.4 s after sequence 10");
+    }
+
+    #[test]
+    fn skipped_sequence_numbers_are_counted_across_the_wrap() {
+        let start = Instant::now();
+        let mut monitor = RtpArrivalMonitor::default();
+        monitor.observe(65_534, start);
+        let note = monitor
+            .observe(2, start + Duration::from_millis(10))
+            .unwrap();
+        assert_eq!(note, "RTP sequence skipped 3 packet(s): 65534 -> 2");
+    }
+
+    #[test]
+    fn a_reordered_packet_is_not_reported_as_a_gap() {
+        let start = Instant::now();
+        let mut monitor = RtpArrivalMonitor::default();
+        monitor.observe(10, start);
+        monitor.observe(12, start + Duration::from_millis(10));
+        assert_eq!(monitor.observe(11, start + Duration::from_millis(20)), None);
+    }
+}
+
 /// A parsed RTP packet. The payload borrows the caller's receive buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RtpPacket<'a> {

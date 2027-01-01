@@ -148,3 +148,5 @@ The following earlier user requests were compared against the current source. Ke
 - [x] Playback readout keeps a fixed width for the last-frame age and the worst frame gap. Both values are zero-padded to five digits (`00040 ms`), so the row no longer jumps as the numbers change. Visual check on the device is pending.
 
 - [x] The app logs a warning when the kernel grants the RTP receive queue less than the 32 MiB requested, naming the size and `net.core.rmem_max`. Runtime check after raising the sysctl is pending.
+
+- [x] The SAT>IP log reports RTP arrival pauses of 1 s or more, with the last sequence number, and skipped sequence numbers, so stalls can be told apart from packets lost before the app reads them. Runtime data from a Disney Channel stall is pending.
