@@ -40,6 +40,15 @@ pub struct ScheduledRecording {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedLayout {
+    pub id: i64,
+    pub name: String,
+    /// Versioned JSON owned by the application layer; the store preserves it verbatim.
+    pub layout_json: String,
+    pub updated_at: i64,
+}
+
 pub struct Store {
     connection: Connection,
 }
@@ -791,6 +800,74 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Save a named layout, replacing its contents when the name already exists.
+    /// The application layer owns the versioned layout schema; validate JSON here
+    /// so corrupt state can never be written to the persistent layout table.
+    pub fn save_layout(&self, name: &str, layout_json: &str) -> Result<(), StoreError> {
+        let _: serde_json::Value = serde_json::from_str(layout_json)?;
+        self.connection.execute(
+            "INSERT INTO layouts(name, layout_json, updated_at)
+             VALUES (?1, ?2, unixepoch())
+             ON CONFLICT(name) DO UPDATE SET
+                 layout_json=excluded.layout_json,
+                 updated_at=unixepoch()",
+            params![name, layout_json],
+        )?;
+        Ok(())
+    }
+
+    /// Load saved layouts in stable alphabetical order.
+    pub fn load_layouts(&self) -> Result<Vec<SavedLayout>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, layout_json, updated_at FROM layouts ORDER BY name COLLATE NOCASE, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SavedLayout {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                layout_json: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
+    /// Load one saved layout by its unique name.
+    pub fn load_layout(&self, name: &str) -> Result<Option<SavedLayout>, StoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, name, layout_json, updated_at FROM layouts WHERE name=?1",
+                [name],
+                |row| {
+                    Ok(SavedLayout {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        layout_json: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::from)
+    }
+
+    /// Rename a saved layout without changing its stable database ID or contents.
+    pub fn rename_layout(&self, old_name: &str, new_name: &str) -> Result<bool, StoreError> {
+        let changed = self.connection.execute(
+            "UPDATE layouts SET name=?2, updated_at=unixepoch() WHERE name=?1",
+            params![old_name, new_name],
+        )?;
+        Ok(changed != 0)
+    }
+
+    /// Delete a saved layout by name.
+    pub fn delete_layout(&self, name: &str) -> Result<bool, StoreError> {
+        let deleted = self
+            .connection
+            .execute("DELETE FROM layouts WHERE name=?1", [name])?;
+        Ok(deleted != 0)
+    }
 }
 
 fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
@@ -857,6 +934,40 @@ mod tests {
     fn initializes_empty_database() {
         let store = Store::in_memory().unwrap();
         assert_eq!(store.channel_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn saved_layouts_can_be_created_loaded_renamed_and_deleted() {
+        let store = Store::in_memory().unwrap();
+        let first = r#"{"version":1,"channels":["news","sports"]}"#;
+
+        store.save_layout("Evening", first).unwrap();
+        let saved = store.load_layout("Evening").unwrap().unwrap();
+        assert_eq!(saved.name, "Evening");
+        assert_eq!(saved.layout_json, first);
+        let stable_id = saved.id;
+
+        let replacement = r#"{"version":1,"channels":["news","weather"]}"#;
+        store.save_layout("Evening", replacement).unwrap();
+        let updated = store.load_layout("Evening").unwrap().unwrap();
+        assert_eq!(updated.id, stable_id);
+        assert_eq!(updated.layout_json, replacement);
+        assert_eq!(store.load_layouts().unwrap().len(), 1);
+
+        assert!(store.rename_layout("Evening", "News").unwrap());
+        let renamed = store.load_layout("News").unwrap().unwrap();
+        assert_eq!(renamed.id, stable_id);
+        assert_eq!(renamed.layout_json, replacement);
+        assert!(store.delete_layout("News").unwrap());
+        assert!(store.load_layout("News").unwrap().is_none());
+        assert!(!store.delete_layout("News").unwrap());
+    }
+
+    #[test]
+    fn saved_layouts_reject_invalid_json() {
+        let store = Store::in_memory().unwrap();
+        assert!(store.save_layout("Broken", "{").is_err());
+        assert!(store.load_layouts().unwrap().is_empty());
     }
 
     #[test]
