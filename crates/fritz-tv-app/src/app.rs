@@ -9801,7 +9801,7 @@ async fn run_background_epg_scan(
             let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
             let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
             let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
-            let mut service_names = HashMap::<u16, String>::new();
+            let mut service_names = HashMap::<(u16, u16, u16), String>::new();
             let mut buffer = vec![0u8; 65536];
             let mut last_keepalive = Instant::now();
 
@@ -9823,8 +9823,14 @@ async fn run_background_epg_scan(
                                             fritz_tv_core::DvbService::parse_sdt_section(&section)
                                         {
                                             for service in services {
-                                                service_names
-                                                    .insert(service.service_id, service.name);
+                                                service_names.insert(
+                                                    (
+                                                        service.original_network_id,
+                                                        service.transport_stream_id,
+                                                        service.service_id,
+                                                    ),
+                                                    service.name,
+                                                );
                                             }
                                         }
                                     }
@@ -9837,7 +9843,11 @@ async fn run_background_epg_scan(
                                             for event in events {
                                                 let mut programme = event.programme;
                                                 if let Some(service_name) =
-                                                    service_names.get(&event.service_id)
+                                                    service_names.get(&(
+                                                        event.original_network_id,
+                                                        event.transport_stream_id,
+                                                        event.service_id,
+                                                    ))
                                                     && let Some(channel_name) = channel_names.get(
                                                         &normalize_epg_channel_name(service_name),
                                                     )
@@ -10020,7 +10030,7 @@ async fn run_satip_stream(
     let mut last_rtcp_lock: Option<bool> = None;
     let mut sdt_assembler = fritz_tv_core::EitSectionAssembler::for_pid(0x0011);
     let mut eit_assembler = fritz_tv_core::EitSectionAssembler::default();
-    let mut service_names = HashMap::<u16, String>::new();
+    let mut service_names = HashMap::<(u16, u16, u16), String>::new();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
     keepalive.tick().await;
     let mut rtp_watchdog = tokio::time::interval(Duration::from_secs(1));
@@ -10318,7 +10328,14 @@ async fn run_satip_stream(
                                     fritz_tv_core::DvbService::parse_sdt_section(&section)
                                 {
                                     for service in services {
-                                        service_names.insert(service.service_id, service.name);
+                                        service_names.insert(
+                                            (
+                                                service.original_network_id,
+                                                service.transport_stream_id,
+                                                service.service_id,
+                                            ),
+                                            service.name,
+                                        );
                                     }
                                 }
                             }
@@ -10330,7 +10347,11 @@ async fn run_satip_stream(
                             if let Ok(events) = fritz_tv_core::EitEvent::parse_section(&section) {
                                 for event in events {
                                     let mut programme = event.programme;
-                                    if let Some(service_name) = service_names.get(&event.service_id)
+                                    if let Some(service_name) = service_names.get(&(
+                                                        event.original_network_id,
+                                                        event.transport_stream_id,
+                                                        event.service_id,
+                                                    ))
                                         && let Some(channel_name) = channel_names
                                             .get(&normalize_epg_channel_name(service_name))
                                     {
