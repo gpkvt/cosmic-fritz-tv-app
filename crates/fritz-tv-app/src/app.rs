@@ -495,6 +495,14 @@ impl cosmic::Application for TvApp {
                 .is_ok_and(|gib| gib > 8)
         {
             timeshift_capacity_gib = "8".into();
+        } else if !timeshift_ram
+            && timeshift_capacity_gib
+                .parse::<u32>()
+                .is_ok_and(|gib| gib < 8)
+        {
+            // Migrate the former 1–16 GiB disk setting to the new 8 GiB
+            // minimum without invalidating the mandatory timeshift store.
+            timeshift_capacity_gib = "8".into();
         }
         let timeshift_store = open_timeshift_store(
             &timeshift_directory,
@@ -2192,11 +2200,14 @@ impl cosmic::Application for TvApp {
             }
             Message::ApplyTimeshiftSettings => {
                 let unlimited = self.timeshift_unlimited && !self.timeshift_ram;
-                let capacity = parse_timeshift_capacity_gib(
+                let capacity_result = parse_timeshift_capacity_gib(
                     &self.timeshift_capacity_gib,
                     self.timeshift_ram,
-                )
-                .ok();
+                );
+                let capacity = capacity_result.as_ref().ok().copied();
+                if let Err(error) = capacity_result {
+                    self.status = error;
+                }
                 if unlimited || capacity.is_some() {
                     let saved = save_timeshift_ram(self.timeshift_ram)
                         .and_then(|_| save_timeshift_unlimited(unlimited))
