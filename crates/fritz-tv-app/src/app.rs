@@ -1330,7 +1330,7 @@ impl cosmic::Application for TvApp {
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_enabled).then_some(Message::TogglePlaybackPause)),
+                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_active).then_some(Message::TogglePlaybackPause)),
                     if self.playback_paused { "Resume playback" } else { "Pause playback" },
                 ))
                 .push(playbar_tooltip(
@@ -1880,7 +1880,7 @@ impl cosmic::Application for TvApp {
             Message::TogglePlaybackPause => {
                 if self.playback_active
                     && !self.recording_playback_active
-                    && !self.timeshift_extended_enabled
+                    && !self.timeshift_extended_active
                 {
                     self.status = "Pause and rewind require extended timeshift retention. The mandatory 3-second live delay remains active.".into();
                 } else if self.playback_active {
@@ -4626,7 +4626,7 @@ impl TvApp {
     }
 
     fn timeshift_is_active(&self) -> bool {
-        if !self.timeshift_extended_enabled || !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_active || !self.playback_active || self.recording_playback_active {
             return false;
         }
         if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
