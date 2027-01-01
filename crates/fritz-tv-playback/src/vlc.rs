@@ -262,6 +262,63 @@ mod callback_pool_tests {
     }
 }
 
+#[cfg(test)]
+mod callback_diagnostics_tests {
+    use super::{SharedVideo, PublishedFrame, video_display, video_lock, video_unlock};
+    use crate::AlignedBuffer;
+    use std::ffi::c_void;
+    use std::sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, Ordering}};
+
+    fn shared_video() -> Arc<SharedVideo> {
+        Arc::new(SharedVideo {
+            buffers: Mutex::new((0..3).map(|_| Arc::new(RwLock::new(AlignedBuffer::zeroed(256)))).collect()),
+            discard_buffer: Arc::new(RwLock::new(AlignedBuffer::zeroed(256))),
+            width: AtomicU64::new(2),
+            height: AtomicU64::new(2),
+            stride: AtomicU64::new(8),
+            published: Mutex::new(PublishedFrame::default()),
+            decoded_frames: AtomicU64::new(0),
+            published_frames: AtomicU64::new(0),
+            dropped_frames: AtomicU64::new(0),
+        })
+    }
+
+    #[test]
+    fn callback_counters_track_published_frames() {
+        let shared = shared_video();
+        let opaque = Arc::as_ptr(&shared) as *mut c_void;
+        let mut plane = std::ptr::null_mut();
+        let picture = unsafe { video_lock(opaque, &mut plane) };
+        assert!(!picture.is_null());
+        assert!(!plane.is_null());
+        unsafe {
+            video_unlock(opaque, picture, std::ptr::null());
+            video_display(opaque, picture);
+        }
+        assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.published_frames.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn callback_counters_track_frames_discarded_when_pool_is_busy() {
+        let shared = shared_video();
+        let retained: Vec<_> = shared.buffers.lock().unwrap().iter().cloned().collect();
+        let opaque = Arc::as_ptr(&shared) as *mut c_void;
+        let mut plane = std::ptr::null_mut();
+        let picture = unsafe { video_lock(opaque, &mut plane) };
+        assert!(!picture.is_null());
+        unsafe {
+            video_unlock(opaque, picture, std::ptr::null());
+            video_display(opaque, picture);
+        }
+        assert_eq!(shared.decoded_frames.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.published_frames.load(Ordering::Relaxed), 0);
+        assert_eq!(shared.dropped_frames.load(Ordering::Relaxed), 1);
+        drop(retained);
+    }
+}
+
 type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
 type UnlockCallback =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
