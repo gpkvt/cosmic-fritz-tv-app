@@ -359,6 +359,7 @@ pub struct TvApp {
     rebuffering_active: bool,
     last_video_decoded_frames: u64,
     last_recovery_attempt: Option<Instant>,
+    playlist_restart_attempts: u8,
     satip_log: Arc<Mutex<Vec<String>>>,
     fritzbox_address: String,
     fritzbox_username: String,
@@ -608,6 +609,7 @@ impl cosmic::Application for TvApp {
             rebuffering_active: false,
             last_video_decoded_frames: 0,
             last_recovery_attempt: None,
+            playlist_restart_attempts: 0,
             satip_log: Arc::new(Mutex::new(Vec::new())),
             fritzbox_address: load_fritzbox_address(),
             fritzbox_username: String::new(),
@@ -3228,6 +3230,9 @@ impl cosmic::Application for TvApp {
                     self.rebuffering_active = false;
                     self.last_video_decoded_frames = 0;
                     self.last_recovery_attempt = None;
+                    if !reconnecting {
+                        self.playlist_restart_attempts = 0;
+                    }
                     if let Ok(mut quality) = self.satip_quality.lock() {
                         *quality = None;
                     }
@@ -3481,7 +3486,13 @@ impl cosmic::Application for TvApp {
                                         );
                                     }
                                     Err(error) => {
-                                        self.playback_active = false;
+                                        let is_satip = parsed_url
+                                            .as_ref()
+                                            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                                        self.playback_active = reconnecting && !is_satip;
+                                        if self.playback_active {
+                                            self.last_recovery_attempt = Some(Instant::now());
+                                        }
                                         self.status = format!("Could not play {}: {error}", channel.name);
                                     }
                                 }
@@ -4033,9 +4044,17 @@ impl cosmic::Application for TvApp {
                     // Keep the one-second housekeeping subscription alive for
                     // SAT>IP. Otherwise an engine error disables the very tick
                     // that must schedule reconnection.
-                    self.playback_active = satip_selected;
+                    let recording_failed = self.recording_playback_active;
+                    let playlist_selected = !recording_failed
+                        && self.selected_channel_page == Some(Page::Tv)
+                        && self.selected_channel.is_some()
+                        && !satip_selected;
+                    self.playback_active = satip_selected || playlist_selected;
                     self.satip_engine_failed = satip_selected;
                     self.recording_playback_active = false;
+                    if playlist_selected {
+                        self.last_recovery_attempt = Some(Instant::now());
+                    }
                     if satip_selected {
                         self.last_video_decode_progress_at =
                             Some(Instant::now() - Duration::from_secs(8));
@@ -4050,6 +4069,10 @@ impl cosmic::Application for TvApp {
                     }
                     if let Some(player) = self.player.as_mut() {
                         let _ = player.stop();
+                    }
+                    if playlist_selected && self.playlist_restart_attempts >= 3 {
+                        self.playback_active = false;
+                        self.status = "Automatic playback restart limit reached; select the channel again to retry.".into();
                     }
                 }
                 if let Some((_, url, started)) = self.favorite_right_press.clone()
@@ -4284,6 +4307,37 @@ impl cosmic::Application for TvApp {
                     // afterwards so a failed reconnect cannot trigger a tight loop.
                     self.last_recovery_attempt = Some(Instant::now());
                     return task;
+                }
+
+                let playlist_restart = self.selected_channel.and_then(|index| {
+                    let eligible = self.playback_active
+                        && !self.playback_paused
+                        && !self.recording_playback_active
+                        && !self.satip_engine_failed
+                        && self.selected_channel_page == Some(Page::Tv)
+                        && self.player.as_ref().is_some_and(|player| !player.is_plugin_active())
+                        && self.last_recovery_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(5));
+                    eligible.then_some(index)
+                });
+                if let Some(index) = playlist_restart {
+                    if self.playlist_restart_attempts >= 3 {
+                        self.playback_active = false;
+                        self.status = "Automatic playback restart limit reached; select the channel again to retry.".into();
+                    } else {
+                        self.playlist_restart_attempts = self.playlist_restart_attempts.saturating_add(1);
+                        let attempt = self.playlist_restart_attempts;
+                        let channel_name = self.tv_channels.get(index)
+                            .map(|channel| channel.name.as_str())
+                            .unwrap_or("selected channel");
+                        self.status = format!("Playlist playback stopped; restarting {channel_name} (attempt {attempt}/3)…");
+                        self.log_entries.push(format!(
+                            "{}  Playlist playback restart {attempt}/3 for channel {channel_name}.",
+                            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                        ));
+                        let task = self.update(Message::ReconnectChannel(Page::Tv, index));
+                        self.last_recovery_attempt = Some(Instant::now());
+                        return task;
+                    }
                 }
 
                 if let Some(player) = &self.player {
