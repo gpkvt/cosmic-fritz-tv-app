@@ -2715,9 +2715,9 @@ impl cosmic::Application for TvApp {
                 }
             }
             Message::ScheduleRecording(index, pre_roll_seconds) => {
-                if pre_roll_seconds != 900 {
+                if pre_roll_seconds != RECORDING_PRE_ROLL_SECONDS {
                     self.status =
-                        "Scheduled recordings use a 15-minute pre-roll and 30-minute post-roll."
+                        "Scheduled recordings use a 5-minute pre-roll and 10-minute post-roll."
                             .into();
                 } else if let Some(programme) = self.programmes.get(index).cloned() {
                     let now = chrono::Utc::now().timestamp();
@@ -2870,8 +2870,8 @@ impl cosmic::Application for TvApp {
                                     raw_url,
                                     starts_at: programme.start,
                                     ends_at: programme.end,
-                                    pre_roll_seconds: 300,
-                                    post_roll_seconds: 600,
+                                    pre_roll_seconds: RECORDING_PRE_ROLL_SECONDS,
+                                    post_roll_seconds: RECORDING_POST_ROLL_SECONDS,
                                     status: "pending".into(),
                                     recording_path: None,
                                     error: None,
@@ -5713,7 +5713,7 @@ impl TvApp {
         } else {
             content = content.push(widget::scrollable(upcoming_rows).height(Length::Fill));
         }
-        content.push(widget::text::caption("Series rules automatically schedule matching future DVB-C programmes with a 15-minute pre-roll and 30-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
+        content.push(widget::text::caption("Series rules automatically schedule matching future DVB-C programmes with a 5-minute pre-roll and 10-minute post-roll. Keep the app running for capture; recordings require a spare FRITZ!Box tuner. Manual recordings capture SAT>IP directly without transcoding."))
             .spacing(12).height(Length::Fill).into()
     }
 
@@ -6541,7 +6541,7 @@ impl TvApp {
                                 )
                                 .push(
                                     widget::button::text("● Rec")
-                                        .on_press(Message::ScheduleRecording(programme_index, 900)),
+                                        .on_press(Message::ScheduleRecording(programme_index, RECORDING_PRE_ROLL_SECONDS)),
                                 )
                                 .spacing(4)
                                 .into()
