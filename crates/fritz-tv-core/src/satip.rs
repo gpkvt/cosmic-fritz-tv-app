@@ -382,9 +382,12 @@ impl RtspSession {
     /// Change channels inside the existing SAT>IP session with PLAY.
     /// The SAT>IP specification explicitly supports this without a new SETUP.
     pub async fn play_channel(&self, params: &DvbCParams) -> Result<(), SatIpError> {
-        let mut control = timeout(self.target.timeout, TcpStream::connect(self.target.server))
-            .await
-            .map_err(|_| SatIpError::Timeout)??;
+        // A channel change is part of the existing SETUP session. Keep it on
+        // the same persistent RTSP control connection as PLAY and OPTIONS;
+        // some SAT>IP servers (notably FRITZ!Box) do not refresh a session
+        // when an in-session request is sent on a new, immediately closed TCP
+        // connection.
+        let mut control = self.control.lock().await;
         let query = params
             .satip_uri(self.target.server)
             .query()
@@ -393,11 +396,24 @@ impl RtspSession {
         let uri = format!("{}?{query}", self.stream_uri());
         let cseq = self.cseq.fetch_add(1, Ordering::Relaxed) + 1;
         let req = format!(
-            "PLAY {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nSession: {}\r\nConnection: close\r\n\r\n",
+            "PLAY {uri} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nSession: {}\\r\\n\\r\\n",
             self.session_id
         );
-        let response = exchange(&mut control, &req, self.target.timeout).await?;
-        ensure_ok(&response)
+        let response = timeout(
+            self.target.timeout,
+            exchange(&mut control, &req, self.target.timeout),
+        )
+        .await
+        .map_err(|_| SatIpError::Timeout)??;
+        ensure_ok(&response)?;
+        if let Some(response_cseq) =
+            header(&response, "CSeq").filter(|value| value.parse::<u32>().ok() != Some(cseq))
+        {
+            return Err(SatIpError::Protocol(format!(
+                "channel-change CSeq mismatch: sent {cseq}, received {response_cseq}"
+            )));
+        }
+        Ok(())
     }
 
     pub async fn teardown(&mut self) -> Result<(), SatIpError> {
