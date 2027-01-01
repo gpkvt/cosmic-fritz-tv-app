@@ -1035,6 +1035,11 @@ impl cosmic::Application for TvApp {
                     widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
                     "Open Teletext",
                 ));
+                let left = left.push(playbar_tooltip(
+                    widget::button::text(if self.video_auto_crop { "Crop on" } else { "Crop off" })
+                        .on_press(Message::VideoAutoCropToggled(!self.video_auto_crop)),
+                    "Crop black bars automatically",
+                ));
                 let left = if let Some(status) = self.timeshift_status_text() {
                     left.push(widget::text::caption(status))
                 } else {
@@ -1415,6 +1420,11 @@ impl cosmic::Application for TvApp {
             controls = controls.push(playbar_tooltip(
                 widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
                 "Open Teletext",
+            ));
+            controls = controls.push(playbar_tooltip(
+                widget::button::text(if self.video_auto_crop { "Crop on" } else { "Crop off" })
+                    .on_press(Message::VideoAutoCropToggled(!self.video_auto_crop)),
+                "Crop black bars automatically",
             ));
             if let Some(status) = self.timeshift_status_text() {
                 controls = controls.push(widget::text::caption(status));
@@ -7117,15 +7127,6 @@ impl TvApp {
                         widget::slider(1.0..=2.0, self.video_zoom, Message::VideoZoomChanged)
                             .width(Length::Fill),
                     )
-                    .align_y(Alignment::Center),
-            )
-            .push(
-                widget::row::with_capacity(2)
-                    .push(
-                        widget::checkbox(self.video_auto_crop)
-                            .on_toggle(Message::VideoAutoCropToggled),
-                    )
-                    .push(widget::text::body("Crop black bars automatically"))
                     .align_y(Alignment::Center),
             )
             .push(
