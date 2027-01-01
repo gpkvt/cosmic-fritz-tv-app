@@ -881,7 +881,7 @@ impl TimeshiftWriter {
                                     }
                                     worker_storage_failed.store(true, std::sync::atomic::Ordering::Release);
                                     worker_stopped.store(true, std::sync::atomic::Ordering::Release);
-                                    break;
+                                    return;
                                 }
                             }
                         } else if chunk.discontinuity_before {
