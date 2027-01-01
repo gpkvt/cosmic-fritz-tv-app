@@ -88,6 +88,35 @@ fn advance_first_tune_timing(
     (timing, lines, complete || expired)
 }
 
+/// The mandatory live delay. Within it the viewer is simply live, so the
+/// status shows no offset.
+const LIVE_DELAY_SECONDS: u64 = 3;
+
+fn clock_text(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Status text for the timeshift position. Only a real rewind shows its offset
+/// from live; the built-in live delay is not shown to the viewer.
+fn timeshift_position_label(buffered: u64, behind: u64) -> String {
+    if behind <= LIVE_DELAY_SECONDS {
+        format!("BUFFER {}", clock_text(buffered))
+    } else {
+        format!(
+            "BUFFER {}  ·  −{} LIVE",
+            clock_text(buffered),
+            clock_text(behind)
+        )
+    }
+}
+
 /// Which channels the list shows. Cycled from the toolbar button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ChannelFilter {
@@ -5045,33 +5074,19 @@ impl TvApp {
         if !self.timeshift_is_active() {
             return None;
         }
-        let format = |seconds: u64| {
-            let hours = seconds / 3600;
-            let minutes = (seconds % 3600) / 60;
-            let seconds = seconds % 60;
-            if hours > 0 {
-                format!("{hours}:{minutes:02}:{seconds:02}")
-            } else {
-                format!("{minutes:02}:{seconds:02}")
-            }
-        };
         if let Some((offset, oldest, live, bitrate)) =
             self.player.as_ref().and_then(Player::timeshift_progress)
         {
             let buffered = live.saturating_sub(oldest).saturating_mul(8) / bitrate.max(1);
             let behind = live.saturating_sub(offset).saturating_mul(8) / bitrate.max(1);
-            return Some(format!(
-                "BUFFER {}  ·  −{} LIVE",
-                format(buffered),
-                format(behind)
-            ));
+            return Some(timeshift_position_label(buffered, behind));
         }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor.lock().ok().and_then(|slot| {
             slot.as_ref().map(|cursor| {
                 let buffered = cursor.buffered_seconds(bitrate);
                 let behind = cursor.behind_live_seconds(bitrate);
-                format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind))
+                timeshift_position_label(buffered, behind)
             })
         })
     }
@@ -12240,6 +12255,29 @@ mod first_tune_timing_tests {
             Some(
                 "First tune: timing stopped after 60 s (RTP not seen, timeshift write not seen, first frame not seen)"
             )
+        );
+    }
+}
+
+#[cfg(test)]
+mod timeshift_label_tests {
+    use super::timeshift_position_label;
+
+    #[test]
+    fn the_mandatory_live_delay_is_not_shown_as_an_offset() {
+        assert_eq!(timeshift_position_label(44, 3), "BUFFER 00:44");
+        assert_eq!(timeshift_position_label(44, 0), "BUFFER 00:44");
+    }
+
+    #[test]
+    fn a_real_rewind_still_shows_its_offset() {
+        assert_eq!(
+            timeshift_position_label(44, 4),
+            "BUFFER 00:44  ·  −00:04 LIVE"
+        );
+        assert_eq!(
+            timeshift_position_label(3_700, 125),
+            "BUFFER 1:01:40  ·  −02:05 LIVE"
         );
     }
 }
