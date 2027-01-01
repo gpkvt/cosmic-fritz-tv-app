@@ -890,6 +890,7 @@ mod tests {
         let mut cursor = TimeshiftCursor::at_oldest(store.clone()).unwrap();
         assert_eq!(cursor.read_next(188).unwrap().unwrap(), vec![1; 188]);
         store.clear().unwrap();
+        assert_eq!(cursor.offset(), 0);
         assert!(cursor.read_next(188).unwrap().is_none());
         assert_eq!(cursor.offset(), 0);
         store.append(&[2; 188]).unwrap();
