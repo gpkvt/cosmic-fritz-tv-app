@@ -691,6 +691,7 @@ struct WriterQueue {
     chunks: Mutex<VecDeque<TimeshiftChunk>>,
     ready: Condvar,
     capacity: usize,
+    dropped_chunks: std::sync::atomic::AtomicU64,
     shutdown: std::sync::atomic::AtomicBool,
 }
 
@@ -700,16 +701,24 @@ impl WriterQueue {
             chunks: Mutex::new(VecDeque::with_capacity(capacity)),
             ready: Condvar::new(),
             capacity,
+            dropped_chunks: std::sync::atomic::AtomicU64::new(0),
             shutdown: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     /// Keep the newest bounded window. Returns false only when the queue lock
     /// is contended; when full, the oldest not-yet-written chunk is evicted.
+    fn dropped_chunks(&self) -> u64 {
+        self.dropped_chunks.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn try_push_latest(&self, chunk: TimeshiftChunk) -> Result<bool, TimeshiftError> {
         let mut chunks = match self.chunks.try_lock() {
             Ok(chunks) => chunks,
-            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::WouldBlock) => {
+                self.dropped_chunks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok(false);
+            },
             Err(TryLockError::Poisoned(_)) => return Err(TimeshiftError::Poisoned),
         };
         if self.shutdown.load(std::sync::atomic::Ordering::Acquire) {
@@ -717,6 +726,7 @@ impl WriterQueue {
         }
         if chunks.len() == self.capacity {
             chunks.pop_front();
+            self.dropped_chunks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         chunks.push_back(chunk);
         drop(chunks);
@@ -882,6 +892,10 @@ impl TimeshiftWriter {
         }
         self.queue
             .try_push_latest((sequence, transport_bytes.to_vec()))
+    }
+
+    pub fn dropped_chunks(&self) -> u64 {
+        self.queue.dropped_chunks()
     }
 
     pub fn capture_stopped(&self) -> bool {
