@@ -10433,7 +10433,8 @@ async fn run_satip_stream(
                 // worker. A slow disk or full queue never blocks RTP reception;
                 // missing chunks remain local discontinuities and do not erase
                 // previously captured rewind history.
-                if let Some(writer) = timeshift_writer.clone() {
+                let mut stopped_writer_error = None;
+                if let Some(writer) = &timeshift_writer {
                     // Store the MPEG-TS payloads in RTP sequence order rather
                     // than UDP arrival order. A gap drops only missing payloads;
                     // already-retained rewind history remains available.
@@ -10480,46 +10481,50 @@ async fn run_satip_stream(
                             reported_timeshift_error = current_error.clone();
                         }
                         if writer.capture_stopped() {
-                            let reason = current_error.unwrap_or_else(|| "writer stopped unexpectedly".into());
-                            if timeshift_extended_runtime_active.load(Ordering::Acquire) {
-                                match store.reconfigure_detached(
-                                    "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
-                                    188 * 70_000,
-                                    2,
-                                ) {
-                                    Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
-                                        Ok(fallback_writer) => {
-                                            timeshift_writer = Some(fallback_writer);
-                                            timeshift_extended_runtime_active.store(false, Ordering::Release);
-                                            let message = format!(
-                                                "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
-                                            );
-                                            if let Ok(mut entries) = satip_log.lock() {
-                                                entries.push(message.clone());
-                                            }
-                                            if let Ok(mut slot) = progress.lock() {
-                                                *slot = Some(message);
-                                            }
-                                            reported_timeshift_error = None;
-                                        }
-                                        Err(error) => {
-                                            return Err(format!(
-                                                "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
-                                            ));
-                                        }
-                                    },
-                                    Err(error) => {
-                                        return Err(format!(
-                                            "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
-                                        ));
+                            stopped_writer_error = Some(
+                                current_error.unwrap_or_else(|| "writer stopped unexpectedly".into())
+                            );
+                        }
+                    }
+                }
+                if let Some(reason) = stopped_writer_error {
+                    if timeshift_extended_runtime_active.load(Ordering::Acquire) {
+                        match store.reconfigure_detached(
+                            "/dev/shm/cosmic-fritz-tv-timeshift-mandatory",
+                            188 * 70_000,
+                            2,
+                        ) {
+                            Ok(()) => match TimeshiftWriter::spawn(store.clone(), 2048) {
+                                Ok(fallback_writer) => {
+                                    timeshift_writer = Some(fallback_writer);
+                                    timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                    let message = format!(
+                                        "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
+                                    );
+                                    if let Ok(mut entries) = satip_log.lock() {
+                                        entries.push(message.clone());
                                     }
+                                    if let Ok(mut slot) = progress.lock() {
+                                        *slot = Some(message);
+                                    }
+                                    reported_timeshift_error = None;
                                 }
-                            } else {
+                                Err(error) => {
+                                    return Err(format!(
+                                        "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
+                                    ));
+                                }
+                            },
+                            Err(error) => {
                                 return Err(format!(
-                                    "Mandatory 3-second timeshift writer stopped: {reason}"
+                                    "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
                                 ));
                             }
                         }
+                    } else {
+                        return Err(format!(
+                            "Mandatory 3-second timeshift writer stopped: {reason}"
+                        ));
                     }
                 }
                 for ts_packet in transport_stream.as_chunks::<188>().0.iter() {
