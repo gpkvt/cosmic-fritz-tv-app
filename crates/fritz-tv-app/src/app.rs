@@ -9155,6 +9155,54 @@ mod favorite_right_hold_regression_tests {
         assert!(completed.is_none());
         assert!(pending.is_none());
     }
+
+    #[test]
+    fn release_after_timer_completion_cannot_toggle_the_same_hold_twice() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+        let completed = complete_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started,
+            started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+        assert!(completed.is_some());
+
+        let released = release_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started + FAVORITE_RIGHT_HOLD_DURATION + Duration::from_millis(10),
+        );
+
+        assert!(released.is_none());
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn delayed_timer_after_a_short_release_cannot_toggle_the_cancelled_hold() {
+        let started = Instant::now();
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", started);
+        let released = release_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started + Duration::from_millis(100),
+        );
+        assert!(released.is_none());
+
+        let delayed = complete_favorite_right_hold(
+            &mut pending,
+            Page::Tv,
+            "https://example.com/channel",
+            started,
+            started + FAVORITE_RIGHT_HOLD_DURATION,
+        );
+
+        assert!(delayed.is_none());
+        assert!(pending.is_none());
+    }
 }
 
 #[cfg(test)]
