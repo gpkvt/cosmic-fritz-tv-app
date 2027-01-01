@@ -175,7 +175,6 @@ impl TimeshiftStore {
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        let previous_directory = state.directory.clone();
         state.generation = state.generation.wrapping_add(1);
         state.current = None;
         state.current_length = 0;
@@ -183,22 +182,11 @@ impl TimeshiftStore {
         state.next_offset = 0;
         state.segments.clear();
         state.random_access_offsets.clear();
-        state.directory = directory.clone();
+        state.directory = directory;
         state.segment_bytes = segment_bytes;
         state.max_segments = max_segments;
         state.unlimited = false;
         reset_store_state(&mut state)?;
-        drop(state);
-        if previous_directory != directory {
-            // Old storage cleanup is deliberately detached from the live
-            // receive path. Failure to clean an unavailable/full filesystem
-            // must not delay the mandatory RAM writer.
-            let _ = std::thread::Builder::new()
-                .name("fritz-tv-timeshift-old-store-cleanup".into())
-                .spawn(move || {
-                    let _ = remove_segment_files(&previous_directory);
-                });
-        }
         Ok(())
     }
 
@@ -1004,15 +992,16 @@ mod tests {
         let fallback_dir = temp_dir();
         let store = TimeshiftStore::open(&first_dir, 188 * 2, 2).unwrap();
         store.append(&[1; 188]).unwrap();
-        let sentinel = first_dir.join("keep.txt");
-        fs::write(&sentinel, b"not a timeshift segment").unwrap();
-        assert!(segment_path(&first_dir, 0).exists());
+        let old_segment = segment_path(&first_dir, 0);
+        assert!(old_segment.exists());
 
         store
             .reconfigure_detached(&fallback_dir, 188 * 70_000, 2)
             .unwrap();
 
-        assert!(sentinel.exists());
+        // The old filesystem is intentionally untouched by emergency
+        // fallback; stale files can be cleaned on a later normal reconfigure.
+        assert!(old_segment.exists());
         assert_eq!(store.window().unwrap().live_offset, 0);
         store.append(&[2; 188]).unwrap();
         let mut output = vec![0; 188];
