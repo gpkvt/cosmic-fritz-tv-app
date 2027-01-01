@@ -8,8 +8,9 @@ use std::{
     collections::VecDeque,
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom},
     os::unix::ffi::OsStrExt,
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, TryLockError},
 };
@@ -71,6 +72,10 @@ struct State {
 #[derive(Clone)]
 pub struct TimeshiftStore {
     state: Arc<Mutex<State>>,
+    // Serialises disk writers with resets that may delete or truncate segment
+    // files. Playback readers never take this gate; it is always acquired
+    // before the state lock.
+    io_gate: Arc<Mutex<()>>,
 }
 
 impl TimeshiftStore {
@@ -121,7 +126,13 @@ impl TimeshiftStore {
         };
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
+            io_gate: Arc::new(Mutex::new(())),
         })
+    }
+
+    /// Acquire the writer/reset gate. Lock order is always io_gate, then state.
+    fn lock_io(&self) -> Result<std::sync::MutexGuard<'_, ()>, TimeshiftError> {
+        self.io_gate.lock().map_err(|_| TimeshiftError::Poisoned)
     }
 
     /// Return currently available bytes on the filesystem containing a path.
@@ -171,6 +182,7 @@ impl TimeshiftStore {
         }
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         // Keep the logical stream offset monotonic. Playback cursors in both
         // engines may still hold offsets from the old ring; moving the new
@@ -225,6 +237,7 @@ impl TimeshiftStore {
         }
         let directory = directory.as_ref().to_path_buf();
         fs::create_dir_all(&directory)?;
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         if state.directory == directory
             && state.segment_bytes == segment_bytes
@@ -272,54 +285,78 @@ impl TimeshiftStore {
                 "append length must contain complete 188-byte TS packets",
             ));
         }
-        let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
-        if state.generation != generation {
-            return Err(TimeshiftError::StaleSession);
+        // Resets and generation changes take the I/O gate, so the generation
+        // checked here stays valid for the whole append. That lets the state
+        // lock be released around disk I/O.
+        let _io = self.lock_io()?;
+        {
+            let state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+            if state.generation != generation {
+                return Err(TimeshiftError::StaleSession);
+            }
         }
 
         let original = bytes.len() as u64;
         while !bytes.is_empty() {
-            let needs_new_segment =
-                state.current.is_none() || state.current_length == state.segment_bytes;
-            if needs_new_segment {
-                let slot = if state.current.is_none() {
-                    state.current_slot
-                } else if state.unlimited {
-                    state.current_slot
-                        .checked_add(1)
-                        .ok_or(TimeshiftError::SegmentIndexExhausted)?
-                } else {
-                    (state.current_slot + 1) % state.max_segments
-                };
-                let path = segment_path(&state.directory, slot);
-                let file = OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .read(true)
-                    .truncate(true)
-                    .open(path)?;
-                state.current_slot = slot;
-                state.current_length = 0;
-                state.current = Some(file);
-                if !state.unlimited
-                    && let Some(pos) = state
-                        .segments
-                        .iter()
-                        .position(|segment| segment.slot == slot)
-                {
-                    state.segments.remove(pos);
+            // Phase 1 (state lock): rotate segments when needed and choose the
+            // file position for this chunk. The handle is a duplicate, so the
+            // state lock is not held during I/O.
+            let (file, write_offset, take, base_offset) = {
+                let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
+                let needs_new_segment =
+                    state.current.is_none() || state.current_length == state.segment_bytes;
+                if needs_new_segment {
+                    let slot = if state.current.is_none() {
+                        state.current_slot
+                    } else if state.unlimited {
+                        state.current_slot
+                            .checked_add(1)
+                            .ok_or(TimeshiftError::SegmentIndexExhausted)?
+                    } else {
+                        (state.current_slot + 1) % state.max_segments
+                    };
+                    let path = segment_path(&state.directory, slot);
+                    let file = OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .read(true)
+                        .truncate(true)
+                        .open(path)?;
+                    state.current_slot = slot;
+                    state.current_length = 0;
+                    state.current = Some(file);
+                    if !state.unlimited
+                        && let Some(pos) = state
+                            .segments
+                            .iter()
+                            .position(|segment| segment.slot == slot)
+                    {
+                        state.segments.remove(pos);
+                    }
+                    let segment_start = state.next_offset;
+                    state.segments.push_back(Segment {
+                        slot,
+                        start: segment_start,
+                        length: 0,
+                    });
                 }
-                let segment_start = state.next_offset;
-                state.segments.push_back(Segment {
-                    slot,
-                    start: segment_start,
-                    length: 0,
-                });
-            }
 
-            let remaining = state.segment_bytes - state.current_length;
-            let take = (bytes.len() as u64).min(remaining) as usize;
-            let base_offset = state.next_offset;
+                let remaining = state.segment_bytes - state.current_length;
+                let take = (bytes.len() as u64).min(remaining) as usize;
+                let file = state
+                    .current
+                    .as_ref()
+                    .expect("segment opened above")
+                    .try_clone()?;
+                (file, state.current_length, take, state.next_offset)
+            };
+
+            // Phase 2 (no state lock): disk I/O. Readers only see committed
+            // bytes, so a slow disk cannot block a playback read.
+            file.write_all_at(&bytes[..take], write_offset)?;
+
+            // Phase 3 (state lock): publish the bytes written above.
+            let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
             for (index, packet) in bytes[..take]
                 .as_chunks::<{ TS_PACKET_SIZE as usize }>()
                 .0
@@ -335,12 +372,6 @@ impl TimeshiftStore {
                     }
                 }
             }
-
-            let write_offset = state.current_length;
-            let file = state.current.as_mut().expect("segment opened above");
-            file.seek(SeekFrom::Start(write_offset))?;
-            file.write_all(&bytes[..take])?;
-            file.flush()?;
             state.current_length += take as u64;
             state.next_offset += take as u64;
             let current_length = state.current_length;
@@ -444,6 +475,7 @@ impl TimeshiftStore {
 
     /// Start a new channel session, invalidating all older writer handles.
     fn begin_session(&self) -> Result<u64, TimeshiftError> {
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         state.generation = state.generation.wrapping_add(1);
         reset_store_state(&mut state)?;
@@ -453,6 +485,7 @@ impl TimeshiftStore {
     /// Start a new capture generation while retaining the existing ring
     /// contents and current segment position.
     fn advance_session_preserving_history(&self) -> Result<u64, TimeshiftError> {
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         state.generation = state.generation.wrapping_add(1);
         Ok(state.generation)
@@ -462,6 +495,7 @@ impl TimeshiftStore {
     /// Existing cursors clamp to the new oldest offset; the logical offset stays
     /// monotonic so playback can rebuild the mandatory delayed window.
     fn reset_after_writer_gap(&self) -> Result<(), TimeshiftError> {
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         state.current = None;
         state.current_length = 0;
@@ -474,6 +508,7 @@ impl TimeshiftStore {
 
     /// Clear the ring and invalidate all existing writer handles.
     pub fn clear(&self) -> Result<(), TimeshiftError> {
+        let _io = self.lock_io()?;
         let mut state = self.state.lock().map_err(|_| TimeshiftError::Poisoned)?;
         state.generation = state.generation.wrapping_add(1);
         reset_store_state(&mut state)
@@ -980,6 +1015,23 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("fritz-tv-timeshift-{id}"))
+    }
+
+    #[test]
+    fn readers_do_not_wait_for_the_writer_gate() {
+        let dir = temp_dir();
+        let store = TimeshiftStore::open(&dir, 188 * 4, 4).unwrap();
+        store.append(&[0x47; 188 * 2]).unwrap();
+        // Hold the gate a writer would use during disk I/O. Reads and window
+        // queries must still complete, so playback is not blocked by writes.
+        let _writer_gate = store.lock_io().unwrap();
+        let window = store.window().unwrap();
+        assert_eq!(window.live_offset, 188 * 2);
+        let mut output = [0u8; 188];
+        assert_eq!(store.read_at(0, &mut output).unwrap(), 188);
+        assert_eq!(output[0], 0x47);
+        drop(_writer_gate);
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
