@@ -3513,8 +3513,10 @@ impl cosmic::Application for TvApp {
                                         let is_satip = parsed_url
                                             .as_ref()
                                             .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
-                                        self.playback_active = reconnecting && !is_satip;
-                                        if self.playback_active {
+                                        let recoverable_playlist =
+                                            target_page == Page::Tv && !is_satip;
+                                        self.playback_active = recoverable_playlist;
+                                        if recoverable_playlist {
                                             self.last_recovery_attempt = Some(Instant::now());
                                         }
                                         self.playlist_restart_started_at = None;
