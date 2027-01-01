@@ -4,19 +4,23 @@ mod graphic_eq;
 pub use graphic_eq::{GRAPHIC_EQ_BANDS_HZ, GraphicEqPlugin, GraphicEqSettings};
 mod engine_api;
 mod engine_registry;
-pub use engine_registry::{EngineConnection, EnginePipelinePlan, EngineProcessorRegistry, EngineRegistry};
+pub use engine_registry::{
+    EngineConnection, EnginePipelinePlan, EngineProcessorRegistry, EngineRegistry,
+};
 mod engine_host;
 pub use engine_host::{EngineHost, EnginePipelineHost, EnginePipelineSession, HostedEngineSession};
 mod engine_vlc;
 pub use engine_vlc::VlcEnginePlugin;
 #[cfg(feature = "gstreamer")]
 mod engine_gstreamer;
+pub use engine_api::{
+    AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput, EngineOutputKind,
+    EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin,
+    EngineProcessorPlugin, EngineProcessorSession, EngineSession, ProcessorSink, PublishResult,
+    QueuedProcessorPlugin, QueuedProcessorSink, TextSegment, cancellation_requested,
+};
 #[cfg(feature = "gstreamer")]
 pub use engine_gstreamer::GStreamerEnginePlugin;
-pub use engine_api::{
-    AudioChunk, AudioFormat, EngineCapabilities, EngineInput, EngineOutput,
-    EngineOutputKind, EngineOutputProcessor, EngineOutputRouter, EngineOutputSink, EnginePlugin, EngineProcessorPlugin, EngineProcessorSession, EngineSession, ProcessorSink, QueuedProcessorPlugin, QueuedProcessorSink, PublishResult, TextSegment, cancellation_requested,
-};
 pub mod recording;
 pub use recording::RecordingCursor;
 pub mod timeshift;
@@ -234,7 +238,6 @@ fn count_pad_buffers(pad: &gst::Pad, counter: Arc<AtomicU64>) {
         gst::PadProbeReturn::Ok
     });
 }
-
 
 fn count_appsink_buffers(
     pad: &gst::Pad,
@@ -462,7 +465,9 @@ impl TsInput {
     pub fn flush(&self) -> Result<(), PlaybackError> {
         self.pipeline.send_event(gst::event::FlushStart::new());
         if !self.pipeline.send_event(gst::event::FlushStop::new(true)) {
-            return Err(PlaybackError::Stream("GStreamer rejected transport-stream flush".into()));
+            return Err(PlaybackError::Stream(
+                "GStreamer rejected transport-stream flush".into(),
+            ));
         }
         Ok(())
     }
@@ -564,7 +569,8 @@ impl Player {
         self.stop_vlc_plugin();
         self.using_vlc = false;
         let mut registry = EngineRegistry::new();
-        registry.register(Arc::new(VlcEnginePlugin))
+        registry
+            .register(Arc::new(VlcEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
         let processors = EngineProcessorRegistry::new();
         let mut plan = EnginePipelinePlan::new();
@@ -592,10 +598,15 @@ impl Player {
         self.stop_vlc_plugin();
         self.stop_gstreamer_plugin();
         self.using_vlc = false;
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
-        if let Ok(mut frame) = self.latest_teletext_frame.lock() { *frame = None; }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        if let Ok(mut frame) = self.latest_teletext_frame.lock() {
+            *frame = None;
+        }
         let mut registry = EngineRegistry::new();
-        registry.register(Arc::new(GStreamerEnginePlugin))
+        registry
+            .register(Arc::new(GStreamerEnginePlugin))
             .map_err(|error| PlaybackError::Pipeline(error.into()))?;
         let processors = EngineProcessorRegistry::new();
         let mut plan = EnginePipelinePlan::new();
@@ -639,7 +650,11 @@ impl Player {
         growing: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
     ) -> Result<(), PlaybackError> {
-        self.start_gstreamer_plugin(EngineInput::Recording { cursor, growing, paused })
+        self.start_gstreamer_plugin(EngineInput::Recording {
+            cursor,
+            growing,
+            paused,
+        })
     }
 
     fn ensure_gstreamer(&mut self) -> Result<(), PlaybackError> {
@@ -662,7 +677,9 @@ impl Player {
     /// the same decoded-frame surface and application controls.
     pub fn play_uri_vlc(&mut self, uri: &str) -> Result<(), PlaybackError> {
         url::Url::parse(uri).map_err(|error| PlaybackError::InvalidUri(error.to_string()))?;
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
@@ -671,8 +688,12 @@ impl Player {
         self.ts_video_sink = None;
         self.ts_equalizer = None;
         self.ts_preamp = None;
-        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
         self.start_vlc_plugin(EngineInput::Uri(uri.to_owned()))
     }
 
@@ -684,16 +705,26 @@ impl Player {
         growing: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
     ) -> Result<(), PlaybackError> {
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
-        self.start_vlc_plugin(EngineInput::Recording { cursor, growing, paused })
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        self.start_vlc_plugin(EngineInput::Recording {
+            cursor,
+            growing,
+            paused,
+        })
     }
 
     /// Use libVLC to consume the existing bounded SAT>IP timeshift store.
@@ -702,16 +733,25 @@ impl Player {
         cursor: TimeshiftCursor,
         bitrate_bits_per_second: Arc<AtomicU64>,
     ) -> Result<(), PlaybackError> {
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
-        if let Ok(mut frame) = self.latest_frame.lock() { *frame = None; }
-        self.start_vlc_plugin(EngineInput::Timeshift { cursor, bitrate_bits_per_second })
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
+        if let Ok(mut frame) = self.latest_frame.lock() {
+            *frame = None;
+        }
+        self.start_vlc_plugin(EngineInput::Timeshift {
+            cursor,
+            bitrate_bits_per_second,
+        })
     }
 
     pub fn play_uri(&mut self, uri: &str) -> Result<(), PlaybackError> {
@@ -973,7 +1013,13 @@ impl Player {
             .ok();
         if let Some(equalizer) = &equalizer {
             equalizer.set_property("num-bands", 10u32);
-            for (index, frequency) in [60.0f64, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0, 16_000.0].iter().enumerate() {
+            for (index, frequency) in [
+                60.0f64, 170.0, 310.0, 600.0, 1_000.0, 3_000.0, 6_000.0, 12_000.0, 14_000.0,
+                16_000.0,
+            ]
+            .iter()
+            .enumerate()
+            {
                 let prefix = format!("band{index}");
                 if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>() {
                     if let Some(band) = proxy.child_by_name(&prefix) {
@@ -1241,17 +1287,15 @@ impl Player {
         // Queue overrun is emitted on the streaming thread. Keep the callback
         // to one relaxed atomic increment; it must never log or block media flow.
         let decode_overruns = pipeline_counters.decode_queue_overruns.clone();
-        video_decode_queue
-            .connect("overrun", false, move |_| {
-                decode_overruns.fetch_add(1, Ordering::Relaxed);
-                None
-            });
+        video_decode_queue.connect("overrun", false, move |_| {
+            decode_overruns.fetch_add(1, Ordering::Relaxed);
+            None
+        });
         let output_overruns = pipeline_counters.output_queue_overruns.clone();
-        video_output_queue
-            .connect("overrun", false, move |_| {
-                output_overruns.fetch_add(1, Ordering::Relaxed);
-                None
-            });
+        video_output_queue.connect("overrun", false, move |_| {
+            output_overruns.fetch_add(1, Ordering::Relaxed);
+            None
+        });
         if let Some(pad) = deinterlace.static_pad("sink") {
             count_pad_buffers(&pad, pipeline_counters.deinterlace_input.clone());
         }
@@ -1272,7 +1316,9 @@ impl Player {
                 pipeline_counters.appsink_last_pts_ns.clone(),
                 pipeline_counters.appsink_last_duration_ns.clone(),
                 pipeline_counters.appsink_last_running_time_ns.clone(),
-                pipeline_counters.appsink_last_buffer_running_time_ns.clone(),
+                pipeline_counters
+                    .appsink_last_buffer_running_time_ns
+                    .clone(),
                 pipeline.clone(),
                 1,
             );
@@ -1288,7 +1334,9 @@ impl Player {
                 pipeline_counters.audio_sink_last_pts_ns.clone(),
                 pipeline_counters.audio_sink_last_duration_ns.clone(),
                 pipeline_counters.audio_sink_last_running_time_ns.clone(),
-                pipeline_counters.audio_sink_last_buffer_running_time_ns.clone(),
+                pipeline_counters
+                    .audio_sink_last_buffer_running_time_ns
+                    .clone(),
                 pipeline.clone(),
                 16,
             );
@@ -1378,7 +1426,11 @@ impl Player {
         self.ts_video_sink = Some(video_sink);
         Ok(TsInput {
             appsrc,
-            pipeline: self.ts_pipeline.as_ref().expect("pipeline was just stored").clone(),
+            pipeline: self
+                .ts_pipeline
+                .as_ref()
+                .expect("pipeline was just stored")
+                .clone(),
             mode: if rtp_source {
                 TsInputMode::Rtp
             } else {
@@ -1402,29 +1454,45 @@ impl Player {
         if let Some(session) = &self.gstreamer_session {
             return session.lock().ok()?.timeshift_progress();
         }
-        if !self.using_vlc { return None; }
+        if !self.using_vlc {
+            return None;
+        }
         self.vlc_session.as_ref()?.lock().ok()?.timeshift_progress()
     }
 
     pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_timeshift_relative(seconds);
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .seek_timeshift_relative(seconds);
         }
-        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
-        self.vlc_session.as_ref()
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_session
+            .as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_timeshift_relative(seconds)
     }
 
     pub fn seek_timeshift_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_timeshift_bytes(offset);
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .seek_timeshift_bytes(offset);
         }
-        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
-        self.vlc_session.as_ref()
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_session
+            .as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_timeshift_bytes(offset)
     }
 
@@ -1432,29 +1500,44 @@ impl Player {
         if let Some(session) = &self.gstreamer_session {
             return session.lock().ok()?.recording_progress();
         }
-        if !self.using_vlc { return None; }
+        if !self.using_vlc {
+            return None;
+        }
         self.vlc_session.as_ref()?.lock().ok()?.recording_progress()
     }
 
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_recording_bytes(offset);
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .seek_recording_bytes(offset);
         }
-        if !self.using_vlc { return Err(PlaybackError::Stream("active backend is not libVLC".into())); }
-        self.vlc_session.as_ref()
+        if !self.using_vlc {
+            return Err(PlaybackError::Stream("active backend is not libVLC".into()));
+        }
+        self.vlc_session
+            .as_ref()
             .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-            .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
             .seek_recording_bytes(offset)
     }
 
     pub fn seek_media_ms(&self, position: u64) -> Result<(), PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.seek_ns(position.saturating_mul(1_000_000));
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .seek_ns(position.saturating_mul(1_000_000));
         }
         if self.using_vlc {
-            return self.vlc_session.as_ref()
+            return self
+                .vlc_session
+                .as_ref()
                 .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .lock()
+                .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
                 .seek_ns(position.saturating_mul(1_000_000));
         }
         if let Some(playbin) = &self.playbin {
@@ -1470,26 +1553,44 @@ impl Player {
     }
 
     pub fn media_position_ms(&self) -> Option<u64> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.media_position_ms(); }
-        self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_position_ms()).flatten()
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.media_position_ms();
+        }
+        self.using_vlc
+            .then(|| self.vlc_session.as_ref()?.lock().ok()?.media_position_ms())
+            .flatten()
     }
 
     pub fn media_duration_ms(&self) -> Option<u64> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.media_duration_ms(); }
-        self.using_vlc.then(|| self.vlc_session.as_ref()?.lock().ok()?.media_duration_ms()).flatten()
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.media_duration_ms();
+        }
+        self.using_vlc
+            .then(|| self.vlc_session.as_ref()?.lock().ok()?.media_duration_ms())
+            .flatten()
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.set_paused(paused);
-        }
-        if self.using_vlc {
-            return self.vlc_session.as_ref()
-                .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
                 .set_paused(paused);
         }
-        let state = if paused { gst::State::Paused } else { gst::State::Playing };
+        if self.using_vlc {
+            return self
+                .vlc_session
+                .as_ref()
+                .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
+                .lock()
+                .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .set_paused(paused);
+        }
+        let state = if paused {
+            gst::State::Paused
+        } else {
+            gst::State::Playing
+        };
         if let Some(pipeline) = &self.ts_pipeline {
             pipeline.set_state(state)?;
         } else if let Some(playbin) = &self.playbin {
@@ -1505,7 +1606,10 @@ impl Player {
     /// affected by this playback-only state transition.
     pub fn restart_timeshift_source(&self, remain_paused: bool) -> Result<(), PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.restart_timeshift_source(remain_paused);
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .restart_timeshift_source(remain_paused);
         }
         if self.using_vlc {
             return Ok(());
@@ -1532,20 +1636,26 @@ impl Player {
         self.stop_vlc_plugin();
         self.stop_gstreamer_plugin();
         self.using_vlc = false;
-        if let Some(pipeline) = self.ts_pipeline.take() { pipeline.set_state(gst::State::Null)?; }
+        if let Some(pipeline) = self.ts_pipeline.take() {
+            pipeline.set_state(gst::State::Null)?;
+        }
         self.ts_appsrc = None;
         self.ts_jitterbuffer = None;
         self.ts_prebuffer_queue = None;
         self.ts_video_queue = None;
         self.ts_audio_queue = None;
         self.ts_video_sink = None;
-        if let Some(playbin) = &self.playbin { playbin.set_state(gst::State::Null)?; }
+        if let Some(playbin) = &self.playbin {
+            playbin.set_state(gst::State::Null)?;
+        }
         Ok(())
     }
 
     pub fn set_volume(&self, volume: f64) {
         if let Some(session) = &self.gstreamer_session {
-            if let Ok(mut session) = session.lock() { let _ = session.set_volume(volume); }
+            if let Ok(mut session) = session.lock() {
+                let _ = session.set_volume(volume);
+            }
             return;
         }
         if self.using_vlc {
@@ -1558,7 +1668,9 @@ impl Player {
         }
         let value = volume.clamp(0.0, 1.0);
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("volume", value); }
+            if let Some(element) = pipeline.by_name("audio_volume") {
+                element.set_property("volume", value);
+            }
         } else if let Some(playbin) = &self.playbin {
             playbin.set_property("volume", value);
         }
@@ -1566,7 +1678,9 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) {
         if let Some(session) = &self.gstreamer_session {
-            if let Ok(mut session) = session.lock() { let _ = session.set_muted(muted); }
+            if let Ok(mut session) = session.lock() {
+                let _ = session.set_muted(muted);
+            }
             return;
         }
         if self.using_vlc {
@@ -1578,12 +1692,13 @@ impl Player {
             return;
         }
         if let Some(pipeline) = &self.ts_pipeline {
-            if let Some(element) = pipeline.by_name("audio_volume") { element.set_property("mute", muted); }
+            if let Some(element) = pipeline.by_name("audio_volume") {
+                element.set_property("mute", muted);
+            }
         } else if let Some(playbin) = &self.playbin {
             playbin.set_property("mute", muted);
         }
     }
-
 
     pub(crate) fn set_gstreamer_equalizer(
         &self,
@@ -1591,15 +1706,23 @@ impl Player {
         preamp_db: f32,
         bands_db: &[f32; 10],
     ) -> Result<(), PlaybackError> {
-        let equalizer = self.ts_equalizer.as_ref().ok_or(
-            PlaybackError::BackendUnavailable("GStreamer equalizer-nbands plugin"),
-        )?;
-        let preamp = self.ts_preamp.as_ref().ok_or(
-            PlaybackError::BackendUnavailable("GStreamer audio preamp"),
-        )?;
+        let equalizer = self
+            .ts_equalizer
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable(
+                "GStreamer equalizer-nbands plugin",
+            ))?;
+        let preamp = self
+            .ts_preamp
+            .as_ref()
+            .ok_or(PlaybackError::BackendUnavailable("GStreamer audio preamp"))?;
         preamp.set_property(
             "volume",
-            if enabled { 10.0f64.powf(preamp_db.clamp(-20.0, 20.0) as f64 / 20.0) } else { 1.0 },
+            if enabled {
+                10.0f64.powf(preamp_db.clamp(-20.0, 20.0) as f64 / 20.0)
+            } else {
+                1.0
+            },
         );
         for (index, gain) in bands_db.iter().enumerate() {
             if let Ok(proxy) = equalizer.clone().dynamic_cast::<gst::ChildProxy>()
@@ -1607,7 +1730,11 @@ impl Player {
             {
                 band.set_property(
                     "gain",
-                    if enabled && gain.is_finite() { gain.clamp(-20.0, 12.0) } else { 0.0 },
+                    if enabled && gain.is_finite() {
+                        gain.clamp(-20.0, 12.0)
+                    } else {
+                        0.0
+                    },
                 );
             }
         }
@@ -1621,12 +1748,18 @@ impl Player {
         bands_db: &[f32; 10],
     ) -> Result<(), PlaybackError> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?.set_equalizer(enabled, preamp_db, bands_db);
+            return session
+                .lock()
+                .map_err(|_| PlaybackError::Pipeline("GStreamer session lock poisoned".into()))?
+                .set_equalizer(enabled, preamp_db, bands_db);
         }
         if self.using_vlc {
-            return self.vlc_session.as_ref()
+            return self
+                .vlc_session
+                .as_ref()
                 .ok_or_else(|| PlaybackError::Vlc("VLC engine session is unavailable".into()))?
-                .lock().map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
+                .lock()
+                .map_err(|_| PlaybackError::Vlc("VLC session lock poisoned".into()))?
                 .set_equalizer(enabled, preamp_db, bands_db);
         }
         Err(PlaybackError::BackendUnavailable(
@@ -1635,24 +1768,35 @@ impl Player {
     }
 
     pub fn appsink_age(&self) -> Option<Duration> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.video_age(); }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.video_age();
+        }
         if self.using_vlc {
             return self.vlc_session.as_ref()?.lock().ok()?.video_age();
         }
-        let last = self.pipeline_counters.appsink_last_buffer_ns.load(Ordering::Relaxed);
+        let last = self
+            .pipeline_counters
+            .appsink_last_buffer_ns
+            .load(Ordering::Relaxed);
         (last != 0).then(|| Duration::from_nanos(monotonic_arrival_ns().saturating_sub(last)))
     }
 
     pub fn poll_vlc_error(&self) -> Option<String> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.poll_error(); }
-        if !self.using_vlc { return None; }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.poll_error();
+        }
+        if !self.using_vlc {
+            return None;
+        }
         self.vlc_session.as_ref()?.lock().ok()?.poll_error()
     }
 
     /// Read live queue occupancy and transport/video sink counters.
     /// Queue levels are actual queued data, not the configured maximum latency.
     pub fn playback_stats(&self) -> Option<PlaybackStats> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.playback_stats(); }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.playback_stats();
+        }
         if self.using_vlc {
             return None;
         }
@@ -1752,12 +1896,16 @@ impl Player {
     }
 
     pub fn latest_frame(&self) -> Option<VideoFrame> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.latest_frame(); }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.latest_frame();
+        }
         self.latest_frame.lock().ok()?.clone()
     }
 
     pub fn latest_teletext_frame(&self) -> Option<VideoFrame> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.latest_teletext_frame(); }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.latest_teletext_frame();
+        }
         self.latest_teletext_frame.lock().ok()?.clone()
     }
 
@@ -1799,7 +1947,9 @@ impl Player {
 
     pub fn set_teletext_page(&self, page: u16) {
         if let Some(session) = &self.gstreamer_session {
-            if let Ok(mut session) = session.lock() { session.set_teletext_page(page); }
+            if let Ok(mut session) = session.lock() {
+                session.set_teletext_page(page);
+            }
             return;
         }
         // GstTeletextDec accepts only real three-digit page numbers. Page 0
@@ -1815,7 +1965,11 @@ impl Player {
             }
             return;
         }
-        let subpage = self.teletext_page_cache.lock().map(|cache| cache.current_subpage).unwrap_or(-1);
+        let subpage = self
+            .teletext_page_cache
+            .lock()
+            .map(|cache| cache.current_subpage)
+            .unwrap_or(-1);
         self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
             .ts_pipeline
@@ -1828,7 +1982,9 @@ impl Player {
 
     pub fn set_teletext_transparent(&self, transparent: bool) {
         if let Some(session) = &self.gstreamer_session {
-            if let Ok(mut session) = session.lock() { session.set_teletext_transparent(transparent); }
+            if let Ok(mut session) = session.lock() {
+                session.set_teletext_transparent(transparent);
+            }
             return;
         }
         if self.using_vlc
@@ -1841,13 +1997,19 @@ impl Player {
 
     pub fn set_teletext_subpage(&self, subpage: i32) {
         if let Some(session) = &self.gstreamer_session {
-            if let Ok(mut session) = session.lock() { session.set_teletext_subpage(subpage); }
+            if let Ok(mut session) = session.lock() {
+                session.set_teletext_subpage(subpage);
+            }
             return;
         }
         if self.using_vlc {
             return;
         }
-        let page = self.teletext_page_cache.lock().map(|cache| cache.current_page).unwrap_or(100);
+        let page = self
+            .teletext_page_cache
+            .lock()
+            .map(|cache| cache.current_page)
+            .unwrap_or(100);
         self.switch_teletext_target(page, subpage);
         if let Some(decoder) = self
             .ts_pipeline
@@ -1861,7 +2023,10 @@ impl Player {
     #[allow(clippy::collapsible_if)]
     pub fn take_diagnostics(&self) -> Vec<String> {
         if let Some(session) = &self.gstreamer_session {
-            return session.lock().map(|session| session.engine_diagnostics()).unwrap_or_default();
+            return session
+                .lock()
+                .map(|session| session.engine_diagnostics())
+                .unwrap_or_default();
         }
         if self.using_vlc {
             let report_due = self
@@ -1879,7 +2044,8 @@ impl Player {
             if !report_due {
                 return Vec::new();
             }
-            return self.vlc_session
+            return self
+                .vlc_session
                 .as_ref()
                 .and_then(|session| session.lock().ok())
                 .map(|session| session.engine_diagnostics())
@@ -1930,50 +2096,67 @@ impl Player {
                     .map(|mut previous| {
                         let old = previous.replace(current);
                         let delta = old
-                            .map(|old| {
-                                std::array::from_fn(|i| current[i].saturating_sub(old[i]))
-                            })
+                            .map(|old| std::array::from_fn(|i| current[i].saturating_sub(old[i])))
                             .unwrap_or(current);
                         (delta, old.is_none())
                     })
                     .unwrap_or((current, true));
-                let label = if first_report { "since pipeline start" } else { "last 5 s" };
+                let label = if first_report {
+                    "since pipeline start"
+                } else {
+                    "last 5 s"
+                };
                 let format_time = |ns: u64| {
-                    if ns == u64::MAX { "none".to_owned() } else { format!("{:.3}ms", ns as f64 / 1_000_000.0) }
+                    if ns == u64::MAX {
+                        "none".to_owned()
+                    } else {
+                        format!("{:.3}ms", ns as f64 / 1_000_000.0)
+                    }
                 };
                 let last_pts = format_time(c.appsink_last_pts_ns.load(Ordering::Relaxed));
                 let last_duration = format_time(c.appsink_last_duration_ns.load(Ordering::Relaxed));
-                let last_running_time = format_time(c.appsink_last_running_time_ns.load(Ordering::Relaxed));
-                let buffer_running_time = format_time(c.appsink_last_buffer_running_time_ns.load(Ordering::Relaxed));
+                let last_running_time =
+                    format_time(c.appsink_last_running_time_ns.load(Ordering::Relaxed));
+                let buffer_running_time = format_time(
+                    c.appsink_last_buffer_running_time_ns
+                        .load(Ordering::Relaxed),
+                );
                 let sink_delta = match (
-                    c.appsink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                    c.appsink_last_buffer_running_time_ns
+                        .load(Ordering::Relaxed),
                     c.appsink_last_running_time_ns.load(Ordering::Relaxed),
                 ) {
                     (buffer, clock) if buffer != u64::MAX && clock != u64::MAX => {
-                        format!("{:+.3}ms", (buffer as i128 - clock as i128) as f64 / 1_000_000.0)
+                        format!(
+                            "{:+.3}ms",
+                            (buffer as i128 - clock as i128) as f64 / 1_000_000.0
+                        )
                     }
                     _ => "none".to_owned(),
                 };
                 let audio_pts = format_time(c.audio_sink_last_pts_ns.load(Ordering::Relaxed));
-                let audio_duration = format_time(
-                    c.audio_sink_last_duration_ns.load(Ordering::Relaxed),
-                );
+                let audio_duration =
+                    format_time(c.audio_sink_last_duration_ns.load(Ordering::Relaxed));
                 let audio_age = match c.audio_sink_last_buffer_ns.load(Ordering::Relaxed) {
                     0 => "none".to_owned(),
                     last => format_time(monotonic_arrival_ns().saturating_sub(last)),
                 };
                 let audio_buffer_running_time = format_time(
-                    c.audio_sink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                    c.audio_sink_last_buffer_running_time_ns
+                        .load(Ordering::Relaxed),
                 );
-                let audio_running_time = format_time(
-                    c.audio_sink_last_running_time_ns.load(Ordering::Relaxed),
-                );
+                let audio_running_time =
+                    format_time(c.audio_sink_last_running_time_ns.load(Ordering::Relaxed));
                 let audio_sink_delta = match (
-                    c.audio_sink_last_buffer_running_time_ns.load(Ordering::Relaxed),
+                    c.audio_sink_last_buffer_running_time_ns
+                        .load(Ordering::Relaxed),
                     c.audio_sink_last_running_time_ns.load(Ordering::Relaxed),
                 ) {
                     (buffer, clock) if buffer != u64::MAX && clock != u64::MAX => {
-                        format!("{:+.3}ms", (buffer as i128 - clock as i128) as f64 / 1_000_000.0)
+                        format!(
+                            "{:+.3}ms",
+                            (buffer as i128 - clock as i128) as f64 / 1_000_000.0
+                        )
                     }
                     _ => "none".to_owned(),
                 };
@@ -2040,7 +2223,9 @@ impl Player {
     }
 
     pub fn poll_error(&self) -> Option<String> {
-        if let Some(session) = &self.gstreamer_session { return session.lock().ok()?.poll_error(); }
+        if let Some(session) = &self.gstreamer_session {
+            return session.lock().ok()?.poll_error();
+        }
         if self.using_vlc {
             return self.vlc_session.as_ref()?.lock().ok()?.poll_error();
         }
@@ -2287,7 +2472,6 @@ mod lazy_engine_tests {
         assert!(player.playbin.is_none());
     }
 }
-
 
 #[cfg(test)]
 mod teletext_page_validation_tests {

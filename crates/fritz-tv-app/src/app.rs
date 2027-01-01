@@ -47,11 +47,12 @@ fn complete_favorite_right_hold(
     started: Instant,
     now: Instant,
 ) -> Option<String> {
-    let matches_press = pending.as_ref().is_some_and(
-        |(pressed_page, pressed_url, pressed_started)| {
-            *pressed_page == page && pressed_url == url && *pressed_started == started
-        },
-    );
+    let matches_press =
+        pending
+            .as_ref()
+            .is_some_and(|(pressed_page, pressed_url, pressed_started)| {
+                *pressed_page == page && pressed_url == url && *pressed_started == started
+            });
     if !matches_press || now.saturating_duration_since(started) < FAVORITE_RIGHT_HOLD_DURATION {
         return None;
     }
@@ -513,7 +514,9 @@ impl cosmic::Application for TvApp {
             ),
             Err(error) => (
                 None,
-                format!("Playback initialization failed: {error}. Playlist management remains available."),
+                format!(
+                    "Playback initialization failed: {error}. Playlist management remains available."
+                ),
             ),
         };
         let timeshift_ram = load_timeshift_ram();
@@ -560,8 +563,7 @@ impl cosmic::Application for TvApp {
         let favorites_only = !favorite_urls.is_empty();
         let log_tab_visible = load_log_tab_visible();
         let graphic_eq = load_graphic_eq_plugin();
-        let page_tab_model =
-            build_page_tab_model(log_tab_visible, graphic_eq.settings().enabled);
+        let page_tab_model = build_page_tab_model(log_tab_visible, graphic_eq.settings().enabled);
         let scheduled_recordings = app_data_dir()
             .ok()
             .and_then(|dir| {
@@ -591,7 +593,9 @@ impl cosmic::Application for TvApp {
             timeshift_ram,
             timeshift_extended_enabled,
             timeshift_extended_active: timeshift_extended_enabled,
-            timeshift_extended_runtime_active: Arc::new(AtomicBool::new(timeshift_extended_enabled)),
+            timeshift_extended_runtime_active: Arc::new(AtomicBool::new(
+                timeshift_extended_enabled,
+            )),
             timeshift_extended_pending: None,
             timeshift_unlimited,
             timeshift_reserve_enabled,
@@ -871,10 +875,11 @@ impl cosmic::Application for TvApp {
                     let accent: cosmic::iced::Color =
                         cosmic::theme::active().cosmic().accent_color().into();
                     let elapsed_label = if progress >= 0.12 {
-                        widget::text::caption(duration_label(elapsed))
-                            .class(cosmic::theme::Text::from(contrasting_text_color(
-                        cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
-                    )))
+                        widget::text::caption(duration_label(elapsed)).class(
+                            cosmic::theme::Text::from(contrasting_text_color(
+                                cosmic::iced::Color::from_rgb(0.08, 0.10, 0.12),
+                            )),
+                        )
                     } else {
                         widget::text::caption("")
                     };
@@ -883,11 +888,9 @@ impl cosmic::Application for TvApp {
                     } else {
                         Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                     };
-                    let remaining_label = widget::text::caption(format!(
-                        "−{}",
-                        duration_label(remaining)
-                    ))
-                    .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
+                    let remaining_label =
+                        widget::text::caption(format!("−{}", duration_label(remaining)))
+                            .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
                     let time_labels = widget::row::with_capacity(2)
                         .push(
                             widget::container(remaining_label)
@@ -969,14 +972,39 @@ impl cosmic::Application for TvApp {
                 let timeshift_controls_available = self.timeshift_controls_available();
                 let mut left = widget::row::with_capacity(12);
                 left = left
-                    .push(playbar_tooltip(widget::button::text("⏮").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoStart)), "Jump to start of timeshift buffer"))
-                    .push(playbar_tooltip(widget::button::text("⏪").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekBackward)), "Rewind"))
-                    .push(playbar_tooltip(widget::button::text("⏩").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekForward)), "Fast-forward"))
-                    .push(playbar_tooltip(widget::button::text("◉").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoLive)), "Return to live TV"));
+                    .push(playbar_tooltip(
+                        widget::button::text("⏮").on_press_maybe(
+                            timeshift_controls_available.then_some(Message::TimeshiftGoStart),
+                        ),
+                        "Jump to start of timeshift buffer",
+                    ))
+                    .push(playbar_tooltip(
+                        widget::button::text("⏪").on_press_maybe(
+                            timeshift_controls_available.then_some(Message::TimeshiftSeekBackward),
+                        ),
+                        "Rewind",
+                    ))
+                    .push(playbar_tooltip(
+                        widget::button::text("⏩").on_press_maybe(
+                            timeshift_controls_available.then_some(Message::TimeshiftSeekForward),
+                        ),
+                        "Fast-forward",
+                    ))
+                    .push(playbar_tooltip(
+                        widget::button::text("◉").on_press_maybe(
+                            timeshift_controls_available.then_some(Message::TimeshiftGoLive),
+                        ),
+                        "Return to live TV",
+                    ));
                 left = left
                     .push(playbar_tooltip(
                         widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                            .on_press_maybe((self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
+                            .on_press_maybe(
+                                (self.recording_playback_active
+                                    || self.playback_paused
+                                    || self.timeshift_extended_is_active())
+                                .then_some(Message::TogglePlaybackPause),
+                            ),
                         if self.playback_paused {
                             "Resume playback"
                         } else {
@@ -1015,7 +1043,10 @@ impl cosmic::Application for TvApp {
                     ))
                     .spacing(8);
                 let left = left.push(playbar_tooltip(
-                    widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
+                    widget::button::text("▦").on_press_maybe(
+                        (self.teletext_enabled && !self.teletext_visible)
+                            .then_some(Message::ToggleTeletext),
+                    ),
                     "Open Teletext",
                 ));
                 let left = if let Some(status) = self.timeshift_status_text() {
@@ -1030,8 +1061,12 @@ impl cosmic::Application for TvApp {
                 // when the playbar is too narrow to show the other buttons.
                 let right = widget::row::with_capacity(2)
                     .push(playbar_tooltip(
-                        widget::button::text(if self.programme_info_visible { "ⓘ" } else { "ℹ" })
-                            .on_press(Message::ToggleProgrammeInfo),
+                        widget::button::text(if self.programme_info_visible {
+                            "ⓘ"
+                        } else {
+                            "ℹ"
+                        })
+                        .on_press(Message::ToggleProgrammeInfo),
                         "Programme information",
                     ))
                     .push(playbar_tooltip(
@@ -1070,15 +1105,16 @@ impl cosmic::Application for TvApp {
                             radius: 14.0.into(),
                         })
                 };
-                let mut controls = widget::column::with_capacity(2).spacing(6).width(Length::Fill);
+                let mut controls = widget::column::with_capacity(2)
+                    .spacing(6)
+                    .width(Length::Fill);
                 controls = controls.push(playbar);
                 if self.status_bar_visible {
                     let buffer_state = if !self.playback_active {
                         "Stopped"
                     } else if self.playback_paused {
                         "Paused"
-                    } else if self.playback_buffering_for(Duration::from_secs(3))
-                    {
+                    } else if self.playback_buffering_for(Duration::from_secs(3)) {
                         "Buffering"
                     } else if self.video_frame.is_none() {
                         "Starting"
@@ -1086,20 +1122,31 @@ impl cosmic::Application for TvApp {
                         "Live"
                     };
                     let stats = self.player.as_ref().and_then(Player::playback_stats);
-                    let buffer_detail = self.timeshift_status_text()
+                    let buffer_detail = self
+                        .timeshift_status_text()
                         .or_else(|| stats.as_ref().map(format_playback_buffer))
                         .unwrap_or_else(|| "Buffer: n/a".to_owned());
-                    let frame_detail = stats.as_ref()
+                    let frame_detail = stats
+                        .as_ref()
                         .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
                         .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
                     let status_text = self.status.clone();
-                    let bitrate = self.playback_bitrate.clone()
+                    let bitrate = self
+                        .playback_bitrate
+                        .clone()
                         .unwrap_or_else(|| "Unavailable".to_owned());
                     let buffer_state = buffer_state.to_owned();
                     let frame = self.buffering_animation_frame;
                     let status = widget::container(widget::responsive(move |size| {
-                        status_row(&status_text, &buffer_state, frame, &bitrate,
-                            &buffer_detail, &frame_detail, size.width)
+                        status_row(
+                            &status_text,
+                            &buffer_state,
+                            frame,
+                            &bitrate,
+                            &buffer_detail,
+                            &frame_detail,
+                            size.width,
+                        )
                     }))
                     .padding([6, 12])
                     .width(Length::Fill);
@@ -1246,11 +1293,9 @@ impl cosmic::Application for TvApp {
                 } else {
                     Length::FillPortion((progress * 10_000.0).round().clamp(1.0, 9_999.0) as u16)
                 };
-                let remaining_label = widget::text::caption(format!(
-                    "−{}",
-                    duration_label(remaining)
-                ))
-                .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
+                let remaining_label =
+                    widget::text::caption(format!("−{}", duration_label(remaining)))
+                        .class(cosmic::theme::Text::from(contrasting_text_color(accent)));
                 let time_labels = widget::row::with_capacity(2)
                     .push(
                         widget::container(remaining_label)
@@ -1359,15 +1404,44 @@ impl cosmic::Application for TvApp {
             let timeshift_controls_available = self.timeshift_controls_available();
             let mut controls = widget::row::with_capacity(12);
             controls = controls
-                .push(playbar_tooltip(widget::button::text("⏮").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoStart)), "Jump to start of timeshift buffer"))
-                .push(playbar_tooltip(widget::button::text("⏪").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekBackward)), "Rewind"))
-                .push(playbar_tooltip(widget::button::text("⏩").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftSeekForward)), "Fast-forward"))
-                .push(playbar_tooltip(widget::button::text("◉").on_press_maybe(timeshift_controls_available.then_some(Message::TimeshiftGoLive)), "Return to live TV"));
+                .push(playbar_tooltip(
+                    widget::button::text("⏮").on_press_maybe(
+                        timeshift_controls_available.then_some(Message::TimeshiftGoStart),
+                    ),
+                    "Jump to start of timeshift buffer",
+                ))
+                .push(playbar_tooltip(
+                    widget::button::text("⏪").on_press_maybe(
+                        timeshift_controls_available.then_some(Message::TimeshiftSeekBackward),
+                    ),
+                    "Rewind",
+                ))
+                .push(playbar_tooltip(
+                    widget::button::text("⏩").on_press_maybe(
+                        timeshift_controls_available.then_some(Message::TimeshiftSeekForward),
+                    ),
+                    "Fast-forward",
+                ))
+                .push(playbar_tooltip(
+                    widget::button::text("◉").on_press_maybe(
+                        timeshift_controls_available.then_some(Message::TimeshiftGoLive),
+                    ),
+                    "Return to live TV",
+                ));
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press_maybe((self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
-                    if self.playback_paused { "Resume playback" } else { "Pause playback" },
+                        .on_press_maybe(
+                            (self.recording_playback_active
+                                || self.playback_paused
+                                || self.timeshift_extended_is_active())
+                            .then_some(Message::TogglePlaybackPause),
+                        ),
+                    if self.playback_paused {
+                        "Resume playback"
+                    } else {
+                        "Pause playback"
+                    },
                 ))
                 .push(playbar_tooltip(
                     widget::button::text(if self.recording_active { "■" } else { "●" }).on_press(
@@ -1377,7 +1451,11 @@ impl cosmic::Application for TvApp {
                             Message::StartRecording
                         },
                     ),
-                    if self.recording_active { "Stop recording" } else { "Start recording" },
+                    if self.recording_active {
+                        "Stop recording"
+                    } else {
+                        "Start recording"
+                    },
                 ))
                 .push(playbar_tooltip(
                     widget::button::text("⏹").on_press(Message::StopPlayback),
@@ -1397,7 +1475,10 @@ impl cosmic::Application for TvApp {
                     "Increase volume",
                 ));
             controls = controls.push(playbar_tooltip(
-                widget::button::text("▦").on_press_maybe((self.teletext_enabled && !self.teletext_visible).then_some(Message::ToggleTeletext)),
+                widget::button::text("▦").on_press_maybe(
+                    (self.teletext_enabled && !self.teletext_visible)
+                        .then_some(Message::ToggleTeletext),
+                ),
                 "Open Teletext",
             ));
             if let Some(status) = self.timeshift_status_text() {
@@ -1465,58 +1546,58 @@ impl cosmic::Application for TvApp {
         } else {
             None
         };
-        let status: Option<Element<'_, Message>> = if self.overlays_visible && self.status_bar_visible {
-            let buffer_state = if !self.playback_active {
-                "Stopped"
-            } else if self.playback_paused {
-                "Paused"
-            } else if self.playback_buffering_for(Duration::from_secs(3))
-            {
-                "Buffering"
-            } else if self.video_frame.is_none() {
-                "Starting"
+        let status: Option<Element<'_, Message>> =
+            if self.overlays_visible && self.status_bar_visible {
+                let buffer_state = if !self.playback_active {
+                    "Stopped"
+                } else if self.playback_paused {
+                    "Paused"
+                } else if self.playback_buffering_for(Duration::from_secs(3)) {
+                    "Buffering"
+                } else if self.video_frame.is_none() {
+                    "Starting"
+                } else {
+                    "Live"
+                };
+                let active_player = self.player.as_ref();
+                let stats = active_player.and_then(Player::playback_stats);
+                // In disk-timeshift mode the useful buffer is the retained
+                // transport-stream window, not the normally shallow GStreamer queues.
+                let buffer_detail = self
+                    .timeshift_status_text()
+                    .or_else(|| stats.as_ref().map(format_playback_buffer))
+                    .unwrap_or_else(|| "Buffer: n/a".to_owned());
+                let frame_detail = stats
+                    .as_ref()
+                    .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
+                    .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
+                let status_text = self.status.clone();
+                let bitrate = self
+                    .playback_bitrate
+                    .clone()
+                    .unwrap_or_else(|| "Unavailable".to_owned());
+                let buffer_state = buffer_state.to_owned();
+                let frame = self.buffering_animation_frame;
+                Some(
+                    widget::container(widget::responsive(move |size| {
+                        status_row(
+                            &status_text,
+                            &buffer_state,
+                            frame,
+                            &bitrate,
+                            &buffer_detail,
+                            &frame_detail,
+                            size.width,
+                        )
+                    }))
+                    .height(Length::Shrink)
+                    .padding([6, 12])
+                    .width(Length::Fill)
+                    .into(),
+                )
             } else {
-                "Live"
+                None
             };
-            let active_player = self.player.as_ref();
-            let stats = active_player.and_then(Player::playback_stats);
-            // In disk-timeshift mode the useful buffer is the retained
-            // transport-stream window, not the normally shallow GStreamer queues.
-            let buffer_detail = self
-                .timeshift_status_text()
-                .or_else(|| stats.as_ref().map(format_playback_buffer))
-                .unwrap_or_else(|| "Buffer: n/a".to_owned());
-            let frame_detail = stats
-                .as_ref()
-                .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
-                .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
-            let status_text = self.status.clone();
-            let bitrate = self
-                .playback_bitrate
-                .clone()
-                .unwrap_or_else(|| "Unavailable".to_owned());
-            let buffer_state = buffer_state.to_owned();
-            let frame = self.buffering_animation_frame;
-            Some(
-                widget::container(widget::responsive(move |size| {
-                    status_row(
-                        &status_text,
-                        &buffer_state,
-                        frame,
-                        &bitrate,
-                        &buffer_detail,
-                        &frame_detail,
-                        size.width,
-                    )
-                }))
-                .height(Length::Shrink)
-                .padding([6, 12])
-                .width(Length::Fill)
-                .into(),
-            )
-        } else {
-            None
-        };
 
         let content: Element<'_, Message> = if self.page == Page::Tv {
             self.channel_page(&self.tv_channels, toolbar, playbar, status)
@@ -1632,12 +1713,10 @@ impl cosmic::Application for TvApp {
                         | cosmic::iced::mouse::Event::ButtonPressed(_)
                         | cosmic::iced::mouse::Event::WheelScrolled { .. },
                     ) => Some(Message::FullscreenActivity),
-                    cosmic::iced::Event::Keyboard(
-                        cosmic::iced::keyboard::Event::KeyPressed {
-                            key: cosmic::iced::keyboard::Key::Character(character),
-                            ..
-                        },
-                    ) if character.as_str() == " " => None,
+                    cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
+                        key: cosmic::iced::keyboard::Key::Character(character),
+                        ..
+                    }) if character.as_str() == " " => None,
                     cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
                         ..
                     }) => Some(Message::FullscreenActivity),
@@ -1700,8 +1779,7 @@ impl cosmic::Application for TvApp {
                     "Stopped"
                 } else if self.playback_paused {
                     "Paused"
-                } else if self.playback_buffering_for(Duration::from_secs(3))
-                {
+                } else if self.playback_buffering_for(Duration::from_secs(3)) {
                     "Buffering"
                 } else if self.video_frame.is_none() {
                     "Starting"
@@ -1717,17 +1795,10 @@ impl cosmic::Application for TvApp {
                     .as_ref()
                     .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
                     .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
-                let bitrate = self
-                    .playback_bitrate
-                    .as_deref()
-                    .unwrap_or("Unavailable");
+                let bitrate = self.playback_bitrate.as_deref().unwrap_or("Unavailable");
                 let contents = format!(
                     "{}  |  {}\\n{}  |  {}  |  {}",
-                    self.status,
-                    bitrate,
-                    buffer_state,
-                    buffer_detail,
-                    frame_detail
+                    self.status, bitrate, buffer_state, buffer_detail, frame_detail
                 );
                 return cosmic::iced::clipboard::write(contents)
                     .map(|_: ()| cosmic::Action::App(Message::Noop));
@@ -1739,8 +1810,7 @@ impl cosmic::Application for TvApp {
                     "Stopped"
                 } else if self.playback_paused {
                     "Paused"
-                } else if self.playback_buffering_for(Duration::from_secs(3))
-                {
+                } else if self.playback_buffering_for(Duration::from_secs(3)) {
                     "Buffering"
                 } else if self.video_frame.is_none() {
                     "Starting"
@@ -1756,10 +1826,7 @@ impl cosmic::Application for TvApp {
                     .as_ref()
                     .map(|stats| format_playback_frame_stats(stats, self.rebuffer_count))
                     .unwrap_or_else(|| format!("Rebuffers {}", self.rebuffer_count));
-                let bitrate = self
-                    .playback_bitrate
-                    .as_deref()
-                    .unwrap_or("Unavailable");
+                let bitrate = self.playback_bitrate.as_deref().unwrap_or("Unavailable");
                 let start = self
                     .log_entries
                     .iter()
@@ -1842,7 +1909,10 @@ impl cosmic::Application for TvApp {
                 self.programme_info_until = None;
             }
             Message::FullscreenActivity => {
-                if self.overlays_visible && self.playback_active && self.selected_channel_page == Some(Page::Tv) {
+                if self.overlays_visible
+                    && self.playback_active
+                    && self.selected_channel_page == Some(Page::Tv)
+                {
                     self.fullscreen_infobar_visible = true;
                     self.fullscreen_infobar_until = Some(Instant::now() + Duration::from_secs(5));
                 }
@@ -2003,7 +2073,8 @@ impl cosmic::Application for TvApp {
                 let page = Page::Tv;
                 self.page = page;
                 let channels = &self.tv_channels;
-                if let Some(index) = channels.iter().position(|channel| {                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
+                if let Some(index) = channels.iter().position(|channel| {
+                    !self.favorites_only || self.favorite_urls.contains(&channel.url)
                 }) {
                     return self.update(Message::SelectChannel(index));
                 }
@@ -2134,41 +2205,58 @@ impl cosmic::Application for TvApp {
             }
             Message::GraphicEqEnabledChanged(enabled) => {
                 self.graphic_eq.set_enabled(enabled);
-                self.page_tab_model =
-                    build_page_tab_model(self.log_tab_visible, enabled);
+                self.page_tab_model = build_page_tab_model(self.log_tab_visible, enabled);
                 if !enabled && self.page == Page::Equalizer {
                     self.page = Page::Tv;
                 }
-                let active_entity = self.page_tab_model.iter().find(|entity| {
-                    self.page_tab_model.data::<Page>(*entity) == Some(&self.page)
-                });
+                let active_entity = self
+                    .page_tab_model
+                    .iter()
+                    .find(|entity| self.page_tab_model.data::<Page>(*entity) == Some(&self.page));
                 if let Some(active_entity) = active_entity {
                     self.page_tab_model.activate(active_entity);
                 }
                 if let Err(error) = save_graphic_eq_enabled(enabled) {
                     self.status = format!("Could not save equalizer state: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
+                let result = self
+                    .player
+                    .as_ref()
+                    .filter(|player| player.is_plugin_active())
+                    .map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
             }
             Message::GraphicEqPreampChanged(value) => {
                 self.graphic_eq.set_preamp(value);
-                if let Err(error) = save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0)) {
+                if let Err(error) =
+                    save_f32_preference("graphic-eq-preamp", value.clamp(-20.0, 20.0))
+                {
                     self.status = format!("Could not save equalizer preamp: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
+                let result = self
+                    .player
+                    .as_ref()
+                    .filter(|player| player.is_plugin_active())
+                    .map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
             }
             Message::GraphicEqBandChanged(index, value) => {
                 self.graphic_eq.set_band(index, value);
-                if let Err(error) = save_f32_preference(&format!("graphic-eq-band-{index}"), value.clamp(-20.0, 20.0)) {
+                if let Err(error) = save_f32_preference(
+                    &format!("graphic-eq-band-{index}"),
+                    value.clamp(-20.0, 20.0),
+                ) {
                     self.status = format!("Could not save equalizer band: {error}");
                 }
-                let result = self.player.as_ref().filter(|player| player.is_plugin_active()).map(|player| self.graphic_eq.apply_to_player(player));
+                let result = self
+                    .player
+                    .as_ref()
+                    .filter(|player| player.is_plugin_active())
+                    .map(|player| self.graphic_eq.apply_to_player(player));
                 if let Some(Err(error)) = result {
                     self.status = format!("Could not apply graphic equalizer: {error}");
                 }
@@ -2307,7 +2395,8 @@ impl cosmic::Application for TvApp {
                     }
                     Ok(()) => {
                         self.timeshift_extended_active = self.timeshift_extended_enabled;
-                        self.timeshift_extended_runtime_active.store(self.timeshift_extended_enabled, Ordering::Release);
+                        self.timeshift_extended_runtime_active
+                            .store(self.timeshift_extended_enabled, Ordering::Release);
                         self.timeshift_extended_pending = None;
                         if self.timeshift_extended_active {
                             match configure_timeshift_store(
@@ -2327,18 +2416,24 @@ impl cosmic::Application for TvApp {
                                 }
                                 Err(error) => {
                                     self.timeshift_extended_active = false;
-                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                    self.timeshift_extended_runtime_active
+                                        .store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
-                                    self.status = format!("Could not apply extended timeshift: {error}");
+                                    self.status =
+                                        format!("Could not apply extended timeshift: {error}");
                                 }
                             }
                         } else {
-                            match configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store) {
+                            match configure_mandatory_fallback_timeshift_store(
+                                &mut self.timeshift_store,
+                            ) {
                                 Ok(()) => {
                                     self.status = "Extended timeshift is disabled. Mandatory 3-second delayed playback remains active with a small bounded RAM buffer.".into();
                                 }
                                 Err(error) => {
-                                    self.status = format!("Could not initialise mandatory timeshift: {error}");
+                                    self.status = format!(
+                                        "Could not initialise mandatory timeshift: {error}"
+                                    );
                                 }
                             }
                         }
@@ -3444,40 +3539,45 @@ impl cosmic::Application for TvApp {
                                     && let Some(enabled) = self.timeshift_extended_pending.take()
                                 {
                                     self.timeshift_extended_active = enabled;
-                                    self.timeshift_extended_runtime_active.store(enabled, Ordering::Release);
+                                    self.timeshift_extended_runtime_active
+                                        .store(enabled, Ordering::Release);
                                 }
-                                let timeshift_configuration = if reconnecting
-                                    && self.timeshift_store.is_some()
-                                {
-                                    // A transport reconnect is not a new channel
-                                    // tune. Preserve the active store and its history,
-                                    // even if the user has staged new settings.
-                                    Ok(())
-                                } else if self.timeshift_extended_active {
-                                    configure_timeshift_store(
-                                        &mut self.timeshift_store,
-                                        &self.timeshift_directory,
-                                        &self.timeshift_capacity_gib,
-                                        false,
-                                        self.timeshift_ram,
-                                        self.timeshift_reserve_enabled,
-                                    )
-                                } else {
-                                    configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)
-                                };
+                                let timeshift_configuration =
+                                    if reconnecting && self.timeshift_store.is_some() {
+                                        // A transport reconnect is not a new channel
+                                        // tune. Preserve the active store and its history,
+                                        // even if the user has staged new settings.
+                                        Ok(())
+                                    } else if self.timeshift_extended_active {
+                                        configure_timeshift_store(
+                                            &mut self.timeshift_store,
+                                            &self.timeshift_directory,
+                                            &self.timeshift_capacity_gib,
+                                            false,
+                                            self.timeshift_ram,
+                                            self.timeshift_reserve_enabled,
+                                        )
+                                    } else {
+                                        configure_mandatory_fallback_timeshift_store(
+                                            &mut self.timeshift_store,
+                                        )
+                                    };
                                 if let Err(error) = timeshift_configuration {
                                     // The configured capacity is optional extended
                                     // retention. Never let its free-space validation
                                     // disable the mandatory delayed-playback path.
                                     self.timeshift_extended_active = false;
-                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                    self.timeshift_extended_runtime_active
+                                        .store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
                                     self.status = format!(
                                         "Extended timeshift capacity unavailable ({error}); using the bounded mandatory buffer in RAM."
                                     );
                                     if self.timeshift_store.is_none() || !reconnecting {
                                         if let Err(fallback_error) =
-                                            configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)
+                                            configure_mandatory_fallback_timeshift_store(
+                                                &mut self.timeshift_store,
+                                            )
                                         {
                                             self.timeshift_store = None;
                                             self.status = format!(
@@ -3486,41 +3586,48 @@ impl cosmic::Application for TvApp {
                                         }
                                     }
                                 } else if !reconnecting {
-                                    self.timeshift_extended_runtime_active.store(
-                                        self.timeshift_extended_active,
-                                        Ordering::Release,
-                                    );
+                                    self.timeshift_extended_runtime_active
+                                        .store(self.timeshift_extended_active, Ordering::Release);
                                 }
                                 let mut timeshift_store = self.timeshift_store.clone();
                                 let mut writer_error = None;
-                                let mut timeshift_writer = timeshift_store.as_ref().and_then(|store| {
-                                    let writer = if reconnecting {
-                                        TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)
-                                    } else {
-                                        TimeshiftWriter::spawn(store.clone(), 2048)
-                                    };
-                                    match writer {
-                                        Ok(writer) => Some(writer),
-                                        Err(error) => {
-                                            writer_error = Some(error.to_string());
-                                            None
+                                let mut timeshift_writer =
+                                    timeshift_store.as_ref().and_then(|store| {
+                                        let writer = if reconnecting {
+                                            TimeshiftWriter::spawn_preserving_history(
+                                                store.clone(),
+                                                2048,
+                                            )
+                                        } else {
+                                            TimeshiftWriter::spawn(store.clone(), 2048)
+                                        };
+                                        match writer {
+                                            Ok(writer) => Some(writer),
+                                            Err(error) => {
+                                                writer_error = Some(error.to_string());
+                                                None
+                                            }
                                         }
-                                    }
-                                });
+                                    });
                                 if timeshift_writer.is_none() && self.timeshift_extended_active {
                                     // Extended retention is optional. If its writer
                                     // cannot start, retry the mandatory delayed path
                                     // with the small bounded RAM store.
                                     self.timeshift_extended_active = false;
-                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                    self.timeshift_extended_runtime_active
+                                        .store(false, Ordering::Release);
                                     self.timeshift_extended_pending = Some(true);
-                                    match configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store) {
+                                    match configure_mandatory_fallback_timeshift_store(
+                                        &mut self.timeshift_store,
+                                    ) {
                                         Ok(()) => {
                                             timeshift_store = self.timeshift_store.clone();
                                             let fallback_store = timeshift_store.clone();
                                             let writer_result = fallback_store
                                                 .as_ref()
-                                                .ok_or_else(|| "mandatory fallback store is missing".to_owned())
+                                                .ok_or_else(|| {
+                                                    "mandatory fallback store is missing".to_owned()
+                                                })
                                                 .and_then(|store| {
                                                     TimeshiftWriter::spawn(store.clone(), 2048)
                                                         .map_err(|error| error.to_string())
@@ -3528,16 +3635,21 @@ impl cosmic::Application for TvApp {
                                             match writer_result {
                                                 Ok(writer) => {
                                                     timeshift_writer = Some(writer);
-                                                    self.timeshift_extended_runtime_active.store(false, Ordering::Release);
+                                                    self.timeshift_extended_runtime_active
+                                                        .store(false, Ordering::Release);
                                                     self.status = format!(
                                                         "Extended timeshift writer unavailable ({}); continuing with mandatory delayed playback in RAM.",
-                                                        writer_error.as_deref().unwrap_or("unknown error")
+                                                        writer_error
+                                                            .as_deref()
+                                                            .unwrap_or("unknown error")
                                                     );
                                                 }
                                                 Err(error) => {
                                                     self.status = format!(
                                                         "Extended timeshift writer unavailable ({}); mandatory RAM writer also failed: {error}",
-                                                        writer_error.as_deref().unwrap_or("unknown error")
+                                                        writer_error
+                                                            .as_deref()
+                                                            .unwrap_or("unknown error")
                                                     );
                                                 }
                                             }
@@ -3565,125 +3677,162 @@ impl cosmic::Application for TvApp {
                                 } else {
                                     let start_result = if self.playback_engine == "VLC" {
                                         match timeshift_store.as_ref() {
-                                            Some(store) => TimeshiftCursor::at_oldest(store.clone())
-                                                .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_vlc(cursor, timeshift_bitrate_bps.clone())),
-                                            None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
+                                            Some(store) => {
+                                                TimeshiftCursor::at_oldest(store.clone())
+                                                    .map_err(|error| {
+                                                        fritz_tv_playback::PlaybackError::Stream(
+                                                            error.to_string(),
+                                                        )
+                                                    })
+                                                    .and_then(|cursor| {
+                                                        player.play_timeshift_vlc(
+                                                            cursor,
+                                                            timeshift_bitrate_bps.clone(),
+                                                        )
+                                                    })
+                                            }
+                                            None => Err(fritz_tv_playback::PlaybackError::Stream(
+                                                "Mandatory timeshift store is unavailable.".into(),
+                                            )),
                                         }
                                     } else {
                                         match timeshift_store.as_ref() {
-                                            Some(store) => TimeshiftCursor::at_oldest(store.clone())
-                                                .map_err(|error| fritz_tv_playback::PlaybackError::Stream(error.to_string()))
-                                                .and_then(|cursor| player.play_timeshift_gstreamer(cursor, timeshift_bitrate_bps.clone())),
-                                            None => Err(fritz_tv_playback::PlaybackError::Stream("Mandatory timeshift store is unavailable.".into())),
+                                            Some(store) => {
+                                                TimeshiftCursor::at_oldest(store.clone())
+                                                    .map_err(|error| {
+                                                        fritz_tv_playback::PlaybackError::Stream(
+                                                            error.to_string(),
+                                                        )
+                                                    })
+                                                    .and_then(|cursor| {
+                                                        player.play_timeshift_gstreamer(
+                                                            cursor,
+                                                            timeshift_bitrate_bps.clone(),
+                                                        )
+                                                    })
+                                            }
+                                            None => Err(fritz_tv_playback::PlaybackError::Stream(
+                                                "Mandatory timeshift store is unavailable.".into(),
+                                            )),
                                         }
                                     };
                                     match start_result {
-                                    Ok(()) if timeshift_store.is_some() && timeshift_writer.is_some() => {
-                                        player.set_volume(self.volume);
-                                        if player.is_plugin_active() {
-                                            let _ = self.graphic_eq.apply_to_player(player);
-                                        }
-                                        player.set_muted(self.muted);
-                                        if self.teletext_visible {
-                                            player.set_teletext_page(
-                                                self.teletext_page.parse::<u16>().unwrap_or(100),
-                                            );
-                                            player.set_teletext_subpage(
-                                                self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1),
-                                            );
-                                            player.set_teletext_transparent(self.teletext_transparent);
-                                        }
-                                        let url = parsed_url.expect("parsed SAT>IP URL exists");
-                                        let host = url.host_str().unwrap_or_default().to_owned();
-                                        let port = url.port().unwrap_or(554);
-                                        let error_slot = self.satip_error.clone();
-                                        let progress = self.satip_progress.clone();
-                                        let bitrate = self.satip_bitrate.clone();
-                                        let signal_quality = self.satip_quality.clone();
-                                        let rtp_activity = self.satip_rtp_activity.clone();
-                                        let watch_ready = self.satip_tuner_ready.clone();
-                                        let generation_counter = self.satip_generation.clone();
-                                        if let Ok(mut activity) = rtp_activity.lock() {
-                                            *activity = None;
-                                        }
-                                        let satip_log = self.satip_log.clone();
-                                        let eit_queue = self.eit_queue.clone();
-                                        let tuner_pools = self.tuner_pools.clone();
-                                        let channel_names: HashMap<String, String> =
-                                            unique_epg_channel_names(&self.tv_channels);
-                                        if let Ok(mut slot) = progress.lock() {
-                                            *slot = Some("Connecting to DVB-C tuner…".into());
-                                        }
-                                        let (stop_sender, stop_receiver) = oneshot::channel();
-                                        self.satip_stop = Some(stop_sender);
-                                        let timeshift_cursor = self.timeshift_cursor.clone();
-                                        let timeshift_extended_runtime_active = self.timeshift_extended_runtime_active.clone();
-                                        let timeshift_bitrate_bps = timeshift_bitrate_bps.clone();
-                                        self.satip_task = Some(tokio::spawn(async move {
-                                            let result = run_satip_stream(
-                                                host,
-                                                port,
-                                                params,
-                                                stop_receiver,
-                                                channel_names,
-                                                eit_queue,
-                                                progress,
-                                                bitrate,
-                                                timeshift_bitrate_bps,
-                                                satip_log,
-                                                tuner_pools,
-                                                signal_quality,
-                                                rtp_activity,
-                                                watch_ready,
-                                                generation_counter,
-                                                watch_generation,
-                                                timeshift_writer,
-                                                timeshift_store,
-                                                timeshift_cursor,
-                                                timeshift_extended_runtime_active,
-                                            )
-                                            .await;
-                                            if let Err(error) = result
-                                                && let Ok(mut slot) = error_slot.lock()
-                                            {
-                                                *slot = Some(error);
+                                        Ok(())
+                                            if timeshift_store.is_some()
+                                                && timeshift_writer.is_some() =>
+                                        {
+                                            player.set_volume(self.volume);
+                                            if player.is_plugin_active() {
+                                                let _ = self.graphic_eq.apply_to_player(player);
                                             }
-                                        }));
-                                        self.playback_active = true;
-                                    }
-                                    Ok(_) => {
-                                        self.playback_active = false;
-                                        self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
-                                    }
-                                    Err(error) => {
-                                        // Keep the SAT>IP watchdog running even when the
-                                        // playback engine fails before the RTP receiver is
-                                        // started. Otherwise playback_active=false suppresses
-                                        // FrameTick and this channel can never recover itself.
-                                        let is_satip = parsed_url
-                                            .as_ref()
-                                            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
-                                        self.playback_active = is_satip;
-                                        self.status =
-                                            format!("Could not start DVB-C playback: {error}");
-                                        if is_satip {
-                                            self.last_video_decode_progress_at =
-                                                Some(Instant::now() - Duration::from_secs(8));
-                                            self.log_entries.push(format!(
+                                            player.set_muted(self.muted);
+                                            if self.teletext_visible {
+                                                player.set_teletext_page(
+                                                    self.teletext_page
+                                                        .parse::<u16>()
+                                                        .unwrap_or(100),
+                                                );
+                                                player.set_teletext_subpage(
+                                                    self.teletext_subpage
+                                                        .trim()
+                                                        .parse::<i32>()
+                                                        .unwrap_or(-1),
+                                                );
+                                                player.set_teletext_transparent(
+                                                    self.teletext_transparent,
+                                                );
+                                            }
+                                            let url = parsed_url.expect("parsed SAT>IP URL exists");
+                                            let host =
+                                                url.host_str().unwrap_or_default().to_owned();
+                                            let port = url.port().unwrap_or(554);
+                                            let error_slot = self.satip_error.clone();
+                                            let progress = self.satip_progress.clone();
+                                            let bitrate = self.satip_bitrate.clone();
+                                            let signal_quality = self.satip_quality.clone();
+                                            let rtp_activity = self.satip_rtp_activity.clone();
+                                            let watch_ready = self.satip_tuner_ready.clone();
+                                            let generation_counter = self.satip_generation.clone();
+                                            if let Ok(mut activity) = rtp_activity.lock() {
+                                                *activity = None;
+                                            }
+                                            let satip_log = self.satip_log.clone();
+                                            let eit_queue = self.eit_queue.clone();
+                                            let tuner_pools = self.tuner_pools.clone();
+                                            let channel_names: HashMap<String, String> =
+                                                unique_epg_channel_names(&self.tv_channels);
+                                            if let Ok(mut slot) = progress.lock() {
+                                                *slot = Some("Connecting to DVB-C tuner…".into());
+                                            }
+                                            let (stop_sender, stop_receiver) = oneshot::channel();
+                                            self.satip_stop = Some(stop_sender);
+                                            let timeshift_cursor = self.timeshift_cursor.clone();
+                                            let timeshift_extended_runtime_active =
+                                                self.timeshift_extended_runtime_active.clone();
+                                            let timeshift_bitrate_bps =
+                                                timeshift_bitrate_bps.clone();
+                                            self.satip_task = Some(tokio::spawn(async move {
+                                                let result = run_satip_stream(
+                                                    host,
+                                                    port,
+                                                    params,
+                                                    stop_receiver,
+                                                    channel_names,
+                                                    eit_queue,
+                                                    progress,
+                                                    bitrate,
+                                                    timeshift_bitrate_bps,
+                                                    satip_log,
+                                                    tuner_pools,
+                                                    signal_quality,
+                                                    rtp_activity,
+                                                    watch_ready,
+                                                    generation_counter,
+                                                    watch_generation,
+                                                    timeshift_writer,
+                                                    timeshift_store,
+                                                    timeshift_cursor,
+                                                    timeshift_extended_runtime_active,
+                                                )
+                                                .await;
+                                                if let Err(error) = result
+                                                    && let Ok(mut slot) = error_slot.lock()
+                                                {
+                                                    *slot = Some(error);
+                                                }
+                                            }));
+                                            self.playback_active = true;
+                                        }
+                                        Ok(_) => {
+                                            self.playback_active = false;
+                                            self.status = "Mandatory timeshift is unavailable; direct live playback is disabled.".into();
+                                        }
+                                        Err(error) => {
+                                            // Keep the SAT>IP watchdog running even when the
+                                            // playback engine fails before the RTP receiver is
+                                            // started. Otherwise playback_active=false suppresses
+                                            // FrameTick and this channel can never recover itself.
+                                            let is_satip = parsed_url.as_ref().is_some_and(|url| {
+                                                url.scheme().eq_ignore_ascii_case("rtsp")
+                                            });
+                                            self.playback_active = is_satip;
+                                            self.status =
+                                                format!("Could not start DVB-C playback: {error}");
+                                            if is_satip {
+                                                self.last_video_decode_progress_at =
+                                                    Some(Instant::now() - Duration::from_secs(8));
+                                                self.log_entries.push(format!(
                                                 "{}  DVB-C playback startup failed; automatic recovery is pending.",
                                                 chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
                                             ));
+                                            }
                                         }
-                                    }
                                     }
                                 }
                             }
                             Ok(Some(None)) | Ok(None) => {
-                                let mut use_vlc = matches!(
-                                    self.playback_engine.as_str(),
-                                    "VLC" | "Automatic"
-                                );
+                                let mut use_vlc =
+                                    matches!(self.playback_engine.as_str(), "VLC" | "Automatic");
                                 let mut result = if use_vlc {
                                     player.play_uri_vlc(&channel.url)
                                 } else {
@@ -3703,8 +3852,8 @@ impl cosmic::Application for TvApp {
                                         }
                                         player.set_muted(self.muted);
                                         self.playback_active = true;
-                                        self.playlist_restart_started_at = reconnecting
-                                            .then(Instant::now);
+                                        self.playlist_restart_started_at =
+                                            reconnecting.then(Instant::now);
                                         self.status = format!(
                                             "{} playback started with {}.",
                                             channel.name,
@@ -3712,9 +3861,9 @@ impl cosmic::Application for TvApp {
                                         );
                                     }
                                     Err(error) => {
-                                        let is_satip = parsed_url
-                                            .as_ref()
-                                            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
+                                        let is_satip = parsed_url.as_ref().is_some_and(|url| {
+                                            url.scheme().eq_ignore_ascii_case("rtsp")
+                                        });
                                         let recoverable_playlist =
                                             target_page == Page::Tv && !is_satip;
                                         self.playback_active = recoverable_playlist;
@@ -3722,10 +3871,11 @@ impl cosmic::Application for TvApp {
                                             self.last_recovery_attempt = Some(Instant::now());
                                         }
                                         self.playlist_restart_started_at = None;
-                                        self.status = format!("Could not play {}: {error}", channel.name);
+                                        self.status =
+                                            format!("Could not play {}: {error}", channel.name);
                                     }
                                 }
-                            },
+                            }
                             Err(error) => {
                                 self.playback_active = false;
                                 self.status = format!("Invalid DVB-C tuning URL: {error}");
@@ -3894,7 +4044,11 @@ impl cosmic::Application for TvApp {
                 self.page = Page::Recordings;
                 self.status = format!(
                     "Playing recording with {}: {filename}",
-                    if self.playback_engine == "VLC" { "VLC" } else { "GStreamer" }
+                    if self.playback_engine == "VLC" {
+                        "VLC"
+                    } else {
+                        "GStreamer"
+                    }
                 );
             }
             Message::StopRecordingPlayback => {
@@ -4082,7 +4236,9 @@ impl cosmic::Application for TvApp {
                     self.teletext_visible = !self.teletext_visible;
                     if let Some(player) = &self.player {
                         if self.teletext_visible {
-                            player.set_teletext_page(self.teletext_page.parse::<u16>().unwrap_or(100));
+                            player.set_teletext_page(
+                                self.teletext_page.parse::<u16>().unwrap_or(100),
+                            );
                             let subpage = self.teletext_subpage.trim().parse::<i32>().unwrap_or(-1);
                             player.set_teletext_subpage(subpage);
                             player.set_teletext_transparent(self.teletext_transparent);
@@ -4266,7 +4422,8 @@ impl cosmic::Application for TvApp {
                     && let Some(error) = self.player.as_ref().and_then(Player::poll_error)
                 {
                     let satip_selected = self.selected_channel_page == Some(Page::Tv)
-                        && self.selected_channel
+                        && self
+                            .selected_channel
                             .and_then(|index| self.tv_channels.get(index))
                             .and_then(|channel| Url::parse(&channel.url).ok())
                             .is_some_and(|url| url.scheme().eq_ignore_ascii_case("rtsp"));
@@ -4490,13 +4647,21 @@ impl cosmic::Application for TvApp {
                     let last_rtp_age = last_rtp_activity.map(|at| at.elapsed());
                     let session_age = self.satip_started_at.map(|at| at.elapsed());
                     let cooldown_age = self.last_recovery_attempt.map(|at| at.elapsed());
-                    stream_recovery_decision(video_age, last_rtp_age, session_age, cooldown_age).map(
-                        |(cause, threshold)| {
-                            (index, cause, threshold, video_age, last_rtp_age, session_age)
-                        },
-                    )
+                    stream_recovery_decision(video_age, last_rtp_age, session_age, cooldown_age)
+                        .map(|(cause, threshold)| {
+                            (
+                                index,
+                                cause,
+                                threshold,
+                                video_age,
+                                last_rtp_age,
+                                session_age,
+                            )
+                        })
                 });
-                if let Some((index, cause, threshold, video_age, rtp_age, session_age)) = recovery_channel {
+                if let Some((index, cause, threshold, video_age, rtp_age, session_age)) =
+                    recovery_channel
+                {
                     // Reconnect the selected TV service in the background without
                     // changing the page the user is currently viewing (for example Guide).
                     let page = self.selected_channel_page.unwrap_or(Page::Tv);
@@ -4536,7 +4701,8 @@ impl cosmic::Application for TvApp {
 
                 if playlist_restart_budget_expired(
                     self.playlist_restart_attempts,
-                    self.playlist_restart_started_at.map(|started| started.elapsed()),
+                    self.playlist_restart_started_at
+                        .map(|started| started.elapsed()),
                 ) {
                     self.playlist_restart_attempts = 0;
                     self.playlist_restart_started_at = None;
@@ -4567,7 +4733,8 @@ impl cosmic::Application for TvApp {
                         self.playback_active = false;
                         self.status = "Automatic playback restart limit reached; select the channel again to retry.".into();
                     } else {
-                        self.playlist_restart_attempts = self.playlist_restart_attempts.saturating_add(1);
+                        self.playlist_restart_attempts =
+                            self.playlist_restart_attempts.saturating_add(1);
                         let attempt = self.playlist_restart_attempts;
                         let channel_name = self
                             .tv_channels
@@ -4698,18 +4865,22 @@ impl TvApp {
 
     fn timeshift_extended_is_active(&self) -> bool {
         self.timeshift_extended_active
-            && self.timeshift_extended_runtime_active.load(Ordering::Acquire)
+            && self
+                .timeshift_extended_runtime_active
+                .load(Ordering::Acquire)
     }
 
     fn timeshift_controls_available(&self) -> bool {
-        if !self.timeshift_extended_is_active() || !self.playback_active || self.recording_playback_active {
+        if !self.timeshift_extended_is_active()
+            || !self.playback_active
+            || self.recording_playback_active
+        {
             return false;
         }
-        if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
-            .and_then(Player::timeshift_progress)
+        if let Some((offset, oldest, live, bitrate)) =
+            self.player.as_ref().and_then(Player::timeshift_progress)
         {
-            return offset > oldest
-                && live.saturating_sub(oldest) > bitrate.saturating_mul(3) / 8;
+            return offset > oldest && live.saturating_sub(oldest) > bitrate.saturating_mul(3) / 8;
         }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor
@@ -4734,7 +4905,12 @@ impl TvApp {
         if !self.playback_active || self.recording_playback_active {
             return false;
         }
-        if self.player.as_ref().and_then(Player::timeshift_progress).is_some() {
+        if self
+            .player
+            .as_ref()
+            .and_then(Player::timeshift_progress)
+            .is_some()
+        {
             return true;
         }
         // The mandatory live delay is three seconds. Do not hide the
@@ -4761,12 +4937,16 @@ impl TvApp {
                 format!("{minutes:02}:{seconds:02}")
             }
         };
-        if let Some((offset, oldest, live, bitrate)) = self.player.as_ref()
-            .and_then(Player::timeshift_progress)
+        if let Some((offset, oldest, live, bitrate)) =
+            self.player.as_ref().and_then(Player::timeshift_progress)
         {
             let buffered = live.saturating_sub(oldest).saturating_mul(8) / bitrate.max(1);
             let behind = live.saturating_sub(offset).saturating_mul(8) / bitrate.max(1);
-            return Some(format!("BUFFER {}  ·  −{} LIVE", format(buffered), format(behind)));
+            return Some(format!(
+                "BUFFER {}  ·  −{} LIVE",
+                format(buffered),
+                format(behind)
+            ));
         }
         let bitrate = self.current_timeshift_bitrate();
         self.timeshift_cursor.lock().ok().and_then(|slot| {
@@ -4805,22 +4985,36 @@ impl TvApp {
         }
         if self.player.as_ref().is_some_and(Player::is_plugin_active) {
             self.recording_reader_paused.store(true, Ordering::Release);
-            let current_offset = self.player.as_ref()
+            let current_offset = self
+                .player
+                .as_ref()
                 .and_then(Player::recording_progress)
                 .map(|(offset, _, _)| offset);
-            let result = self.recording_playback_cursor.lock().ok().and_then(|mut slot| {
-                slot.as_mut().map(|cursor| {
-                    if let Some(offset) = current_offset {
-                        cursor.seek_to(offset).map_err(|error| error.to_string())?;
-                    }
-                    cursor.seek_seconds(seconds).map_err(|error| error.to_string())
-                })
-            });
+            let result = self
+                .recording_playback_cursor
+                .lock()
+                .ok()
+                .and_then(|mut slot| {
+                    slot.as_mut().map(|cursor| {
+                        if let Some(offset) = current_offset {
+                            cursor.seek_to(offset).map_err(|error| error.to_string())?;
+                        }
+                        cursor
+                            .seek_seconds(seconds)
+                            .map_err(|error| error.to_string())
+                    })
+                });
             match result {
                 Some(Ok(offset)) => {
-                    let seek_result = self.player.as_ref()
+                    let seek_result = self
+                        .player
+                        .as_ref()
                         .ok_or_else(|| "VLC player is unavailable".to_owned())
-                        .and_then(|player| player.seek_recording_bytes(offset).map_err(|error| error.to_string()));
+                        .and_then(|player| {
+                            player
+                                .seek_recording_bytes(offset)
+                                .map_err(|error| error.to_string())
+                        });
                     match seek_result {
                         Ok(actual) => {
                             if let Ok(mut slot) = self.recording_playback_cursor.lock()
@@ -4828,7 +5022,8 @@ impl TvApp {
                             {
                                 let _ = cursor.seek_to(actual);
                             }
-                            self.status = format!("VLC recording seek · {}", format_storage_size(actual));
+                            self.status =
+                                format!("VLC recording seek · {}", format_storage_size(actual));
                         }
                         Err(error) => self.status = format!("VLC recording seek failed: {error}"),
                     }
@@ -4836,7 +5031,8 @@ impl TvApp {
                 Some(Err(error)) => self.status = format!("VLC recording seek failed: {error}"),
                 None => self.status = "Recording playback cursor is unavailable.".into(),
             }
-            self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+            self.recording_reader_paused
+                .store(self.playback_paused, Ordering::Release);
             return;
         }
         self.recording_reader_paused.store(true, Ordering::Release);
@@ -4903,11 +5099,15 @@ impl TvApp {
             });
         match result {
             Some(Ok((offset, length))) => {
-                if let Some(player) = self.player.as_ref().filter(|player| player.is_plugin_active())
+                if let Some(player) = self
+                    .player
+                    .as_ref()
+                    .filter(|player| player.is_plugin_active())
                     && let Err(error) = player.seek_recording_bytes(offset)
                 {
                     self.status = format!("Could not move VLC to the recording live edge: {error}");
-                    self.recording_reader_paused.store(self.playback_paused, Ordering::Release);
+                    self.recording_reader_paused
+                        .store(self.playback_paused, Ordering::Release);
                     return;
                 }
                 self.status = format!(
@@ -4944,7 +5144,8 @@ impl TvApp {
                 let position = if let Some(player) = &self.player
                     && player.is_plugin_active()
                 {
-                    player.seek_timeshift_relative(seconds)
+                    player
+                        .seek_timeshift_relative(seconds)
                         .map_err(|error| error.to_string())?
                 } else {
                     let window = cursor.window().map_err(|error| error.to_string())?;
@@ -4954,11 +5155,15 @@ impl TvApp {
                     } else {
                         cursor.offset().saturating_add(delta)
                     };
-                    cursor.seek_to(
-                        requested.min(window.live_offset.saturating_sub(minimum_live_delay))
-                    ).map_err(|error| error.to_string())?
+                    cursor
+                        .seek_to(
+                            requested.min(window.live_offset.saturating_sub(minimum_live_delay)),
+                        )
+                        .map_err(|error| error.to_string())?
                 };
-                cursor.seek_to(position).map_err(|error| error.to_string())?;
+                cursor
+                    .seek_to(position)
+                    .map_err(|error| error.to_string())?;
                 Ok::<u64, String>(cursor.behind_live_seconds(bitrate))
             })())
         });
@@ -4986,12 +5191,14 @@ impl TvApp {
             }
             Some((|| {
                 let window = cursor.window().map_err(|error| error.to_string())?;
-                let position = cursor.seek_to(window.oldest_offset)
+                let position = cursor
+                    .seek_to(window.oldest_offset)
                     .map_err(|error| error.to_string())?;
                 if let Some(player) = &self.player
                     && player.is_plugin_active()
                 {
-                    let actual = player.seek_timeshift_bytes(position)
+                    let actual = player
+                        .seek_timeshift_bytes(position)
                         .map_err(|error| error.to_string())?;
                     cursor.seek_to(actual).map_err(|error| error.to_string())?;
                 }
@@ -5025,12 +5232,14 @@ impl TvApp {
             }
             Some((|| {
                 let window = cursor.window().map_err(|error| error.to_string())?;
-                let position = cursor.seek_to(window.live_offset.saturating_sub(live_delay_bytes))
+                let position = cursor
+                    .seek_to(window.live_offset.saturating_sub(live_delay_bytes))
                     .map_err(|error| error.to_string())?;
                 if let Some(player) = &self.player
                     && player.is_plugin_active()
                 {
-                    let actual = player.seek_timeshift_bytes(position)
+                    let actual = player
+                        .seek_timeshift_bytes(position)
                         .map_err(|error| error.to_string())?;
                     cursor.seek_to(actual).map_err(|error| error.to_string())?;
                 }
@@ -5835,7 +6044,9 @@ impl TvApp {
                         .and_then(|cursor| cursor.behind_live_seconds().ok())
                 })
                 .unwrap_or(0);
-            let behind = self.player.as_ref()
+            let behind = self
+                .player
+                .as_ref()
                 .and_then(Player::recording_progress)
                 .map(|(_, _, behind)| behind)
                 .unwrap_or(behind);
@@ -5859,7 +6070,8 @@ impl TvApp {
                 .push(widget::button::text("−30s").on_press(Message::SeekRecording(-30)))
                 .push(widget::button::text("+30s").on_press(Message::SeekRecording(30)));
             if self.recording_playback_growing.load(Ordering::Acquire) {
-                controls = controls.push(widget::button::text("◉").on_press(Message::RecordingGoLive));
+                controls =
+                    controls.push(widget::button::text("◉").on_press(Message::RecordingGoLive));
             }
             controls = controls
                 .push(widget::button::text("⏹").on_press(Message::StopRecordingPlayback))
@@ -5971,13 +6183,12 @@ impl TvApp {
             .log_entries
             .iter()
             .filter(|entry| {
-                filter_groups.is_empty()
-                    || {
-                        let entry = entry.to_lowercase();
-                        filter_groups.iter().any(|terms| {
-                            terms.iter().all(|term| entry.contains(term))
-                        })
-                    }
+                filter_groups.is_empty() || {
+                    let entry = entry.to_lowercase();
+                    filter_groups
+                        .iter()
+                        .any(|terms| terms.iter().all(|term| entry.contains(term)))
+                }
             })
             .collect();
         let visible_entries = matching_entries
@@ -5985,10 +6196,9 @@ impl TvApp {
             .rev()
             .take(VISIBLE_LOG_ENTRIES)
             .rev();
-        let mut entries = widget::column::with_capacity(
-            matching_entries.len().clamp(1, VISIBLE_LOG_ENTRIES),
-        )
-        .spacing(8);
+        let mut entries =
+            widget::column::with_capacity(matching_entries.len().clamp(1, VISIBLE_LOG_ENTRIES))
+                .spacing(8);
         if self.log_entries.is_empty() {
             entries = entries.push(widget::text::body("No activity recorded yet."));
         } else if matching_entries.is_empty() {
@@ -6017,10 +6227,16 @@ impl TvApp {
                     ],
                     match self.log_filter.as_str() {
                         "" => Some("All entries".to_owned()),
-                        "Recovery|video stalled|RTP stopped|no RTP" => Some("Playback recovery".to_owned()),
+                        "Recovery|video stalled|RTP stopped|no RTP" => {
+                            Some("Playback recovery".to_owned())
+                        }
                         "RTP|continuity|transport|no RTP" => Some("RTP and transport".to_owned()),
-                        "video stalled|Watching tuner|GStreamer|decoder" => Some("Video and decoder".to_owned()),
-                        "error|failed|failure|warning|timeout" => Some("Errors and warnings".to_owned()),
+                        "video stalled|Watching tuner|GStreamer|decoder" => {
+                            Some("Video and decoder".to_owned())
+                        }
+                        "error|failed|failure|warning|timeout" => {
+                            Some("Errors and warnings".to_owned())
+                        }
                         _ => None,
                     },
                     Message::LogFilterPresetSelected,
@@ -6119,7 +6335,8 @@ impl TvApp {
     }
 
     fn teletext_navigation_controls(&self) -> Element<'_, Message> {
-        let common_pages = vec![            "Index 100".to_owned(),
+        let common_pages = vec![
+            "Index 100".to_owned(),
             "News 200".to_owned(),
             "Sport 300".to_owned(),
             "Weather 400".to_owned(),
@@ -6486,7 +6703,8 @@ impl TvApp {
             .height(Length::Fill);
         if self.playback_active
             && self.selected_channel_page == Some(Page::Tv)
-            && self.last_video_frame_at
+            && self
+                .last_video_frame_at
                 .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
         {
             let channel = self
@@ -6572,19 +6790,17 @@ impl TvApp {
         if let Some(status) = status {
             controls = controls.push(status);
         }
-        let bottom_overlay = widget::container(controls)
-            .width(Length::Fill)
-            .style(|_| {
-                widget::container::Style::default()
-                    .background(cosmic::iced::Background::Color(
-                        cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
-                    ))
-                    .border(cosmic::iced::Border {
-                        color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
-                        width: 1.0,
-                        radius: 14.0.into(),
-                    })
-            });
+        let bottom_overlay = widget::container(controls).width(Length::Fill).style(|_| {
+            widget::container::Style::default()
+                .background(cosmic::iced::Background::Color(
+                    cosmic::iced::Color::from_rgba(0.055, 0.075, 0.095, 0.48),
+                ))
+                .border(cosmic::iced::Border {
+                    color: cosmic::iced::Color::from_rgba(1.0, 1.0, 1.0, 0.24),
+                    width: 1.0,
+                    radius: 14.0.into(),
+                })
+        });
         if self.overlays_visible
             && self.playback_active
             && (self.selected_channel_page == Some(Page::Tv) || self.recording_playback_active)
@@ -6775,10 +6991,12 @@ impl TvApp {
                                     widget::button::text("Remind")
                                         .on_press(Message::SetReminder(programme_index)),
                                 )
-                                .push(
-                                    widget::button::text("● Rec")
-                                        .on_press(Message::ScheduleRecording(programme_index, RECORDING_PRE_ROLL_SECONDS)),
-                                )
+                                .push(widget::button::text("● Rec").on_press(
+                                    Message::ScheduleRecording(
+                                        programme_index,
+                                        RECORDING_PRE_ROLL_SECONDS,
+                                    ),
+                                ))
                                 .spacing(4)
                                 .into()
                         };
@@ -6931,25 +7149,37 @@ impl TvApp {
     fn graphic_eq_page(&self) -> Element<'_, Message> {
         use fritz_tv_playback::GRAPHIC_EQ_BANDS_HZ;
         let settings = self.graphic_eq.settings();
-        let mut bands = widget::column::with_capacity(GRAPHIC_EQ_BANDS_HZ.len() + 2)
-            .spacing(10);
+        let mut bands = widget::column::with_capacity(GRAPHIC_EQ_BANDS_HZ.len() + 2).spacing(10);
         bands = bands.push(
             widget::row::with_capacity(3)
-                .push(widget::text::body(format!("Preamp · {:+.1} dB", settings.preamp_db))
-                    .width(Length::Fixed(180.0)))
-                .push(widget::slider(-20.0..=20.0, settings.preamp_db, Message::GraphicEqPreampChanged)
-                    .width(Length::Fill))
+                .push(
+                    widget::text::body(format!("Preamp · {:+.1} dB", settings.preamp_db))
+                        .width(Length::Fixed(180.0)),
+                )
+                .push(
+                    widget::slider(
+                        -20.0..=20.0,
+                        settings.preamp_db,
+                        Message::GraphicEqPreampChanged,
+                    )
+                    .width(Length::Fill),
+                )
                 .align_y(Alignment::Center),
         );
         for (index, frequency) in GRAPHIC_EQ_BANDS_HZ.iter().enumerate() {
             let gain = settings.bands_db[index];
             bands = bands.push(
                 widget::row::with_capacity(3)
-                    .push(widget::text::body(format!("{frequency} Hz · {gain:+.1} dB"))
-                        .width(Length::Fixed(180.0)))
-                    .push(widget::slider(-20.0..=20.0, gain, move |value| {
-                        Message::GraphicEqBandChanged(index, value)
-                    }).width(Length::Fill))
+                    .push(
+                        widget::text::body(format!("{frequency} Hz · {gain:+.1} dB"))
+                            .width(Length::Fixed(180.0)),
+                    )
+                    .push(
+                        widget::slider(-20.0..=20.0, gain, move |value| {
+                            Message::GraphicEqBandChanged(index, value)
+                        })
+                        .width(Length::Fill),
+                    )
                     .align_y(Alignment::Center),
             );
         }
@@ -7086,13 +7316,11 @@ impl TvApp {
                 .width(Length::Fill)
                 .into()
         };
-        let timeshift_limit: Element<'_, Message> = widget::text_input(
-            "8",
-            &self.timeshift_capacity_gib,
-        )
-        .on_input(Message::TimeshiftCapacityChanged)
-        .width(Length::Fixed(100.0))
-        .into();
+        let timeshift_limit: Element<'_, Message> =
+            widget::text_input("8", &self.timeshift_capacity_gib)
+                .on_input(Message::TimeshiftCapacityChanged)
+                .width(Length::Fixed(100.0))
+                .into();
 
         let playback = widget::column::with_capacity(3)
             .push(widget::text::title3("Audio processing"))
@@ -7532,9 +7760,9 @@ impl cosmic::iced::widget::shader::Primitive for VideoPrimitive {
                 // callback-published RGBA storage is read directly.
                 let required = self.frame.stride.saturating_mul(height as usize);
                 let Some(uploaded) = self.frame.with_bytes(|bytes| {
-                    let Some(pixels) = bytes.get(
-                        self.frame.offset..self.frame.offset.saturating_add(required),
-                    ) else {
+                    let Some(pixels) =
+                        bytes.get(self.frame.offset..self.frame.offset.saturating_add(required))
+                    else {
                         return false;
                     };
                     queue.write_texture(
@@ -7954,8 +8182,18 @@ fn format_playback_frame_stats(stats: &PlaybackStats, rebuffer_count: u64) -> St
 fn is_playback_related_log(entry: &str) -> bool {
     let entry = entry.to_ascii_lowercase();
     [
-        "playback", "rebuffer", "recovery", "rtp", "gstreamer", "video",
-        "decoder", "continuity", "tuner", "stream", "appsink", "buffer",
+        "playback",
+        "rebuffer",
+        "recovery",
+        "rtp",
+        "gstreamer",
+        "video",
+        "decoder",
+        "continuity",
+        "tuner",
+        "stream",
+        "appsink",
+        "buffer",
     ]
     .iter()
     .any(|term| entry.contains(term))
@@ -8110,7 +8348,8 @@ async fn iptv_org_logo_catalog() -> HashMap<String, String> {
                 .is_none_or(|url| !matches!(url.scheme(), "https" | "http"))
             {
                 continue;
-            }            let tags = logo.get("tags").and_then(serde_json::Value::as_array);
+            }
+            let tags = logo.get("tags").and_then(serde_json::Value::as_array);
             let has_tag = |tag: &str| {
                 tags.is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag)))
             };
@@ -8411,16 +8650,12 @@ fn programme_matches_channel(programme: &Programme, channel: &ChannelEntry) -> b
     let programme_id = &programme.channel_id;
     programme_id == &channel.name
         || channel.tvg_id.as_deref() == Some(programme_id.as_str())
-        || normalized_channel_identity(programme_id)
-            == normalized_channel_identity(&channel.name)
-        || normalize_epg_channel_name(programme_id)
-            == normalize_epg_channel_name(&channel.name)
+        || normalized_channel_identity(programme_id) == normalized_channel_identity(&channel.name)
+        || normalize_epg_channel_name(programme_id) == normalize_epg_channel_name(&channel.name)
         || channel.tvg_id.as_deref().is_some_and(|tvg_id| {
             programme_id == tvg_id
-                || normalized_channel_identity(programme_id)
-                    == normalized_channel_identity(tvg_id)
-                || normalize_epg_channel_name(programme_id)
-                    == normalize_epg_channel_name(tvg_id)
+                || normalized_channel_identity(programme_id) == normalized_channel_identity(tvg_id)
+                || normalize_epg_channel_name(programme_id) == normalize_epg_channel_name(tvg_id)
         })
 }
 
@@ -8963,7 +9198,9 @@ fn decode_xmltv_utf16(bytes: &[u8], little_endian: bool) -> Result<(String, Stri
         return Err("XMLTV UTF-16 data has an incomplete code unit".into());
     }
     let units = bytes
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             if little_endian {
                 u16::from_le_bytes([pair[0], pair[1]])
@@ -9040,11 +9277,7 @@ mod favorite_right_hold_regression_tests {
     };
     use std::time::{Duration, Instant};
 
-    fn pending_hold(
-        page: Page,
-        url: &str,
-        started: Instant,
-    ) -> Option<(Page, String, Instant)> {
+    fn pending_hold(page: Page, url: &str, started: Instant) -> Option<(Page, String, Instant)> {
         Some((page, url.to_owned(), started))
     }
 
@@ -9118,11 +9351,7 @@ mod favorite_right_hold_regression_tests {
     fn stale_hold_timer_cannot_complete_a_newer_press_on_the_same_channel() {
         let old_started = Instant::now();
         let new_started = old_started + Duration::from_secs(1);
-        let mut pending = pending_hold(
-            Page::Tv,
-            "https://example.com/channel",
-            new_started,
-        );
+        let mut pending = pending_hold(Page::Tv, "https://example.com/channel", new_started);
 
         let completed = complete_favorite_right_hold(
             &mut pending,
@@ -9134,7 +9363,9 @@ mod favorite_right_hold_regression_tests {
 
         assert!(completed.is_none());
         assert_eq!(
-            pending.as_ref().map(|(_, url, started)| (url.as_str(), *started)),
+            pending
+                .as_ref()
+                .map(|(_, url, started)| (url.as_str(), *started)),
             Some(("https://example.com/channel", new_started)),
         );
     }
@@ -9309,8 +9540,14 @@ mod playlist_restart_cooldown_tests {
 
     #[test]
     fn retries_are_spaced_and_bounded() {
-        assert!(!playlist_restart_cooldown_ready(0, Some(Duration::from_secs(4))));
-        assert!(playlist_restart_cooldown_ready(0, Some(Duration::from_secs(5))));
+        assert!(!playlist_restart_cooldown_ready(
+            0,
+            Some(Duration::from_secs(4))
+        ));
+        assert!(playlist_restart_cooldown_ready(
+            0,
+            Some(Duration::from_secs(5))
+        ));
         assert!(playlist_restart_cooldown_ready(2, None));
         assert!(playlist_restart_cooldown_ready(3, None));
         assert!(!playlist_restart_cooldown_ready(4, None));
@@ -9318,9 +9555,18 @@ mod playlist_restart_cooldown_tests {
 
     #[test]
     fn restart_budget_resets_only_after_a_full_minute_of_stable_playback() {
-        assert!(!playlist_restart_budget_expired(0, Some(Duration::from_secs(120))));
-        assert!(!playlist_restart_budget_expired(2, Some(Duration::from_secs(59))));
-        assert!(playlist_restart_budget_expired(2, Some(Duration::from_secs(60))));
+        assert!(!playlist_restart_budget_expired(
+            0,
+            Some(Duration::from_secs(120))
+        ));
+        assert!(!playlist_restart_budget_expired(
+            2,
+            Some(Duration::from_secs(59))
+        ));
+        assert!(playlist_restart_budget_expired(
+            2,
+            Some(Duration::from_secs(60))
+        ));
         assert!(!playlist_restart_budget_expired(3, None));
     }
 }
@@ -9333,11 +9579,21 @@ mod stream_recovery_decision_tests {
     #[test]
     fn transport_silence_recovers_after_five_seconds_only_after_rtp_was_seen() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(4), Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None)
-                .is_none()
+            stream_recovery_decision(
+                Duration::from_secs(4),
+                Some(Duration::from_secs(5)),
+                Some(Duration::from_secs(20)),
+                None
+            )
+            .is_none()
         );
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(5), Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None),
+            stream_recovery_decision(
+                Duration::from_secs(5),
+                Some(Duration::from_secs(5)),
+                Some(Duration::from_secs(20)),
+                None
+            ),
             Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
@@ -9345,16 +9601,34 @@ mod stream_recovery_decision_tests {
     #[test]
     fn stopped_rtp_recovers_even_when_vlc_has_no_video_clock() {
         assert_eq!(
-            stream_recovery_decision(Duration::ZERO, Some(Duration::from_secs(5)), Some(Duration::from_secs(20)), None),
+            stream_recovery_decision(
+                Duration::ZERO,
+                Some(Duration::from_secs(5)),
+                Some(Duration::from_secs(20)),
+                None
+            ),
             Some((StreamRecoveryCause::RtpStopped, Duration::from_secs(5)))
         );
     }
 
     #[test]
     fn session_without_any_rtp_gets_twenty_second_startup_grace() {
-        assert!(stream_recovery_decision(Duration::from_secs(7), None, Some(Duration::from_secs(19)), None).is_none());
+        assert!(
+            stream_recovery_decision(
+                Duration::from_secs(7),
+                None,
+                Some(Duration::from_secs(19)),
+                None
+            )
+            .is_none()
+        );
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(8), None, Some(Duration::from_secs(20)), None),
+            stream_recovery_decision(
+                Duration::from_secs(8),
+                None,
+                Some(Duration::from_secs(20)),
+                None
+            ),
             Some((StreamRecoveryCause::NoRtpObserved, Duration::from_secs(20)))
         );
     }
@@ -9370,11 +9644,21 @@ mod stream_recovery_decision_tests {
     #[test]
     fn decoder_stall_with_recent_rtp_keeps_eight_second_grace_period() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(7), Some(Duration::from_secs(1)), Some(Duration::from_secs(20)), None)
-                .is_none()
+            stream_recovery_decision(
+                Duration::from_secs(7),
+                Some(Duration::from_secs(1)),
+                Some(Duration::from_secs(20)),
+                None
+            )
+            .is_none()
         );
         assert_eq!(
-            stream_recovery_decision(Duration::from_secs(8), Some(Duration::from_secs(1)), Some(Duration::from_secs(20)), None),
+            stream_recovery_decision(
+                Duration::from_secs(8),
+                Some(Duration::from_secs(1)),
+                Some(Duration::from_secs(20)),
+                None
+            ),
             Some((StreamRecoveryCause::VideoStopped, Duration::from_secs(8)))
         );
     }
@@ -9384,20 +9668,35 @@ mod stream_recovery_decision_tests {
         // The watchdog age is measured from decoded frames reaching appsink,
         // not from the last frame the UI happened to present.
         assert!(
-            stream_recovery_decision(Duration::from_secs(1), Some(Duration::from_secs(10)), Some(Duration::from_secs(20)), None)
-                .is_none()
+            stream_recovery_decision(
+                Duration::from_secs(1),
+                Some(Duration::from_secs(10)),
+                Some(Duration::from_secs(20)),
+                None
+            )
+            .is_none()
         );
     }
 
     #[test]
     fn recovery_cooldown_prevents_repeated_retunes() {
         assert!(
-            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(20)), Some(Duration::from_secs(29)),)
-                .is_none()
+            stream_recovery_decision(
+                Duration::from_secs(20),
+                None,
+                Some(Duration::from_secs(20)),
+                Some(Duration::from_secs(29)),
+            )
+            .is_none()
         );
         assert!(
-            stream_recovery_decision(Duration::from_secs(20), None, Some(Duration::from_secs(20)), Some(Duration::from_secs(30)),)
-                .is_some()
+            stream_recovery_decision(
+                Duration::from_secs(20),
+                None,
+                Some(Duration::from_secs(20)),
+                Some(Duration::from_secs(30)),
+            )
+            .is_some()
         );
     }
 }
@@ -9745,14 +10044,22 @@ fn validate_timeshift_disk_capacity(
         })
         .filter_map(|entry| entry.metadata().ok().map(|metadata| metadata.len()))
         .fold(0_u64, u64::saturating_add);
-    let reserve = if reserve_enabled { FREE_SPACE_RESERVE_BYTES } else { 0 };
+    let reserve = if reserve_enabled {
+        FREE_SPACE_RESERVE_BYTES
+    } else {
+        0
+    };
     let usable = available.saturating_add(retained).saturating_sub(reserve);
     let requested = u64::from(capacity_gib).saturating_mul(GIB);
     if requested > usable {
         let maximum_gib = usable / GIB;
         return Err(format!(
             "The selected destination can currently support up to {maximum_gib} GiB of timeshift{}; requested {capacity_gib} GiB.",
-            if reserve_enabled { " while keeping 25 GB free" } else { "" }
+            if reserve_enabled {
+                " while keeping 25 GB free"
+            } else {
+                ""
+            }
         ));
     }
     Ok(())
@@ -9790,9 +10097,22 @@ fn configure_timeshift_store(
     reserve_enabled: bool,
 ) -> Result<(), String> {
     if let Some(existing) = store.as_ref() {
-        reconfigure_timeshift_store(existing, directory, capacity_gib, unlimited, ram, reserve_enabled)
+        reconfigure_timeshift_store(
+            existing,
+            directory,
+            capacity_gib,
+            unlimited,
+            ram,
+            reserve_enabled,
+        )
     } else {
-        *store = Some(open_timeshift_store(directory, capacity_gib, unlimited, ram, reserve_enabled)?);
+        *store = Some(open_timeshift_store(
+            directory,
+            capacity_gib,
+            unlimited,
+            ram,
+            reserve_enabled,
+        )?);
         Ok(())
     }
 }
@@ -9855,8 +10175,7 @@ fn open_timeshift_store(
         validate_timeshift_disk_capacity(path, capacity, reserve_enabled)?;
     }
     let segment_count = timeshift_segments_for_capacity(capacity)?;
-    TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
-        .map_err(|error| error.to_string())
+    TimeshiftStore::open(path, SEGMENT_BYTES, segment_count).map_err(|error| error.to_string())
 }
 
 fn load_playback_engine() -> String {
@@ -10229,15 +10548,12 @@ async fn run_background_epg_scan(
                                         {
                                             for event in events {
                                                 let mut programme = event.programme;
-                                                if let Some(service_name) =
-                                                    service_names.get(&(
-                                                        event.original_network_id,
-                                                        event.transport_stream_id,
-                                                        event.service_id,
-                                                    ))
-                                                    && let Some(channel_name) = channel_names.get(
-                                                        &normalize_epg_channel_name(service_name),
-                                                    )
+                                                if let Some(service_name) = service_names.get(&(
+                                                    event.original_network_id,
+                                                    event.transport_stream_id,
+                                                    event.service_id,
+                                                )) && let Some(channel_name) = channel_names
+                                                    .get(&normalize_epg_channel_name(service_name))
                                                 {
                                                     programme.channel_id = channel_name.clone();
                                                 }
@@ -10301,9 +10617,9 @@ async fn run_satip_stream(
     timeshift_cursor: Arc<Mutex<Option<TimeshiftCursor>>>,
     timeshift_extended_runtime_active: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let store = timeshift_store
-        .clone()
-        .ok_or_else(|| "Mandatory timeshift storage is unavailable; refusing direct playback".to_owned())?;
+    let store = timeshift_store.clone().ok_or_else(|| {
+        "Mandatory timeshift storage is unavailable; refusing direct playback".to_owned()
+    })?;
     if timeshift_writer.is_none() {
         return Err("Mandatory timeshift writer is unavailable; refusing direct playback".into());
     }
@@ -10705,13 +11021,12 @@ async fn run_satip_stream(
                     // instead of waiting for the two-second diagnostics interval.
                     if writer.capture_stopped() {
                         if writer.storage_failed() {
-                            stopped_writer_error = Some(
-                                writer
-                                    .last_error()
-                                    .ok()
-                                    .flatten()
-                                    .unwrap_or_else(|| "writer stopped after an I/O error".into())
-                            );
+                            stopped_writer_error =
+                                Some(
+                                    writer.last_error().ok().flatten().unwrap_or_else(|| {
+                                        "writer stopped after an I/O error".into()
+                                    }),
+                                );
                         } else {
                             // A stale generation is expected when a channel
                             // session is being replaced; it must not trigger a
@@ -10730,27 +11045,31 @@ async fn run_satip_stream(
                             188 * 70_000,
                             2,
                         ) {
-                            Ok(()) => match TimeshiftWriter::spawn_preserving_history(store.clone(), 2048) {
-                                Ok(fallback_writer) => {
-                                    timeshift_writer = Some(fallback_writer);
-                                    timeshift_extended_runtime_active.store(false, Ordering::Release);
-                                    let message = format!(
-                                        "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
-                                    );
-                                    if let Ok(mut entries) = satip_log.lock() {
-                                        entries.push(message.clone());
+                            Ok(()) => {
+                                match TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)
+                                {
+                                    Ok(fallback_writer) => {
+                                        timeshift_writer = Some(fallback_writer);
+                                        timeshift_extended_runtime_active
+                                            .store(false, Ordering::Release);
+                                        let message = format!(
+                                            "Extended timeshift storage failed ({reason}); continuing with the mandatory 3-second RAM buffer. Extended rewind will be retried on the next channel tune."
+                                        );
+                                        if let Ok(mut entries) = satip_log.lock() {
+                                            entries.push(message.clone());
+                                        }
+                                        if let Ok(mut slot) = progress.lock() {
+                                            *slot = Some(message);
+                                        }
+                                        reported_timeshift_error = None;
                                     }
-                                    if let Ok(mut slot) = progress.lock() {
-                                        *slot = Some(message);
+                                    Err(error) => {
+                                        return Err(format!(
+                                            "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
+                                        ));
                                     }
-                                    reported_timeshift_error = None;
                                 }
-                                Err(error) => {
-                                    return Err(format!(
-                                        "Extended timeshift failed ({reason}) and mandatory RAM writer could not start: {error}"
-                                    ));
-                                }
-                            },
+                            }
                             Err(error) => {
                                 return Err(format!(
                                     "Extended timeshift failed ({reason}) and mandatory RAM store could not be configured: {error}"
@@ -10795,12 +11114,11 @@ async fn run_satip_stream(
                                 for event in events {
                                     let mut programme = event.programme;
                                     if let Some(service_name) = service_names.get(&(
-                                                        event.original_network_id,
-                                                        event.transport_stream_id,
-                                                        event.service_id,
-                                                    ))
-                                        && let Some(channel_name) = channel_names
-                                            .get(&normalize_epg_channel_name(service_name))
+                                        event.original_network_id,
+                                        event.transport_stream_id,
+                                        event.service_id,
+                                    )) && let Some(channel_name) =
+                                        channel_names.get(&normalize_epg_channel_name(service_name))
                                     {
                                         programme.channel_id = channel_name.clone();
                                     }
@@ -11158,7 +11476,9 @@ mod playback_status_regression_tests {
 
     #[test]
     fn playback_log_filter_finds_playback_diagnostics() {
-        assert!(is_playback_related_log("Recovery: video stalled (video 8.0s, RTP 0.2s, limit 8s)."));
+        assert!(is_playback_related_log(
+            "Recovery: video stalled (video 8.0s, RTP 0.2s, limit 8s)."
+        ));
         assert!(!is_playback_related_log("EPG import completed."));
     }
 }
@@ -11269,12 +11589,14 @@ mod live_video_top_alignment_regression_tests {
             "VideoProgram must pass the top-aligned flag to the shader uniform"
         );
         assert!(
-            APP_SOURCE.contains("if (video_uniforms.top_aligned > 0.5) {\n            uv.y = uv.y / content_height;"),
+            APP_SOURCE.contains(
+                "if (video_uniforms.top_aligned > 0.5) {\n            uv.y = uv.y / content_height;"
+            ),
             "the shader must anchor the image to the top instead of vertically centring it"
         );
     }
 }
- 
+
 #[cfg(test)]
 mod timeshift_ram_capacity_regression_tests {
     use super::{parse_timeshift_capacity_gib, timeshift_segments_for_capacity};
@@ -11302,8 +11624,8 @@ mod timeshift_ram_capacity_regression_tests {
         assert_eq!(timeshift_segments_for_capacity(8).unwrap(), 32);
 
         for capacity_gib in 1..=8 {
-            let allocated = (timeshift_segments_for_capacity(capacity_gib).unwrap() as u128)
-                * SEGMENT_BYTES;
+            let allocated =
+                (timeshift_segments_for_capacity(capacity_gib).unwrap() as u128) * SEGMENT_BYTES;
             let requested = u128::from(capacity_gib) * GIB;
             assert!(allocated <= requested);
             assert!(requested - allocated < SEGMENT_BYTES);
@@ -11368,7 +11690,6 @@ mod recording_margin_tests {
         assert_eq!(RECORDING_POST_ROLL_SECONDS, 600);
     }
 }
-
 
 #[cfg(test)]
 mod video_adjustment_tests {
@@ -11488,7 +11809,11 @@ mod optional_timeshift_retention_regression_tests {
             .next()
             .expect("timeshift configuration block must be delimited");
         assert!(tune.contains("else if self.timeshift_extended_active"));
-        assert!(tune.contains("configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"));
+        assert!(
+            tune.contains(
+                "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
+            )
+        );
         assert!(tune.contains("Ok(())"));
     }
 
@@ -11515,7 +11840,11 @@ mod optional_timeshift_retention_regression_tests {
             .split("\n            Message::")
             .next()
             .expect("timeshift apply handler must be delimited");
-        assert!(apply.contains("self.timeshift_extended_pending = Some(self.timeshift_extended_enabled)"));
+        assert!(
+            apply.contains(
+                "self.timeshift_extended_pending = Some(self.timeshift_extended_enabled)"
+            )
+        );
 
         let tune = APP_SOURCE
             .split("if !reconnecting\n                                    && let Some(enabled) = self.timeshift_extended_pending.take()")
@@ -11552,7 +11881,9 @@ mod optional_timeshift_retention_regression_tests {
         assert!(monitor.contains("timeshift_extended_runtime_active.load(Ordering::Acquire)"));
         assert!(monitor.contains("store.reconfigure_detached("));
         assert!(monitor.contains("TimeshiftWriter::spawn_preserving_history(store.clone(), 2048)"));
-        assert!(monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)"));
+        assert!(
+            monitor.contains("timeshift_extended_runtime_active.store(false, Ordering::Release)")
+        );
         assert!(monitor.contains("Mandatory 3-second timeshift writer stopped"));
     }
 
@@ -11565,7 +11896,11 @@ mod optional_timeshift_retention_regression_tests {
             .split("// DVB-C always uses the delayed MPEG-TS timeshift path.")
             .next()
             .expect("writer fallback block must be delimited");
-        assert!(fallback.contains("configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"));
+        assert!(
+            fallback.contains(
+                "configure_mandatory_fallback_timeshift_store(&mut self.timeshift_store)"
+            )
+        );
         assert!(fallback.contains("TimeshiftWriter::spawn(store.clone(), 2048)"));
         assert!(fallback.contains("self.timeshift_extended_active = false"));
         assert!(fallback.contains("self.timeshift_extended_pending = Some(true)"));
@@ -11619,7 +11954,11 @@ mod optional_timeshift_retention_regression_tests {
             .expect("timeshift activity helper must be delimited");
         assert!(active.contains("!self.playback_active || self.recording_playback_active"));
         assert!(!active.contains("timeshift_extended_is_active"));
-        for method in ["seek_timeshift(", "seek_timeshift_start(", "seek_timeshift_live("] {
+        for method in [
+            "seek_timeshift(",
+            "seek_timeshift_start(",
+            "seek_timeshift_live(",
+        ] {
             let needle = format!("fn {method}");
             let handler = APP_SOURCE
                 .split(needle.as_str())
@@ -11666,4 +12005,3 @@ mod optional_timeshift_retention_regression_tests {
         assert!(!fallback.contains("validate_timeshift_disk_capacity"));
     }
 }
-

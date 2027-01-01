@@ -44,16 +44,20 @@ impl EnginePlugin for VlcEnginePlugin {
         let mut player = VlcPlayer::new().map_err(|error| PlaybackError::Vlc(error.to_string()))?;
         match input {
             EngineInput::Uri(uri) => player.play_uri(&uri),
-            EngineInput::Timeshift { cursor, bitrate_bits_per_second } => {
-                player.play_timeshift(cursor, bitrate_bits_per_second)
-            }
-            EngineInput::Recording { cursor, growing, paused } => {
-                player.play_recording_cursor(cursor, growing, paused)
-            }
+            EngineInput::Timeshift {
+                cursor,
+                bitrate_bits_per_second,
+            } => player.play_timeshift(cursor, bitrate_bits_per_second),
+            EngineInput::Recording {
+                cursor,
+                growing,
+                paused,
+            } => player.play_recording_cursor(cursor, growing, paused),
             EngineInput::TransportStream(_) => Err(crate::vlc::VlcError::Timeshift(
                 "raw TS reader input is not yet adapted to VLC callbacks".into(),
             )),
-        }.map_err(|error| PlaybackError::Vlc(error.to_string()))?;
+        }
+        .map_err(|error| PlaybackError::Vlc(error.to_string()))?;
         let player = Arc::new(Mutex::new(player));
         let worker_player = player.clone();
         let worker_cancelled = cancelled.clone();
@@ -73,10 +77,8 @@ impl EnginePlugin for VlcEnginePlugin {
                         && frame.sequence != last_sequence
                     {
                         if frame.sequence > last_sequence.saturating_add(1) {
-                            worker_output_dropped.fetch_add(
-                                frame.sequence - last_sequence - 1,
-                                Ordering::Relaxed,
-                            );
+                            worker_output_dropped
+                                .fetch_add(frame.sequence - last_sequence - 1, Ordering::Relaxed);
                         }
                         last_sequence = frame.sequence;
                         match output.try_publish(EngineOutput::Video(frame)) {
@@ -110,7 +112,8 @@ pub struct VlcEngineSession {
 
 impl EngineSession for VlcEngineSession {
     fn stop(&mut self) {
-        self.cancelled.store(true, std::sync::atomic::Ordering::Release);
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -136,18 +139,30 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn set_volume(&mut self, volume: f64) -> Result<(), PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
-            .set_volume(volume).map_err(|error| PlaybackError::Vlc(error.to_string()))
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .set_volume(volume)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
             .set_muted(muted);
         Ok(())
     }
 
-    fn set_equalizer(&mut self, enabled: bool, preamp_db: f32, bands_db: &[f32; 10]) -> Result<(), PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+    fn set_equalizer(
+        &mut self,
+        enabled: bool,
+        preamp_db: f32,
+        bands_db: &[f32; 10],
+    ) -> Result<(), PlaybackError> {
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
             .set_equalizer(enabled, preamp_db, bands_db)
             .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
@@ -157,13 +172,19 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn seek_timeshift_relative(&mut self, seconds: i64) -> Result<u64, PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
-            .seek_timeshift_relative(seconds).map_err(|error| PlaybackError::Vlc(error.to_string()))
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_timeshift_relative(seconds)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     fn seek_timeshift_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
-            .seek_timeshift_bytes(offset).map_err(|error| PlaybackError::Vlc(error.to_string()))
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_timeshift_bytes(offset)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     fn recording_progress(&self) -> Option<(u64, u64, u64)> {
@@ -171,8 +192,11 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn seek_recording_bytes(&mut self, offset: u64) -> Result<u64, PlaybackError> {
-        self.player.lock().map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
-            .seek_recording_bytes(offset).map_err(|error| PlaybackError::Vlc(error.to_string()))
+        self.player
+            .lock()
+            .map_err(|_| PlaybackError::Vlc("player lock poisoned".into()))?
+            .seek_recording_bytes(offset)
+            .map_err(|error| PlaybackError::Vlc(error.to_string()))
     }
 
     fn media_position_ms(&self) -> Option<u64> {
@@ -192,11 +216,15 @@ impl EngineSession for VlcEngineSession {
     }
 
     fn set_teletext_page(&mut self, page: u16) {
-        if let Ok(player) = self.player.lock() { player.set_teletext_page(page); }
+        if let Ok(player) = self.player.lock() {
+            player.set_teletext_page(page);
+        }
     }
 
     fn set_teletext_transparent(&mut self, transparent: bool) {
-        if let Ok(player) = self.player.lock() { player.set_teletext_transparent(transparent); }
+        if let Ok(player) = self.player.lock() {
+            player.set_teletext_transparent(transparent);
+        }
     }
 
     fn poll_error(&self) -> Option<String> {

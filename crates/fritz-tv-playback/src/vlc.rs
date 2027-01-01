@@ -10,8 +10,8 @@ use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 // Request an explicit RGBA byte layout; RV32 is native-endian XRGB
 // and does not match the COSMIC texture's RGBA upload format.
@@ -152,10 +152,16 @@ mod recording_callback_tests {
         assert_eq!(output[4], 0x11);
         assert_eq!(output[188], 0x47);
         assert_eq!(output[192], 0x22);
-        assert_eq!(unsafe { recording_read(data, output.as_mut_ptr(), output.len()) }, 0);
+        assert_eq!(
+            unsafe { recording_read(data, output.as_mut_ptr(), output.len()) },
+            0
+        );
 
         assert_eq!(unsafe { recording_seek(data, 0) }, 0);
-        assert_eq!(unsafe { recording_read(data, output.as_mut_ptr(), 188) }, 188);
+        assert_eq!(
+            unsafe { recording_read(data, output.as_mut_ptr(), 188) },
+            188
+        );
         assert_eq!(output[4], 0x11);
         fs::remove_file(path).unwrap();
     }
@@ -163,7 +169,7 @@ mod recording_callback_tests {
 
 #[cfg(test)]
 mod video_format_tests {
-    use super::{SharedVideo, PublishedFrame, video_setup};
+    use super::{PublishedFrame, SharedVideo, video_setup};
     use crate::AlignedBuffer;
     use std::ffi::{c_char, c_void};
     use std::sync::{Arc, Mutex, atomic::AtomicU64};
@@ -204,12 +210,23 @@ mod video_format_tests {
         assert_eq!(pitch, 2880);
         assert_eq!(lines, 1088);
         assert_eq!(shared.width.load(std::sync::atomic::Ordering::Acquire), 720);
-        assert_eq!(shared.height.load(std::sync::atomic::Ordering::Acquire), 1080);
-        assert_eq!(shared.stride.load(std::sync::atomic::Ordering::Acquire), 2880);
+        assert_eq!(
+            shared.height.load(std::sync::atomic::Ordering::Acquire),
+            1080
+        );
+        assert_eq!(
+            shared.stride.load(std::sync::atomic::Ordering::Acquire),
+            2880
+        );
         assert_eq!(shared.buffers.lock().unwrap().len(), 3);
-        assert!(shared.buffers.lock().unwrap().iter().all(|buffer| {
-            buffer.read().unwrap().len() == 2880 * 1088
-        }));
+        assert!(
+            shared
+                .buffers
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|buffer| { buffer.read().unwrap().len() == 2880 * 1088 })
+        );
     }
 
     #[test]
@@ -277,7 +294,7 @@ mod callback_pool_tests {
 
 #[cfg(test)]
 mod callback_diagnostics_tests {
-    use super::{SharedVideo, PublishedFrame, video_display, video_lock, video_unlock};
+    use super::{PublishedFrame, SharedVideo, video_display, video_lock, video_unlock};
     use crate::AlignedBuffer;
     use std::ffi::c_void;
     use std::sync::{
@@ -345,8 +362,7 @@ mod callback_diagnostics_tests {
 }
 
 type LockCallback = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut c_void;
-type UnlockCallback =
-    unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
+type UnlockCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, *const *const c_void);
 type DisplayCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type VideoFormatCallback = unsafe extern "C" fn(
     *mut *mut c_void,
@@ -406,7 +422,9 @@ struct Api {
         *mut c_void,
     ),
     video_set_format_callbacks: unsafe extern "C" fn(
-        *mut c_void, Option<VideoFormatCallback>, Option<VideoCleanupCallback>,
+        *mut c_void,
+        Option<VideoFormatCallback>,
+        Option<VideoCleanupCallback>,
     ),
 }
 
@@ -446,17 +464,41 @@ impl Api {
                 player_is_playing: symbol(&library, b"libvlc_media_player_is_playing\0")?,
                 player_audio_set_volume: symbol(&library, b"libvlc_audio_set_volume\0")?,
                 player_audio_set_mute: symbol(&library, b"libvlc_audio_set_mute\0")?,
-                player_set_equalizer: library.get::<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>(b"libvlc_media_player_set_equalizer\0").ok().map(|symbol| *symbol),
-                equalizer_new: library.get::<unsafe extern "C" fn() -> *mut c_void>(b"libvlc_audio_equalizer_new\0").ok().map(|symbol| *symbol),
-                equalizer_release: library.get::<unsafe extern "C" fn(*mut c_void)>(b"libvlc_audio_equalizer_release\0").ok().map(|symbol| *symbol),
-                equalizer_set_preamp: library.get::<unsafe extern "C" fn(*mut c_void, f32) -> c_int>(b"libvlc_audio_equalizer_set_preamp\0").ok().map(|symbol| *symbol),
-                equalizer_set_amp: library.get::<unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int>(b"libvlc_audio_equalizer_set_amp_at_index\0").ok().map(|symbol| *symbol),
+                player_set_equalizer: library
+                    .get::<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>(
+                        b"libvlc_media_player_set_equalizer\0",
+                    )
+                    .ok()
+                    .map(|symbol| *symbol),
+                equalizer_new: library
+                    .get::<unsafe extern "C" fn() -> *mut c_void>(b"libvlc_audio_equalizer_new\0")
+                    .ok()
+                    .map(|symbol| *symbol),
+                equalizer_release: library
+                    .get::<unsafe extern "C" fn(*mut c_void)>(b"libvlc_audio_equalizer_release\0")
+                    .ok()
+                    .map(|symbol| *symbol),
+                equalizer_set_preamp: library
+                    .get::<unsafe extern "C" fn(*mut c_void, f32) -> c_int>(
+                        b"libvlc_audio_equalizer_set_preamp\0",
+                    )
+                    .ok()
+                    .map(|symbol| *symbol),
+                equalizer_set_amp: library
+                    .get::<unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int>(
+                        b"libvlc_audio_equalizer_set_amp_at_index\0",
+                    )
+                    .ok()
+                    .map(|symbol| *symbol),
                 video_set_teletext: symbol(&library, b"libvlc_video_set_teletext\0")?,
                 video_toggle_teletext: symbol(&library, b"libvlc_toggle_teletext\0")?,
                 video_get_aspect_ratio: symbol(&library, b"libvlc_video_get_aspect_ratio\0")?,
                 video_set_aspect_ratio: symbol(&library, b"libvlc_video_set_aspect_ratio\0")?,
                 video_set_callbacks: symbol(&library, b"libvlc_video_set_callbacks\0")?,
-                video_set_format_callbacks: symbol(&library, b"libvlc_video_set_format_callbacks\0")?,
+                video_set_format_callbacks: symbol(
+                    &library,
+                    b"libvlc_video_set_format_callbacks\0",
+                )?,
                 _library: library,
             })
         }
@@ -628,17 +670,17 @@ impl VlcPlayer {
     ) -> Result<(), VlcError> {
         let bitrate = bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
         let delay_bytes = bitrate.saturating_mul(3) / 8;
-        let window = cursor.window().map_err(|error| VlcError::Timeshift(error.to_string()))?;
+        let window = cursor
+            .window()
+            .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         // If a full delayed window already exists, start at its delayed edge.
         // That history has already aged for at least three seconds, so the read
         // callback must not impose another three-second startup wait.
-        let initial_history_ready = timeshift_history_ready(
-            window.oldest_offset,
-            window.live_offset,
-            delay_bytes,
-        );
+        let initial_history_ready =
+            timeshift_history_ready(window.oldest_offset, window.live_offset, delay_bytes);
         if initial_history_ready {
-            cursor.seek_to(window.live_offset.saturating_sub(delay_bytes))
+            cursor
+                .seek_to(window.live_offset.saturating_sub(delay_bytes))
                 .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         }
         let stream_start_offset = cursor.offset();
@@ -767,7 +809,10 @@ impl VlcPlayer {
         let stream = self.timeshift_stream.as_ref()?;
         let stream = stream.try_lock().ok()?;
         let window = stream.cursor.window().ok()?;
-        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let bitrate = stream
+            .bitrate_bits_per_second
+            .load(Ordering::Relaxed)
+            .max(1);
         let delivered_offset = timeshift_delivered_offset(
             stream.cursor.offset(),
             stream.pending.len(),
@@ -782,15 +827,21 @@ impl VlcPlayer {
     }
 
     pub fn seek_timeshift_relative(&self, seconds: i64) -> Result<u64, VlcError> {
-        let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
-            VlcError::Timeshift("no active timeshift input".into())
-        })?;
-        let mut stream = stream.lock().map_err(|_| {
-            VlcError::Timeshift("timeshift input lock is poisoned".into())
-        })?;
-        let window = stream.cursor.window()
+        let stream = self
+            .timeshift_stream
+            .as_ref()
+            .ok_or_else(|| VlcError::Timeshift("no active timeshift input".into()))?;
+        let mut stream = stream
+            .lock()
+            .map_err(|_| VlcError::Timeshift("timeshift input lock is poisoned".into()))?;
+        let window = stream
+            .cursor
+            .window()
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
-        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let bitrate = stream
+            .bitrate_bits_per_second
+            .load(Ordering::Relaxed)
+            .max(1);
         let delay = bitrate.saturating_mul(3) / 8;
         let delta = (bitrate / 8).saturating_mul(seconds.unsigned_abs());
         // The ring cursor can be ahead of bytes already handed to libVLC
@@ -807,7 +858,9 @@ impl VlcPlayer {
             current_offset.saturating_add(delta)
         };
         let delayed_edge = window.live_offset.saturating_sub(delay);
-        let position = stream.cursor.seek_to(requested.min(delayed_edge))
+        let position = stream
+            .cursor
+            .seek_to(requested.min(delayed_edge))
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         if window.live_offset.saturating_sub(position) < delay {
             return Err(VlcError::TimeshiftNotReady);
@@ -819,18 +872,26 @@ impl VlcPlayer {
     }
 
     pub fn seek_timeshift_bytes(&self, requested: u64) -> Result<u64, VlcError> {
-        let stream = self.timeshift_stream.as_ref().ok_or_else(|| {
-            VlcError::Timeshift("no active timeshift input".into())
-        })?;
-        let mut stream = stream.lock().map_err(|_| {
-            VlcError::Timeshift("timeshift input lock is poisoned".into())
-        })?;
-        let window = stream.cursor.window()
+        let stream = self
+            .timeshift_stream
+            .as_ref()
+            .ok_or_else(|| VlcError::Timeshift("no active timeshift input".into()))?;
+        let mut stream = stream
+            .lock()
+            .map_err(|_| VlcError::Timeshift("timeshift input lock is poisoned".into()))?;
+        let window = stream
+            .cursor
+            .window()
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
-        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let bitrate = stream
+            .bitrate_bits_per_second
+            .load(Ordering::Relaxed)
+            .max(1);
         let delay = bitrate.saturating_mul(3) / 8;
         let delayed_edge = window.live_offset.saturating_sub(delay);
-        let position = stream.cursor.seek_to(requested.min(delayed_edge))
+        let position = stream
+            .cursor
+            .seek_to(requested.min(delayed_edge))
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         if window.live_offset.saturating_sub(position) < delay {
             return Err(VlcError::TimeshiftNotReady);
@@ -852,13 +913,16 @@ impl VlcPlayer {
     }
 
     pub fn seek_recording_bytes(&self, offset: u64) -> Result<u64, VlcError> {
-        let stream = self.recording_stream.as_ref().ok_or_else(|| {
-            VlcError::Timeshift("no active recording input".into())
-        })?;
-        let mut stream = stream.lock().map_err(|_| {
-            VlcError::Timeshift("recording input lock is poisoned".into())
-        })?;
-        let position = stream.cursor.seek_to(offset)
+        let stream = self
+            .recording_stream
+            .as_ref()
+            .ok_or_else(|| VlcError::Timeshift("no active recording input".into()))?;
+        let mut stream = stream
+            .lock()
+            .map_err(|_| VlcError::Timeshift("recording input lock is poisoned".into()))?;
+        let position = stream
+            .cursor
+            .seek_to(offset)
             .map_err(|error| VlcError::Timeshift(error.to_string()))?;
         let position_ms = stream.cursor.position_ms();
         stream.pending.clear();
@@ -866,12 +930,7 @@ impl VlcPlayer {
         drop(stream);
         // Notify libVLC's demuxer as well as repositioning the custom stream
         // cursor, so already buffered packets from the previous position drain.
-        unsafe {
-            (self.api.player_set_time)(
-                self.player,
-                position_ms.min(i64::MAX as u64) as i64,
-            )
-        };
+        unsafe { (self.api.player_set_time)(self.player, position_ms.min(i64::MAX as u64) as i64) };
         Ok(position)
     }
 
@@ -897,7 +956,9 @@ impl VlcPlayer {
 
     /// Match the requested teletext background transparency.
     pub fn set_teletext_transparent(&self, transparent: bool) {
-        let previous = self.teletext_transparent.swap(transparent, Ordering::AcqRel);
+        let previous = self
+            .teletext_transparent
+            .swap(transparent, Ordering::AcqRel);
         if previous != transparent {
             // libVLC 3.0 exposes a toggle API for teletext transparency.
             unsafe { (self.api.video_toggle_teletext)(self.player) };
@@ -908,7 +969,11 @@ impl VlcPlayer {
     pub fn set_volume(&self, volume: f64) -> Result<(), VlcError> {
         let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as c_int;
         let result = unsafe { (self.api.player_audio_set_volume)(self.player, percent) };
-        if result == 0 { Ok(()) } else { Err(VlcError::Start) }
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(VlcError::Start)
+        }
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -931,11 +996,17 @@ impl VlcPlayer {
             self.api.equalizer_set_preamp,
             self.api.equalizer_set_amp,
         ) else {
-            return Err(VlcError::Unavailable("libVLC equalizer API is unavailable".into()));
+            return Err(VlcError::Unavailable(
+                "libVLC equalizer API is unavailable".into(),
+            ));
         };
         if !enabled {
             let result = unsafe { set_player(self.player, ptr::null_mut()) };
-            return if result == 0 { Ok(()) } else { Err(VlcError::Start) };
+            return if result == 0 {
+                Ok(())
+            } else {
+                Err(VlcError::Start)
+            };
         }
         let equalizer = unsafe { new() };
         if equalizer.is_null() {
@@ -951,7 +1022,11 @@ impl VlcPlayer {
             -1
         };
         unsafe { release(equalizer) };
-        if result == 0 { Ok(()) } else { Err(VlcError::Start) }
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(VlcError::Start)
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -965,7 +1040,11 @@ impl VlcPlayer {
         if self.paused.load(Ordering::Acquire) {
             return None;
         }
-        let started_at = self.started_at.try_lock().ok().and_then(|started| *started)?;
+        let started_at = self
+            .started_at
+            .try_lock()
+            .ok()
+            .and_then(|started| *started)?;
         if started_at.elapsed() < Duration::from_secs(8) || self.is_playing() {
             return None;
         }
@@ -977,7 +1056,10 @@ impl VlcPlayer {
                 return None;
             };
             let window = stream.cursor.window().ok()?;
-            let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+            let bitrate = stream
+                .bitrate_bits_per_second
+                .load(Ordering::Relaxed)
+                .max(1);
             let delay = bitrate.saturating_mul(3) / 8;
             if capture_started_at.elapsed() < Duration::from_secs(3)
                 || window.live_offset.saturating_sub(stream.cursor.offset()) <= delay
@@ -1048,9 +1130,7 @@ impl VlcPlayer {
             }
             unsafe { (self.api.free)(aspect_ptr.cast()) };
         }
-        if cache_result
-            && let Ok(mut cache) = self.aspect_ratio_cache.try_lock()
-        {
+        if cache_result && let Ok(mut cache) = self.aspect_ratio_cache.try_lock() {
             *cache = Some((width, height, par.0, par.1));
         }
         par
@@ -1078,12 +1158,16 @@ impl VlcPlayer {
                 monotonic_ns().saturating_sub(callback_ns) as f64 / 1_000_000_000.0
             )
         };
-        let published_age = shared.published.try_lock().map(|state| {
-            state.last_frame_at.map_or_else(
-                || "n/a".to_owned(),
-                |at| format!("{:.1}s", at.elapsed().as_secs_f64()),
-            )
-        }).unwrap_or_else(|_| "busy".into());
+        let published_age = shared
+            .published
+            .try_lock()
+            .map(|state| {
+                state.last_frame_at.map_or_else(
+                    || "n/a".to_owned(),
+                    |at| format!("{:.1}s", at.elapsed().as_secs_f64()),
+                )
+            })
+            .unwrap_or_else(|_| "busy".into());
         vec![format!(
             "libVLC active={}, paused={}, vmem-callbacks={callbacks}, published={published_count}, dropped={dropped}, last-callback-age={callback_age}, last-published-age={published_age}",
             self.is_playing(),
@@ -1154,11 +1238,7 @@ unsafe extern "C" fn recording_open(
     0
 }
 
-unsafe extern "C" fn recording_read(
-    data: *mut c_void,
-    output: *mut u8,
-    length: usize,
-) -> isize {
+unsafe extern "C" fn recording_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
     if data.is_null() || output.is_null() {
         return -1;
     }
@@ -1249,11 +1329,7 @@ unsafe extern "C" fn timeshift_open(
     0
 }
 
-unsafe extern "C" fn timeshift_read(
-    data: *mut c_void,
-    output: *mut u8,
-    length: usize,
-) -> isize {
+unsafe extern "C" fn timeshift_read(data: *mut c_void, output: *mut u8, length: usize) -> isize {
     if data.is_null() || output.is_null() {
         return -1;
     }
@@ -1288,7 +1364,10 @@ unsafe extern "C" fn timeshift_read(
         if window.live_offset > 0 && stream.capture_started_at.is_none() {
             stream.capture_started_at = Some(Instant::now());
         }
-        let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+        let bitrate = stream
+            .bitrate_bits_per_second
+            .load(Ordering::Relaxed)
+            .max(1);
         let delay = bitrate.saturating_mul(3) / 8;
         let readable_edge = window.live_offset.saturating_sub(delay);
         let readable_bytes = readable_edge.saturating_sub(stream.cursor.offset());
@@ -1349,9 +1428,8 @@ fn timeshift_capture_age_ready(
     now: Instant,
 ) -> bool {
     initial_history_ready
-        || capture_started_at.is_some_and(|started| {
-            now.saturating_duration_since(started) >= Duration::from_secs(3)
-        })
+        || capture_started_at
+            .is_some_and(|started| now.saturating_duration_since(started) >= Duration::from_secs(3))
 }
 
 fn timeshift_delivered_offset(
@@ -1450,10 +1528,7 @@ mod timeshift_seek_tests {
             timeshift_seek_target(0, 0, 0, 2_000_000, 8_000_000),
             Some(0)
         );
-        assert_eq!(
-            timeshift_seek_target(0, 188, 0, 2_000_000, 8_000_000),
-            None
-        );
+        assert_eq!(timeshift_seek_target(0, 188, 0, 2_000_000, 8_000_000), None);
     }
 }
 
@@ -1469,7 +1544,10 @@ unsafe extern "C" fn timeshift_seek(data: *mut c_void, offset: u64) -> c_int {
         Ok(window) => window,
         Err(_) => return -1,
     };
-    let bitrate = stream.bitrate_bits_per_second.load(Ordering::Relaxed).max(1);
+    let bitrate = stream
+        .bitrate_bits_per_second
+        .load(Ordering::Relaxed)
+        .max(1);
     let mandatory_delay = bitrate.saturating_mul(3) / 8;
     // libVLC's callback offset is relative to the beginning of this media,
     // not to the underlying ring file. Clamp it to retained history and the
@@ -1504,8 +1582,12 @@ unsafe extern "C" fn video_setup(
     pitches: *mut u32,
     lines: *mut u32,
 ) -> u32 {
-    if opaque.is_null() || chroma.is_null() || width.is_null()
-        || height.is_null() || pitches.is_null() || lines.is_null()
+    if opaque.is_null()
+        || chroma.is_null()
+        || width.is_null()
+        || height.is_null()
+        || pitches.is_null()
+        || lines.is_null()
     {
         return 0;
     }
@@ -1565,10 +1647,7 @@ unsafe extern "C" fn video_setup(
     3
 }
 
-unsafe extern "C" fn video_lock(
-    opaque: *mut c_void,
-    planes: *mut *mut c_void,
-) -> *mut c_void {
+unsafe extern "C" fn video_lock(opaque: *mut c_void, planes: *mut *mut c_void) -> *mut c_void {
     if planes.is_null() {
         return ptr::null_mut();
     }
@@ -1599,11 +1678,11 @@ unsafe extern "C" fn video_lock(
                 {
                     continue;
                 }
-                let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> =
-                    match buffer.try_write() {
-                        Ok(guard) => guard,
-                        Err(_) => continue,
-                    };
+                let guard: std::sync::RwLockWriteGuard<'_, AlignedBuffer> = match buffer.try_write()
+                {
+                    Ok(guard) => guard,
+                    Err(_) => continue,
+                };
                 // SAFETY: SharedVideo and its buffer pool outlive all libVLC callbacks.
                 let mut guard: std::sync::RwLockWriteGuard<'static, AlignedBuffer> =
                     unsafe { std::mem::transmute(guard) };
@@ -1679,7 +1758,9 @@ unsafe extern "C" fn video_display(opaque: *mut c_void, picture: *mut c_void) {
         if !opaque.is_null() {
             let shared = unsafe { &*(opaque as *const SharedVideo) };
             shared.decoded_frames.fetch_add(1, Ordering::Relaxed);
-            shared.last_callback_ns.store(monotonic_ns().max(1), Ordering::Relaxed);
+            shared
+                .last_callback_ns
+                .store(monotonic_ns().max(1), Ordering::Relaxed);
         }
         // SAFETY: this is the Box allocated by video_lock and retained by
         // video_unlock. libVLC's display callback ends the picture lifetime.

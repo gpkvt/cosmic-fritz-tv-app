@@ -785,8 +785,6 @@ impl Store {
         )?;
         Ok(())
     }
-
-
 }
 
 fn scheduled_recording_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRecording> {
@@ -854,7 +852,6 @@ mod tests {
         let store = Store::in_memory().unwrap();
         assert_eq!(store.channel_count().unwrap(), 0);
     }
-
 
     #[test]
     fn imports_and_reloads_playlist_channels() {
@@ -1045,8 +1042,9 @@ mod tests {
     #[test]
     fn scheduled_recording_margins_migrate_to_five_and_ten_minutes() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(
-            "CREATE TABLE scheduled_recordings (
+        connection
+            .execute_batch(
+                "CREATE TABLE scheduled_recordings (
                 programme_id TEXT PRIMARY KEY,
                 channel_id TEXT NOT NULL,
                 title TEXT NOT NULL,
@@ -1067,16 +1065,23 @@ mod tests {
                 ('pending', 'news', 'News', 'rtsp://example.com/?freq=482',
                  2000, 3000, 900, 1800, 'pending'),
                 ('completed', 'news', 'Old News', 'rtsp://example.com/?freq=482',
-                 1000, 1800, 900, 1800, 'completed');"
-        ).unwrap();
+                 1000, 1800, 900, 1800, 'completed');",
+            )
+            .unwrap();
         let store = Store { connection };
         store.initialize().unwrap();
 
         let jobs = store.load_scheduled_recordings().unwrap();
-        let pending = jobs.iter().find(|job| job.programme_id == "pending").unwrap();
+        let pending = jobs
+            .iter()
+            .find(|job| job.programme_id == "pending")
+            .unwrap();
         assert_eq!(pending.pre_roll_seconds, 300);
         assert_eq!(pending.post_roll_seconds, 600);
-        let completed = jobs.iter().find(|job| job.programme_id == "completed").unwrap();
+        let completed = jobs
+            .iter()
+            .find(|job| job.programme_id == "completed")
+            .unwrap();
         assert_eq!(completed.pre_roll_seconds, 300);
         assert_eq!(completed.post_roll_seconds, 600);
     }

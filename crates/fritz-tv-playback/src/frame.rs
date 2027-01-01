@@ -77,7 +77,9 @@ impl VideoFrame {
             #[cfg(feature = "gstreamer")]
             VideoFrameStorage::GStreamer(buffer) => buffer.size(),
             VideoFrameStorage::Owned(bytes) => bytes.len(),
-            VideoFrameStorage::Shared(bytes) => bytes.try_read().map(|bytes| bytes.len()).unwrap_or(0),
+            VideoFrameStorage::Shared(bytes) => {
+                bytes.try_read().map(|bytes| bytes.len()).unwrap_or(0)
+            }
         }
     }
 
@@ -102,8 +104,16 @@ mod tests {
 
     fn frame(storage: VideoFrameStorage) -> VideoFrame {
         VideoFrame {
-            width: 2, height: 1, sequence: 1, fps_n: 25, fps_d: 1,
-            par_n: 1, par_d: 1, storage, stride: 8, offset: 0,
+            width: 2,
+            height: 1,
+            sequence: 1,
+            fps_n: 25,
+            fps_d: 1,
+            par_n: 1,
+            par_d: 1,
+            storage,
+            stride: 8,
+            offset: 0,
         }
     }
 
@@ -127,10 +137,16 @@ mod tests {
     #[test]
     fn shared_vlc_frame_bytes_are_exposed_without_copying() {
         let bytes = Arc::new(RwLock::new(AlignedBuffer::zeroed(8)));
-        bytes.write().unwrap().copy_from_slice(&[8, 7, 6, 5, 4, 3, 2, 1]);
+        bytes
+            .write()
+            .unwrap()
+            .copy_from_slice(&[8, 7, 6, 5, 4, 3, 2, 1]);
         let frame = frame(VideoFrameStorage::Shared(bytes.clone()));
         assert_eq!(frame.byte_len(), 8);
-        assert_eq!(frame.with_bytes(|data| data.to_vec()), Some(vec![8, 7, 6, 5, 4, 3, 2, 1]));
+        assert_eq!(
+            frame.with_bytes(|data| data.to_vec()),
+            Some(vec![8, 7, 6, 5, 4, 3, 2, 1])
+        );
     }
 
     #[test]
