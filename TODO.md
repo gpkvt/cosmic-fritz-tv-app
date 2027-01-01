@@ -23,7 +23,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 
 ## Playback engine parity
 
-- [x] Add an embedded libVLC backend loaded dynamically at runtime; GStreamer remains the default and does not require libVLC to be installed.
+- [x] Add an embedded libVLC backend loaded dynamically at runtime; VLC is the default and GStreamer remains selectable without requiring libVLC to be installed.
 - [x] Add persistent GStreamer / VLC / Automatic selection. VLC is the default; Automatic uses VLC for ordinary playlist URLs and GStreamer for DVB-C. Explicit VLC uses the timeshift ring for DVB-C and recordings.
 - [x] Feed VLC DVB-C from the same independently captured bounded timeshift store. Enforce both a three-second capture-age gate and a bitrate-derived delayed live edge; pace callback reads using the measured SAT>IP bitrate.
 - [x] Share the COSMIC video-frame surface between engines. VLC publishes through a bounded reusable frame pool, uses source dimensions and pixel aspect ratio, and drops stale frames rather than blocking decoder callbacks. Audio remains on libVLC's native output.
@@ -32,7 +32,7 @@ This is the durable continuation list for COSMIC FRITZ! TV. Update it in the sam
 - [ ] Run `cargo fmt --check`, workspace tests, Clippy and optimized build at the next manual CI checkpoint. No build or test result has yet been confirmed for the VLC integration.
 - [ ] Runtime-verify VLC with the distribution `libvlc5` package on Pop!_OS: M3U streams, DVB-C channels, audio/video sync, interlaced MPEG-2, teletext pages, completed/growing recordings, pause/seek/Go Live and channel-switch recovery.
 - [ ] Verify libVLC hardware-decoding and deinterlacing behavior against the FRITZ!Box stream; tune only from measured playback results.
-- [ ] Add VLC-specific decoder/drop diagnostics and automatic player restart parity. Current VLC health polling detects an unexpected stop but does not yet restart the engine.
+- [x] Add VLC-specific decoded/published/dropped frame counters and bounded automatic restart for failed playlist playback (three attempts, five-second cooldown). Runtime verification remains pending.
 - [ ] VLC teletext subpage selection and independent teletext zoom are not exposed by the current integration; GStreamer retains those controls. VLC page selection and transparency are implemented.
 ## Playback follow-up (deferred; investigate only if symptoms occur)
 
