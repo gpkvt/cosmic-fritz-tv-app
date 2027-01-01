@@ -9568,14 +9568,12 @@ fn reconfigure_timeshift_store(
     if !path.is_absolute() {
         return Err("Timeshift directory must be an absolute path.".into());
     }
-    const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
-    let segment_count = if ram {
-        parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
-    } else {
-        let capacity = parse_timeshift_capacity_gib(capacity_gib, false)?;
+    const SEGMENT_BYTES: u64 = 188 * 1_427_848; // 256 MiB minus 32 bytes, aligned to MPEG-TS packets.
+    let capacity = parse_timeshift_capacity_gib(capacity_gib, ram)?;
+    if !ram {
         validate_timeshift_disk_capacity(path, capacity, reserve_enabled)?;
-        capacity as usize * 64
-    };
+    }
+    let segment_count = timeshift_segments_for_capacity(capacity)?;
     store
         .reconfigure(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
@@ -9624,6 +9622,20 @@ fn configure_mandatory_fallback_timeshift_store(
     }
 }
 
+fn timeshift_segments_for_capacity(capacity_gib: u32) -> Result<usize, String> {
+    const GIB: u128 = 1024 * 1024 * 1024;
+    const SEGMENT_BYTES: u128 = 188 * 1_427_848;
+    let capacity_bytes = u128::from(capacity_gib)
+        .checked_mul(GIB)
+        .ok_or_else(|| "Timeshift capacity is too large.".to_owned())?;
+    let segments = capacity_bytes / SEGMENT_BYTES;
+    if segments < 2 {
+        return Err("Timeshift capacity must provide at least two segments.".into());
+    }
+    usize::try_from(segments)
+        .map_err(|_| "Timeshift capacity is too large for this system.".to_owned())
+}
+
 fn open_timeshift_store(
     directory: &str,
     capacity_gib: &str,
@@ -9635,14 +9647,12 @@ fn open_timeshift_store(
     if !path.is_absolute() {
         return Err("Timeshift directory must be an absolute path.".into());
     }
-    const SEGMENT_BYTES: u64 = 188 * 1_430_000; // Approximately 256 MiB in whole MPEG-TS packets.
-    let segment_count = if ram {
-        parse_timeshift_capacity_gib(capacity_gib, true)? as usize * 64
-    } else {
-        let capacity = parse_timeshift_capacity_gib(capacity_gib, false)?;
+    const SEGMENT_BYTES: u64 = 188 * 1_427_848; // 256 MiB minus 32 bytes, aligned to MPEG-TS packets.
+    let capacity = parse_timeshift_capacity_gib(capacity_gib, ram)?;
+    if !ram {
         validate_timeshift_disk_capacity(path, capacity, reserve_enabled)?;
-        capacity as usize * 64
-    };
+    }
+    let segment_count = timeshift_segments_for_capacity(capacity)?;
     TimeshiftStore::open(path, SEGMENT_BYTES, segment_count)
         .map_err(|error| error.to_string())
 }
@@ -11079,6 +11089,23 @@ mod timeshift_ram_capacity_regression_tests {
         assert_eq!(parse_timeshift_capacity_gib("8", false), Ok(8));
         assert_eq!(parse_timeshift_capacity_gib("64", false), Ok(64));
         assert!(parse_timeshift_capacity_gib("7", false).is_err());
+    }
+
+    #[test]
+    fn ram_and_disk_segment_counts_match_the_configured_gibibytes() {
+        const SEGMENT_BYTES: u128 = 188 * 1_427_848;
+        const GIB: u128 = 1024 * 1024 * 1024;
+
+        assert_eq!(timeshift_segments_for_capacity(1).unwrap(), 4);
+        assert_eq!(timeshift_segments_for_capacity(8).unwrap(), 32);
+
+        for capacity_gib in 1..=8 {
+            let allocated = u128::from(timeshift_segments_for_capacity(capacity_gib).unwrap())
+                * SEGMENT_BYTES;
+            let requested = u128::from(capacity_gib) * GIB;
+            assert!(allocated <= requested);
+            assert!(requested - allocated < SEGMENT_BYTES);
+        }
     }
 }
 
