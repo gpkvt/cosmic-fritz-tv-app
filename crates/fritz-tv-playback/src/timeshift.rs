@@ -578,7 +578,10 @@ impl TimeshiftCursor {
     }
 
     pub fn offset(&self) -> u64 {
-        self.offset
+        self.store
+            .window()
+            .map(|window| self.offset.clamp(window.oldest_offset, window.live_offset))
+            .unwrap_or(self.offset)
     }
 
     pub fn window(&self) -> Result<TimeshiftWindow, TimeshiftError> {
@@ -1016,6 +1019,7 @@ mod tests {
             Err(TimeshiftError::StaleSession)
         ));
         assert_eq!(store.window().unwrap().live_offset, 188);
+        assert_eq!(existing_cursor.offset(), 188);
         assert!(existing_cursor.read_next(188).unwrap().is_none());
         assert_eq!(existing_cursor.offset(), 188);
         store.append(&[2; 188]).unwrap();
