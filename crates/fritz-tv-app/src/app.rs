@@ -11190,8 +11190,9 @@ mod optional_timeshift_retention_regression_tests {
             .expect("timeshift activity helper must be delimited");
         assert!(active.contains("!self.timeshift_extended_active"));
         for method in ["seek_timeshift(", "seek_timeshift_start(", "seek_timeshift_live("] {
+            let needle = format!("fn {method}");
             let handler = APP_SOURCE
-                .split(&format!("fn {method}"))
+                .split(needle.as_str())
                 .nth(1)
                 .expect("timeshift seek handler must exist")
                 .split("\n    fn ")
