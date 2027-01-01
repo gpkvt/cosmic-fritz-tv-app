@@ -1332,7 +1332,7 @@ impl cosmic::Application for TvApp {
             controls = controls
                 .push(playbar_tooltip(
                     widget::button::text(if self.playback_paused { "▶" } else { "Ⅱ" })
-                        .on_press_maybe((self.recording_playback_active || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
+                        .on_press_maybe((self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()).then_some(Message::TogglePlaybackPause)),
                     if self.playback_paused { "Resume playback" } else { "Pause playback" },
                 ))
                 .push(playbar_tooltip(
@@ -11321,7 +11321,11 @@ mod optional_timeshift_retention_regression_tests {
 
     #[test]
     fn mandatory_only_mode_still_allows_resuming_an_existing_pause() {
-        assert!(APP_SOURCE.contains("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()"));
+        assert_eq!(
+            APP_SOURCE.matches("self.recording_playback_active || self.playback_paused || self.timeshift_extended_is_active()").count(),
+            2,
+            "both playback bars must allow resuming after extended storage fallback",
+        );
         let pause = APP_SOURCE
             .split("Message::TogglePlaybackPause => {")
             .nth(1)
